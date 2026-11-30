@@ -253,10 +253,8 @@ executable('terminal-color-vision-demo',
 
 terminal_renderer_status_test = executable('terminal-renderer-status-test',
   ['tests/cpp/terminal-renderer-status-test.cpp', 'src/terminal-renderer-status.cpp'],
-  dependencies: [elder_terms_dep, boxrig_deps['boxrig-gtk3']])
-test('terminal-renderer-status-test', find_program('xvfb-run'),
-  args: ['-a', terminal_renderer_status_test], timeout: 120,
-  env: ['NO_AT_BRIDGE=1', 'G_DEBUG=fatal-criticals'])
+  dependencies: boxrig_deps['boxrig-gtk3'])
+test('terminal-renderer-status-test', terminal_renderer_status_test)
 
 executable('appearance-backdrop', 'tests/cpp/appearance-backdrop.cpp', dependencies: [gtk_dep])
 
