@@ -100,6 +100,7 @@ elder_terms_sources = [
 elder_terms_terminal = executable(
   'elder-terms-terminal',
   elder_terms_sources,
+  include_directories: include_directories('../shared'),
   cpp_args: [
     '-I' + gestament_include_dir,
     '-I' + libxyzm_include_dir,

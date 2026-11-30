@@ -11,7 +11,7 @@ namespace elder_terms {
 
 /** Read-only presentation information; never stored as a preference. */
 struct TerminalRendererStatus {
-  /** Short footer text describing the last completed backend. */
+  /** Short About dialog text describing the last completed backend. */
   std::string text;
   /** Complete text with pending or fallback diagnostics. */
   std::string tooltip;

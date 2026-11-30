@@ -40,6 +40,7 @@
 #include <elder-terms/settings-widget.h>
 
 #include "../../shared/src/connection-runtime/launch-options.h"
+#include "application-version-config.h"
 #include "gtk-initialization.h"
 #include "main-window.h"
 #include "terminal-tabs.h"
@@ -115,6 +116,8 @@ struct ApplicationState {
   bool terminal_shutdown_complete = false;
   GtkWidget *window = nullptr;
   GtkWidget *settings_dialog = nullptr;
+  GtkWidget *about_dialog = nullptr;
+  GtkWidget *about_renderer_label = nullptr;
   GtkWidget *transfer_file_dialog = nullptr;
   guint settings_dialog_close_idle_id = 0;
   elder_terms::SettingsWidgetState *settings_widget = nullptr;
@@ -227,45 +230,6 @@ static bool spawn_external_command(ApplicationState *state,
     return false;
   }
   return true;
-}
-
-static std::string resolve_launcher_executable() {
-  const char *configured = g_getenv("ELDER_TERMS_LAUNCHER_PATH");
-  if (configured != nullptr && configured[0] != '\0') {
-    return configured;
-  }
-
-  std::error_code read_error;
-  const std::filesystem::path executable =
-      std::filesystem::read_symlink("/proc/self/exe", read_error);
-  if (!read_error) {
-    const std::filesystem::path private_directory =
-        executable.parent_path().parent_path();
-    const std::filesystem::path candidates[] = {
-        private_directory / "launcher" / "elder-terms",
-        private_directory / "elder-terms" / "elder-terms",
-    };
-    for (const std::filesystem::path &candidate : candidates) {
-      if (g_file_test(candidate.c_str(), G_FILE_TEST_IS_EXECUTABLE)) {
-        return candidate.string();
-      }
-    }
-  }
-
-  char *found = g_find_program_in_path("elder-terms");
-  if (found == nullptr) {
-    return "elder-terms";
-  }
-  const std::string result = found;
-  g_free(found);
-  return result;
-}
-
-static void request_launcher_about_page(ApplicationState *state) {
-  (void)spawn_external_command(
-      state, resolve_launcher_executable(), {"--about"},
-      "application dialog request", _("Failed to open elder-terms"),
-      "application_dialog_request_error");
 }
 
 static void spawn_macro_command(ApplicationState *state, std::string command,
@@ -678,6 +642,7 @@ static gboolean on_main_window_delete(GtkWidget *, GdkEvent *, gpointer data) {
     state->closing = true;
     elder_terms::cancel_main_window_ssh_prompt(state->main_window);
     close_settings_dialog(state);
+    if (state->about_dialog) gtk_widget_destroy(state->about_dialog);
     close_transfer_file_dialog(state);
     state->shutdown_task.emplace(stop_application_async(state));
   }
@@ -737,19 +702,32 @@ static bool connect_application_terminal(ApplicationState *state) {
   }, profile->settings);
 }
 
-static void update_settings_renderer_status(ApplicationState *state) {
-  if (!state->settings_widget || !state->runtime) return;
-  const auto status = elder_terms::terminal_renderer_status(elder_terms::terminal_runtime_widget(state->runtime));
-  elder_terms::settings_widget_set_runtime_status(state->settings_widget, status.text, status.tooltip);
+static void update_settings_background_status(ApplicationState *state) {
+  if (!state->settings_widget) return;
   elder_terms::settings_widget_set_background_status(state->settings_widget,
       elder_terms::terminal_presentation_background_status(state->presentation));
+}
+
+static void update_about_renderer_status(ApplicationState *state) {
+  auto *label = state->about_renderer_label;
+  if (!label) return;
+  const auto status = elder_terms::terminal_renderer_status(elder_terms::terminal_runtime_widget(state->runtime));
+  if (status.text != gtk_label_get_text(GTK_LABEL(label))) {
+    gtk_label_set_text(GTK_LABEL(label), status.text.c_str());
+  }
+  auto *accessible = gtk_widget_get_accessible(label);
+  if (g_strcmp0(atk_object_get_description(accessible), status.tooltip.c_str()) != 0) {
+    gtk_widget_set_tooltip_text(label, status.tooltip.c_str());
+    atk_object_set_description(accessible, status.tooltip.c_str());
+  }
 }
 
 static void application_terminal_changed(void *context) {
   auto *state = static_cast<ApplicationState *>(context);
   if (!state->window || state->closing) return;
   elder_terms::refresh_terminal_presentation(state->presentation);
-  update_settings_renderer_status(state);
+  update_settings_background_status(state);
+  update_about_renderer_status(state);
   if (state->test_options.fixture) return;
   if (state->connect_when_ready && elder_terms::terminal_runtime_is_settled(state->runtime)) {
     state->connect_when_ready = false;
@@ -1043,7 +1021,7 @@ static void open_settings_dialog(ApplicationState *state) {
   };
   state->settings_widget =
       elder_terms::create_settings_widget(std::move(options));
-  update_settings_renderer_status(state);
+  update_settings_background_status(state);
   GtkWidget *settings_root =
       elder_terms::settings_widget_root(state->settings_widget);
   gtk_container_add(
@@ -1064,7 +1042,46 @@ static void on_settings_menu_item_activate(GtkMenuItem *, gpointer user_data) {
 }
 
 static void on_about_menu_item_activate(GtkMenuItem *, gpointer user_data) {
-  request_launcher_about_page(static_cast<ApplicationState *>(user_data));
+  auto *state = static_cast<ApplicationState *>(user_data);
+  if (state->about_dialog) {
+    elder_terms::present_modal_dialog(state->about_dialog);
+    return;
+  }
+
+  GtkWidget *dialog = gtk_dialog_new_with_buttons(
+      _("About elder-terms"), GTK_WINDOW(state->window), GTK_DIALOG_USE_HEADER_BAR,
+      _("Close"), GTK_RESPONSE_CLOSE, nullptr);
+  gestament_gtk_assign_accessible_id(dialog, "terminal_about_dialog");
+  gtk_window_set_default_size(GTK_WINDOW(dialog), 300, -1);
+  gtk_window_set_resizable(GTK_WINDOW(dialog), FALSE);
+
+  auto *content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+  gtk_container_set_border_width(GTK_CONTAINER(content), 16);
+  gtk_box_set_spacing(GTK_BOX(content), 8);
+  const auto version = format_translated_string(_("Version %s"), ELDER_TERMS_APPLICATION_VERSION);
+  auto *version_label = gtk_label_new(version.c_str());
+  gestament_gtk_assign_accessible_id(version_label, "terminal_about_version");
+  gtk_label_set_selectable(GTK_LABEL(version_label), TRUE);
+  gtk_box_pack_start(GTK_BOX(content), version_label, FALSE, FALSE, 0);
+
+  state->about_dialog = dialog;
+  state->about_renderer_label = gtk_label_new(nullptr);
+  gestament_gtk_assign_accessible_id(state->about_renderer_label, "terminal_about_renderer");
+  gtk_label_set_selectable(GTK_LABEL(state->about_renderer_label), TRUE);
+  gtk_box_pack_start(GTK_BOX(content), state->about_renderer_label, FALSE, FALSE, 0);
+  update_about_renderer_status(state);
+
+  auto *close = gtk_dialog_get_widget_for_response(GTK_DIALOG(dialog), GTK_RESPONSE_CLOSE);
+  gestament_gtk_assign_accessible_id(close, "terminal_about_close");
+  gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_CLOSE);
+  gtk_window_set_focus(GTK_WINDOW(dialog), close);
+  g_signal_connect_swapped(dialog, "response", G_CALLBACK(gtk_widget_destroy), dialog);
+  g_signal_connect(dialog, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer data) {
+    auto *state = static_cast<ApplicationState *>(data);
+    state->about_dialog = nullptr;
+    state->about_renderer_label = nullptr;
+  }), state);
+  elder_terms::show_modal_dialog(dialog, GTK_WINDOW(state->window));
 }
 
 static gboolean emit_transfer_dialog_current_folder_uri(gpointer data) {
@@ -2274,7 +2291,7 @@ static ApplicationState *create_session(const elder_terms::LaunchOptions &launch
         // The background status exposes the error when Settings is opened.
         if (error.empty() && !apply_runtime_settings(&app_state, app_state.settings_store, std::move(image)))
           std::cerr << "Failed to apply startup background image\n";
-        update_settings_renderer_status(&app_state);
+        update_settings_background_status(&app_state);
       });
   return &app_state;
 }

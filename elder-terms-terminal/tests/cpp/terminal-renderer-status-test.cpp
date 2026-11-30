@@ -51,19 +51,10 @@ int main(int argc, char **argv) {
       destroy_settings_widget(static_cast<SettingsWidgetState *>(data));
     }), state);
     gtk_container_add(GTK_CONTAINER(window), root);
-    const auto before = changed;
-    settings_widget_set_runtime_status(state, fallback.text, fallback.tooltip);
     gtk_widget_show_all(window);
     while (g_main_context_iteration(nullptr, FALSE)) {}
-    auto *label = find(root, "settings_runtime_status");
-    assert((label != nullptr) == runtime);
-    if (label) {
-      assert(std::string(gtk_label_get_text(GTK_LABEL(label))) == fallback.text);
-      assert(gtk_label_get_xalign(GTK_LABEL(label)) == 0);
-      assert(gtk_label_get_ellipsize(GTK_LABEL(label)) == PANGO_ELLIPSIZE_END);
-    }
-    assert(!settings_widget_is_dirty(state) && changed == before);
+    assert(find(root, "settings_runtime_status") == nullptr);
     gtk_widget_destroy(window);
   }
-  std::cout << "PASS renderer status, fallback, runtime-only footer and unchanged draft\n";
+  std::cout << "PASS renderer status, fallback and removal from Settings\n";
 }
