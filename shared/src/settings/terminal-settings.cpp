@@ -114,8 +114,8 @@ static bool validate_terminal_padding(const SettingValue &value, std::string *re
 
 static bool validate_grid_alignment(const SettingValue &value, std::string *reason) {
   const auto *mode = std::get_if<std::string>(&value);
-  if (mode && (*mode == "top" || *mode == "bottom")) return true;
-  *reason = "must be top or bottom";
+  if (mode && (*mode == "auto" || *mode == "top" || *mode == "bottom")) return true;
+  *reason = "must be auto, top, or bottom";
   return false;
 }
 
@@ -391,8 +391,11 @@ unsigned int terminal_padding_dip(const SettingsStore &store) {
 }
 
 SettingKey terminal_grid_vertical_alignment_setting_key() { return terminal_key("grid_vertical_alignment"); }
-bool terminal_grid_bottom_aligned(const SettingsStore &store) {
-  return setting_string_value_or_default(store, terminal_grid_vertical_alignment_setting_key(), "bottom") == "bottom";
+TerminalGridVerticalAlignment terminal_grid_vertical_alignment(const SettingsStore &store) {
+  const auto mode = setting_string_value_or_default(store, terminal_grid_vertical_alignment_setting_key(), "auto");
+  if (mode == "top") return TerminalGridVerticalAlignment::top;
+  if (mode == "bottom") return TerminalGridVerticalAlignment::bottom;
+  return TerminalGridVerticalAlignment::automatic;
 }
 
 SettingKey terminal_font_zoom_mode_setting_key() {
@@ -660,7 +663,7 @@ terminal_setting_definitions(TerminalDisplaySettings terminal_defaults) {
       },
       {
           .key = terminal_grid_vertical_alignment_setting_key(),
-          .default_value = SettingValue{std::string("bottom")},
+          .default_value = SettingValue{std::string("auto")},
           .validate = validate_grid_alignment,
       },
       {

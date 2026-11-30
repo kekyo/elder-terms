@@ -346,7 +346,7 @@ process.stdout.write('\\x1b[?25l\\x1b[2J\\x1b[H\\x1b[38;2;255;0;255mZOOM-STABLE'
 for (const backend of ['cairo', 'opengl']) {
   for (const mode of ['preserve-window', 'preserve-grid']) {
     it.for([1, 2])(
-      `places excess height above a padded terminal (${backend}, ${mode}, scale %i)`,
+      `aligns the padded grid and mouse input before and after overflow (${backend}, ${mode}, scale %i)`,
       async (scale, context) => {
         await withTemporaryDirectory(async (directory) => {
           const config = join(directory, 'layout.ini');
@@ -361,8 +361,12 @@ for (const backend of ['cairo', 'opengl']) {
             peer,
             `import { appendFileSync } from 'node:fs';
 process.stdin.setRawMode(true);
-process.stdin.on('data', data => appendFileSync(process.argv[2], data));
-process.stdout.write('\\x1b[?25l\\x1b[?1000h\\x1b[?1006h\\x1b[H\\x1b[48;2;213;45;41m \\x1b[0m');`
+const marker = rgb => '\\x1b[H\\x1b[48;2;' + rgb + 'm \\x1b[0m';
+process.stdin.on('data', data => {
+  if (data.toString() === 'f') process.stdout.write('\\r\\n'.repeat(process.stdout.rows + 1) + marker('41;45;213'));
+  else appendFileSync(process.argv[2], data);
+});
+process.stdout.write('\\x1b[?25l\\x1b[?1000h\\x1b[?1006h' + marker('213;45;41'));`
           );
           await writeFile(
             config,
@@ -408,30 +412,36 @@ process.stdout.write('\\x1b[?25l\\x1b[?1000h\\x1b[?1006h\\x1b[H\\x1b[48;2;213;45
                   zoomed.mainBounds.height - area.height + targetHeight
                 );
               }
-              const top = await waitForResult(async () => {
-                const layout = await readWindowCellLayout(app);
-                expect(layout.fontSizeDip).toBeGreaterThan(14);
-                const area = (await terminal.capture()).bounds;
-                const picture = PNG.sync.read((await app.capture()).image);
-                const padding = inset * scale;
-                const cellHeight = layout.cellHeight * scale;
-                const remainder =
-                  area.height * scale - 2 * padding - layout.rows * cellHeight;
-                expect(remainder).toBeGreaterThan(0);
-                expect(remainder).toBeLessThan(cellHeight);
-                const left = area.x * scale + padding;
-                const y = area.y * scale + padding + remainder;
-                const rgb = (x: number, y: number) => [
-                  ...picture.data.subarray(
-                    (y * picture.width + x) * 4,
-                    (y * picture.width + x) * 4 + 3
-                  ),
-                ];
-                expect(rgb(left, y)).toEqual([213, 45, 41]);
-                expect(rgb(left - 1, y)).not.toEqual([213, 45, 41]);
-                expect(rgb(left, y - 1)).not.toEqual([213, 45, 41]);
-                return { x: left + 1, y };
-              });
+              const gridOrigin = (bottom: boolean, color: number[]) =>
+                waitForResult(async () => {
+                  const layout = await readWindowCellLayout(app);
+                  expect(layout.fontSizeDip).toBeGreaterThan(14);
+                  const area = (await terminal.capture()).bounds;
+                  const picture = PNG.sync.read((await app.capture()).image);
+                  const padding = inset * scale;
+                  const cellHeight = layout.cellHeight * scale;
+                  const remainder =
+                    area.height * scale -
+                    2 * padding -
+                    layout.rows * cellHeight;
+                  expect(remainder).toBeGreaterThan(0);
+                  expect(remainder).toBeLessThan(cellHeight);
+                  const left = area.x * scale + padding;
+                  const y = area.y * scale + padding + (bottom ? remainder : 0);
+                  const rgb = (x: number, y: number) => [
+                    ...picture.data.subarray(
+                      (y * picture.width + x) * 4,
+                      (y * picture.width + x) * 4 + 3
+                    ),
+                  ];
+                  expect(rgb(left, y)).toEqual(color);
+                  expect(rgb(left - 1, y)).not.toEqual(color);
+                  expect(rgb(left, y - 1)).not.toEqual(color);
+                  return { x: left + 1, y };
+                });
+              await gridOrigin(mode === 'preserve-grid', [213, 45, 41]);
+              await app.input.pressKey('f');
+              const top = await gridOrigin(true, [41, 45, 213]);
               for (const y of [top.y - 1, top.y + 1]) {
                 // Keep the two presses outside the GTK double-click distance.
                 await app.input.moveMouseTo(y < top.y ? top.x + 110 : top.x, y);

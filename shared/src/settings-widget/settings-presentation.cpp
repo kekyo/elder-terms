@@ -276,6 +276,7 @@ static constexpr std::array setting_choices{
     SettingChoiceEntry{"terminal", "ambiguous_width", "wide", N_("2 columns")},
     SettingChoiceEntry{"terminal", "ambiguous_width", "font", N_("Font dependent")},
     SettingChoiceEntry{"terminal", "cursor_shape", "block", N_("Full box")},
+    SettingChoiceEntry{"terminal", "grid_vertical_alignment", "auto", N_("Auto")},
     SettingChoiceEntry{"terminal", "grid_vertical_alignment", "top", N_("Top")},
     SettingChoiceEntry{"terminal", "grid_vertical_alignment", "bottom", N_("Bottom")},
     SettingChoiceEntry{"terminal", "scrollback_compression", "none", N_("Uncompressed")},

@@ -121,7 +121,7 @@ See [selection and copying](text-selection.md) for whitespace and clipboard beha
 font_size_dip=14.5
 font_zoom_mode=preserve-window
 padding_dip=4
-grid_vertical_alignment=bottom
+grid_vertical_alignment=auto
 ambiguous_width=wide
 font_families=DejaVu Sans Mono;Noto Sans Mono CJK JP;Monospace;
 ```
@@ -140,7 +140,9 @@ Applying the mode leaves the current text and window sizes unchanged; it takes e
 You can still edit the text size, rows, or columns directly and resize the window manually in either mode.
 When the window size is constrained, such as when maximized or full screen, both modes fit the row and column counts to the actual display area.
 
-In Terminal Appearance, Terminal padding sets the inset between each edge and the cells. It defaults to 2 device-independent pixels (DIPs). Vertical grid alignment defaults to `bottom`, which leaves any height left over after fitting whole cells above the grid. Choose `top` to leave that space below the grid. Extra width stays on the right.
+In Terminal Appearance, Terminal padding sets the inset between each edge and the cells. It defaults to 2 device-independent pixels (DIPs).
+Vertical grid alignment defaults to Auto (`auto`). Rows align to the top while the output fits and to the bottom when a newline or wrapped line causes overflow. Resizing the window recalculates the alignment.
+Choose `top` or `bottom` to keep the grid at one edge. Any space smaller than a row stays below a top-aligned grid or above a bottom-aligned grid. Extra width stays on the right.
 
 For example, an inset of 4 DIP and 7 DIP of excess height give an 11 DIP top margin and a 4 DIP bottom margin with bottom alignment. Both zoom modes use this placement, including in maximized and tiled windows.
 

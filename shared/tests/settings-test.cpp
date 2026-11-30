@@ -1248,12 +1248,21 @@ static void test_terminal_font_zoom_mode() {
   auto store = create_default_settings(default_terminal_display_settings(12), "Zoom");
   const auto padding = elder_terms::make_setting_key("terminal", "padding_dip");
   const auto align = elder_terms::make_setting_key("terminal", "grid_vertical_alignment");
+  using elder_terms::TerminalGridVerticalAlignment;
   expect_true(elder_terms::terminal_padding_dip(store) == 2 &&
-      elder_terms::terminal_grid_bottom_aligned(store), "default grid must be bottom aligned with a 2 DIP inset");
+      elder_terms::terminal_grid_vertical_alignment(store) == TerminalGridVerticalAlignment::automatic,
+      "default grid must align automatically with a 2 DIP inset");
   expect_true(set_explicit_setting_value(&store, padding, gint64{0}) &&
       set_explicit_setting_value(&store, align, std::string("top")) &&
-      elder_terms::terminal_padding_dip(store) == 0 && !elder_terms::terminal_grid_bottom_aligned(store),
+      elder_terms::terminal_padding_dip(store) == 0 &&
+      elder_terms::terminal_grid_vertical_alignment(store) == TerminalGridVerticalAlignment::top,
       "explicit zero padding and top alignment must override the defaults");
+  expect_true(set_explicit_setting_value(&store, align, std::string("bottom")) &&
+      elder_terms::terminal_grid_vertical_alignment(store) == TerminalGridVerticalAlignment::bottom,
+      "explicit bottom alignment must override the default");
+  expect_true(set_explicit_setting_value(&store, align, std::string("auto")) &&
+      elder_terms::terminal_grid_vertical_alignment(store) == TerminalGridVerticalAlignment::automatic,
+      "automatic alignment must be selectable explicitly");
   expect_true(!set_explicit_setting_value(&store, padding, gint64{-1}) &&
       !set_explicit_setting_value(&store, align, std::string("diagonal")), "reject invalid grid placement");
   expect_true(mode(store) == "preserve-grid", "font zoom must preserve the grid by default");

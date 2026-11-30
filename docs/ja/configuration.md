@@ -121,7 +121,7 @@ block_copy_trim_trailing_spaces=false
 font_size_dip=14.5
 font_zoom_mode=preserve-window
 padding_dip=4
-grid_vertical_alignment=bottom
+grid_vertical_alignment=auto
 ambiguous_width=wide
 font_families=DejaVu Sans Mono;Noto Sans Mono CJK JP;Monospace;
 ```
@@ -141,7 +141,8 @@ font_families=DejaVu Sans Mono;Noto Sans Mono CJK JP;Monospace;
 最大化や全画面などでウインドウサイズが制限される場合は、どちらのモードでも実際の表示領域に行・桁数を合わせます。
 
 「端末の外観」の「端末のパディング」で、端末の四辺から文字セルまでの余白を指定できます。既定値は2論理ピクセル（DIP）です。
-「セルの縦位置」の既定値は下寄せ（`bottom`）です。端末の高さが文字セルの高さで割り切れないときは、余った分が上に入ります。上寄せ（`top`）を選ぶと下に入ります。横の余りは常に右に残ります。
+「セルの縦位置」の既定値は「自動」（`auto`）です。出力が画面に収まる間は上寄せになり、改行や折り返しで収まりきらなくなると下寄せに切り替わります。ウインドウの大きさを変えたときも、出力が収まるかどうかで縦位置が決まります。
+縦位置を固定したいときは、上寄せ（`top`）か下寄せ（`bottom`）を選んでください。1行に満たない余白は、上寄せのときは下に、下寄せのときは上に入ります。横の余りは常に右に残ります。
 たとえばパディング4 DIP、縦の余り7 DIPで下寄せにすると、上の余白は11 DIP、下は4 DIPです。どちらのズーム設定でも、最大化やタイル配置中も同じ規則を使います。
 
 `ambiguous_width`は`narrow`で1列、`wide`で2列、`font`でフォント依存になります。組み込み既定値は`narrow`です。

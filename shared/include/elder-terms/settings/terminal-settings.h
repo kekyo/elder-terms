@@ -275,10 +275,18 @@ inline constexpr int maximum_terminal_padding_dip = G_MAXINT / 2;
 ELDER_TERMS_API SettingKey terminal_padding_dip_setting_key();
 /** @param store Layered settings. @returns Inset on each edge in logical pixels. */
 ELDER_TERMS_API unsigned int terminal_padding_dip(const SettingsStore &store);
+
+/** Vertical placement of whole rows within the terminal's padded area. */
+enum class TerminalGridVerticalAlignment {
+  automatic, /**< Align to the top while the output fits, then to the bottom on overflow. */
+  top,       /**< Leave unused height below the grid. */
+  bottom,    /**< Leave unused height above the grid. */
+};
+
 /** @returns Key for the vertical position of the terminal grid. */
 ELDER_TERMS_API SettingKey terminal_grid_vertical_alignment_setting_key();
-/** @param store Layered settings. @returns True to leave excess height above the grid. */
-ELDER_TERMS_API bool terminal_grid_bottom_aligned(const SettingsStore &store);
+/** @param store Layered settings. @returns Effective grid alignment, automatic by default. */
+ELDER_TERMS_API TerminalGridVerticalAlignment terminal_grid_vertical_alignment(const SettingsStore &store);
 
 /** Size retained by keyboard and Ctrl+wheel font zoom operations. */
 enum class TerminalFontZoomMode {
