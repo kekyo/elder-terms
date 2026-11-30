@@ -135,7 +135,8 @@ static std::string glyphs(const TabVideo &video, GtkWidget *caption, int x, int 
   std::string mask;
   for (int y = 0; y < gtk_widget_get_allocated_height(caption); ++y)
     for (int dx = 0; dx < width; ++dx)
-      mask.push_back(video.red({point.x + dx, point.y + y}) > 190);
+      // Only solid white ink stays the same when the tab changes background.
+      mask.push_back(video.red({point.x + dx, point.y + y}) == 255);
   return mask;
 }
 
@@ -315,7 +316,9 @@ extern "C" int __wrap_main(int argc, char **argv) {
   set_main_window_title(&*first, "Current session title");
   paint(row);
   assert(std::string(gtk_label_get_text(caption)) == "Current session title");
-  assert(pixel(row, 15, 3) == 0x6c2422);
+  constexpr unsigned idle_red = 0x5c2422;
+  constexpr unsigned selected_red = 0x6c2422;
+  assert(pixel(row, 15, 3) == idle_red);
   const auto full_width = gtk_widget_get_allocated_width(GTK_WIDGET(caption));
   const auto height = gtk_widget_get_allocated_height(row);
   auto *selected = GTK_WIDGET(gtk_list_box_get_row_at_index(list, 1));
@@ -323,12 +326,23 @@ extern "C" int __wrap_main(int argc, char **argv) {
   int gap = 0;
   for (int y = height - 4; y < height + 8; ++y) {
     const auto color = pixel(row, 15, y);
-    if (color != 0x6c2422 && color != blue) ++gap;
+    if (color != idle_red && color != blue) ++gap;
   }
   assert(gap == 2);
-  assert(pixel(selected, 0, height / 2) != blue);
-  assert(pixel(row, 0, height / 2) == pixel(row, 15, 3));
+  const auto stripe = pixel(selected, 0, height / 2);
+  assert(stripe != blue);
+  for (int x = 0; x < 4; ++x) {
+    assert(pixel(selected, x, height / 2) == stripe);
+    assert(pixel(row, x, height / 2) == idle_red);
+  }
+  assert(pixel(selected, 4, height / 2) == blue);
+  select_terminal_tab(a);
+  paint(row);
+  assert(pixel(row, 15, 3) == selected_red);
   point_at(row, 65, height / 2);
+  assert(pixel(row, 15, 3) == 0x732a28);
+  select_terminal_tab(b);
+  paint(row);
   assert(pixel(row, 15, 3) == 0x732a28);
   assert(gtk_widget_get_allocated_width(GTK_WIDGET(caption)) < full_width);
   assert(gtk_widget_get_allocated_height(row) == height);
@@ -358,7 +372,7 @@ extern "C" int __wrap_main(int argc, char **argv) {
       GTK_STYLE_PROVIDER(theme), GTK_STYLE_PROVIDER_PRIORITY_USER);
   set_main_window_colors(&*first, {});
   paint(row);
-  assert(pixel(row, 15, 3) == 0xebebeb);
+  assert(pixel(row, 15, 3) == 0xd4d4d4);
   gtk_style_context_remove_provider(gtk_widget_get_style_context(first->header_bar), GTK_STYLE_PROVIDER(theme));
   g_object_unref(theme);
   set_main_window_colors(&*first, {RgbColor{0x7a, 0x22, 0x22}, {}});
@@ -373,6 +387,8 @@ extern "C" int __wrap_main(int argc, char **argv) {
   const auto b_center = band_point(selected, 50);
   const auto b_header = band_point(second->header_bar, 50);
   const auto b_base = video.red(b_center);
+  const int idle_channel = video.red(a_center);
+  constexpr int selected_channel = selected_red >> 16;
   const auto header_base = video.red(b_header);
   const unsigned char output[] = {'x'};
   note_main_window_output(&*first, output);
@@ -382,12 +398,12 @@ extern "C" int __wrap_main(int argc, char **argv) {
     video.next();
     if (!saw_background) {
       assert(video.red(b_center) == b_base && video.red(b_header) == header_base);
-      if (video.red(a_left) > 0x6c + 8 && video.red(a_right) == 0x6c) {
+      if (video.red(a_left) > idle_channel + 8 && video.red(a_right) == idle_channel) {
         saw_background = true;
         select_terminal_tab(a);
       }
-    } else if (video.red(a_center) > 0x6c + 10 && video.red(a_left) < 0x6c + 4 &&
-        video.red(a_right) < 0x6c + 4 && video.red(band_point(first->header_bar, 50)) > 0x7a + 10) {
+    } else if (video.red(a_center) > selected_channel + 10 && video.red(a_left) < selected_channel + 4 &&
+        video.red(a_right) < selected_channel + 4 && video.red(band_point(first->header_bar, 50)) > 0x7a + 10) {
       saw_shared_center = true;
     }
   } while (g_get_monotonic_time() - start < 1600000);
@@ -399,10 +415,10 @@ extern "C" int __wrap_main(int argc, char **argv) {
   do {
     video.next();
     const int flash = video.red(a_center);
-    if (flash > 0x6c + 5 && flash == video.red(a_right) && flash == video.red(a_left)) saw_flash = true;
+    if (flash > idle_channel + 5 && flash == video.red(a_right) && flash == video.red(a_left)) saw_flash = true;
     assert(video.red(b_center) == b_base && video.red(b_header) == header_base);
   } while (titlebar_effects_running(first->header_bar));
-  assert(saw_flash && video.red(a_center) == 0x6c);
+  assert(saw_flash && video.red(a_center) == idle_channel);
   check_second_row_scroll(*second, video);
   check_title_scroll(*first, a, video, GTK_WIDGET(caption));
   destroy_terminal_runtime(second->runtime);

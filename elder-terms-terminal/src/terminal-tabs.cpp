@@ -528,7 +528,7 @@ TerminalTab *create_terminal_tab(MainWindow *page, bool docking_enabled, Termina
       ".terminal-dock-handle {padding:0; border:0; min-width:0; min-height:0; background:none; box-shadow:none;}"
       "list.terminal-tab-list {padding:2px;}"
       "row.terminal-tab {padding:0; min-height:36px; background-image:none; box-shadow:none; border:0;"
-      " border-left:2px solid transparent; transition:none;}"
+      " border-left:4px solid transparent; transition:none;}"
       "row.terminal-tab:selected {border-left-color:currentColor;}"
       "row.terminal-tab button {background:none; color:inherit; border:0; box-shadow:none; text-shadow:none;"
       " padding:0 4px; min-width:0; min-height:0;}"

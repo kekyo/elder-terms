@@ -29,15 +29,17 @@ static void update_palette(GtkWidget *row) {
   if (!base) base = sample_titlebar_background(palette.page.header_bar);
   if (!base || palette.last_color == packed(*base)) return;
   palette.last_color = packed(*base);
-  auto lch = srgb_to_oklch(*base);
-  lch.chroma *= .85;
-  const auto hover = oklch_to_srgb(lch);
-  lch.lightness *= .94;
-  const auto normal = oklch_to_srgb(lch);
+  const auto lch = srgb_to_oklch(*base);
+  const auto idle = oklch_to_srgb({lch.lightness * .87, lch.chroma * .68, lch.hue});
+  const auto selected = oklch_to_srgb({lch.lightness * .94, lch.chroma * .85, lch.hue});
+  const auto hover = oklch_to_srgb({lch.lightness, lch.chroma * .85, lch.hue});
   auto *css = g_strdup_printf(
       "row.terminal-tab { background-color:#%06x; color:#%06x; }"
+      "row.terminal-tab:selected { background-color:#%06x; color:#%06x; }"
       "row.terminal-tab:hover { background-color:#%06x; color:#%06x; }",
-      packed(normal), packed(contrasting_foreground(normal)), packed(hover), packed(contrasting_foreground(hover)));
+      packed(idle), packed(contrasting_foreground(idle)),
+      packed(selected), packed(contrasting_foreground(selected)),
+      packed(hover), packed(contrasting_foreground(hover)));
   gtk_css_provider_load_from_data(palette.provider, css, -1, nullptr);
   g_free(css);
 }
