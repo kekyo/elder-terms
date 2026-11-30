@@ -143,10 +143,9 @@ install_data(
   'deps/boxrig/deps/libpng/LICENSE',
   'deps/boxrig/deps/zlib/LICENSE',
   'deps/boxrig/resources/unicode/18.0.0/LICENSE.txt',
-  'deps/boxrig/data/encoding/whatwg/LICENSE',
   rename: ['LICENSE', 'README.md', 'README_ja.md', 'sources.json',
     'utf8proc-LICENSE.md', 'libpng-LICENSE', 'zlib-LICENSE',
-    'Unicode-LICENSE.txt', 'WHATWG-Encoding-LICENSE'],
+    'Unicode-LICENSE.txt'],
   install_dir: get_option('datadir') / 'doc/elder-terms/licenses/boxrig',
 )
 custom_target('boxrig-wayland-protocol-notices',
