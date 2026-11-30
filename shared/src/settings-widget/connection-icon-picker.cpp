@@ -414,6 +414,7 @@ GtkWidget *create_connection_icon_picker(GtkWidget *relative_to,
   atk_object_set_name(gtk_widget_get_accessible(picker->search), _("Search icons…"));
   gtk_box_pack_start(GTK_BOX(box), picker->search, FALSE, FALSE, 0);
   gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(picker->scroll), GTK_POLICY_NEVER, GTK_POLICY_ALWAYS);
+  gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(picker->scroll), FALSE);
   identify(gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW(picker->scroll)),
       prefix + "_general_icon_scrollbar");
   gtk_widget_set_size_request(picker->scroll, 432, 300);
@@ -430,11 +431,12 @@ GtkWidget *create_connection_icon_picker(GtkWidget *relative_to,
   gtk_widget_show_all(picker->sticky);
   gtk_widget_set_no_show_all(picker->sticky, TRUE);
   gtk_widget_hide(picker->sticky);
-  g_signal_connect(picker->overlay, "get-child-position", G_CALLBACK(+[](GtkOverlay *, GtkWidget *, GdkRectangle *allocation, gpointer data) -> gboolean {
+  g_signal_connect(picker->overlay, "get-child-position", G_CALLBACK(+[](GtkOverlay *overlay, GtkWidget *, GdkRectangle *allocation, gpointer data) -> gboolean {
     auto *picker = static_cast<ConnectionIconPicker *>(data);
     int height = 0;
     gtk_widget_get_preferred_height(picker->sticky, nullptr, &height);
     allocation->x = 0;
+    gtk_widget_translate_coordinates(picker->viewport, GTK_WIDGET(overlay), 0, 0, &allocation->x, nullptr);
     allocation->y = picker->sticky_y;
     allocation->width = gtk_widget_get_allocated_width(picker->viewport);
     allocation->height = height;
