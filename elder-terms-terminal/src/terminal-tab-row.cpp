@@ -36,7 +36,7 @@ static void update_palette(GtkWidget *row) {
   auto *css = g_strdup_printf(
       "row.terminal-tab { background-color:#%06x; color:#%06x; }"
       "row.terminal-tab:selected { background-color:#%06x; color:#%06x; }"
-      "row.terminal-tab:hover { background-color:#%06x; color:#%06x; }",
+      "row.terminal-tab.pointer-hover { background-color:#%06x; color:#%06x; }",
       packed(idle), packed(contrasting_foreground(idle)),
       packed(selected), packed(contrasting_foreground(selected)),
       packed(hover), packed(contrasting_foreground(hover)));
@@ -46,6 +46,20 @@ static void update_palette(GtkWidget *row) {
 
 void update_terminal_tab_colors(MainWindow &page) {
   if (page.tab_row) update_palette(page.tab_row);
+}
+
+static void set_tab_hover(GtkWidget *button, bool hovered) {
+  auto *line = gtk_widget_get_parent(button);
+  auto *style = gtk_widget_get_style_context(gtk_widget_get_parent(line));
+  if (hovered) gtk_style_context_add_class(style, "pointer-hover");
+  else gtk_style_context_remove_class(style, "pointer-hover");
+  // Keep Close available to the first pointer press, even before the row is redrawn.
+  gtk_widget_set_can_focus(button, hovered);
+  gtk_widget_set_opacity(button, hovered ? 1 : 0);
+  int width = 0;
+  gtk_widget_get_preferred_width(button, nullptr, &width);
+  auto *pick = gtk_bin_get_child(GTK_BIN(line));
+  gtk_widget_set_margin_end(gtk_bin_get_child(GTK_BIN(pick)), hovered ? width : 0);
 }
 
 TerminalTabRow create_terminal_tab_row(MainWindow &page) {
@@ -64,24 +78,21 @@ TerminalTabRow create_terminal_tab_row(MainWindow &page) {
   gtk_widget_set_tooltip_text(close, _("Close"));
   gtk_widget_set_halign(close, GTK_ALIGN_END);
   gtk_widget_set_opacity(close, 0);
-  gtk_widget_set_sensitive(close, FALSE);
+  gtk_widget_set_can_focus(close, FALSE);
   gtk_container_add(GTK_CONTAINER(line), pick);
   gtk_overlay_add_overlay(GTK_OVERLAY(line), close);
   gtk_container_add(GTK_CONTAINER(row), line);
   gtk_style_context_add_class(gtk_widget_get_style_context(row), "terminal-tab");
-  g_signal_connect(row, "state-flags-changed", G_CALLBACK(+[](GtkWidget *row, GtkStateFlags previous, gpointer data) {
-    const auto flags = gtk_widget_get_state_flags(row);
-    if (!((flags ^ previous) & GTK_STATE_FLAG_PRELIGHT)) return;
-    auto *button = GTK_WIDGET(data);
-    const bool hovered = flags & GTK_STATE_FLAG_PRELIGHT;
-    // Keep the overlay allocated so a press arriving with the crossing event
-    // hits Close immediately. Only a hovered row gives it input or text space.
-    gtk_widget_set_sensitive(button, hovered);
-    gtk_widget_set_opacity(button, hovered ? 1 : 0);
-    int width = 0;
-    gtk_widget_get_preferred_width(button, nullptr, &width);
-    auto *pick = gtk_bin_get_child(GTK_BIN(gtk_widget_get_parent(button)));
-    gtk_widget_set_margin_end(gtk_bin_get_child(GTK_BIN(pick)), hovered ? width : 0);
+  // Capture crossings on both buttons. The list box can keep another row
+  // prelit when the pointer moves directly between their overlay windows.
+  auto *motion = gtk_event_controller_motion_new(row);
+  gtk_event_controller_set_propagation_phase(motion, GTK_PHASE_CAPTURE);
+  g_object_set_data_full(G_OBJECT(row), "tab-motion", motion, g_object_unref);
+  g_signal_connect(motion, "enter", G_CALLBACK(+[](GtkEventControllerMotion *, double, double, gpointer data) {
+    set_tab_hover(GTK_WIDGET(data), true);
+  }), close);
+  g_signal_connect(motion, "leave", G_CALLBACK(+[](GtkEventControllerMotion *, gpointer data) {
+    set_tab_hover(GTK_WIDGET(data), false);
   }), close);
   auto *palette = new TabPalette{page};
   g_object_set_data_full(G_OBJECT(row), "tab-palette", palette,
