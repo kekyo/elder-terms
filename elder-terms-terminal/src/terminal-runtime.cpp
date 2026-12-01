@@ -113,7 +113,7 @@ struct TerminalRuntime {
   int command_start_height = 0;
   boxrig_ui_window_state window_state = BOXRIG_UI_WINDOW_NORMAL;
   std::optional<bool> zoom_preserve_window;
-  bool cell_geometry_hints = true;
+  bool drag_hints_deferred = false;
   void (*changed)(void *) = nullptr;
   void *changed_context = nullptr;
   std::function<void()> prepare_frame;
@@ -906,8 +906,6 @@ static bool process_layout(TerminalRuntime *runtime) {
   runtime->command_allocation = runtime->allocation_generation;
   runtime->command_start_width = gtk_widget_get_allocated_width(widget);
   runtime->command_start_height = gtk_widget_get_allocated_height(widget);
-  if (!ui_result(boxrig_gtk3_terminal_widget_set_geometry_hints(
-      runtime->widget, runtime->window, runtime->cell_geometry_hints), "geometry hints")) return false;
   // GtkWindow accounts for CSD itself; only actual content siblings are added.
   gtk_window_resize(runtime->window, static_cast<int>(logical_width) + extra_width,
                     static_cast<int>(logical_height) + extra_height);
@@ -1137,9 +1135,9 @@ static void allocated(GtkWidget *, GtkAllocation *, gpointer context) {
 
 static void mapped(GtkWidget *, gpointer context) {
   auto *runtime = static_cast<TerminalRuntime *>(context);
-  // An initial preferred grid can already fit its allocation and therefore
-  // need no content-size action. Install native hints on that path as well.
-  ui_result(boxrig_gtk3_terminal_widget_set_geometry_hints(runtime->widget, runtime->window, runtime->cell_geometry_hints), "geometry hints");
+  // The selected widget tracks cell metrics and window chrome on each allocation.
+  if (runtime->selected && !runtime->ui_failed && !runtime->drag_hints_deferred)
+    ui_result(boxrig_gtk3_terminal_widget_set_geometry_hints(runtime->widget, runtime->window, true), "geometry hints");
   request_frame(runtime);
 }
 
@@ -1157,7 +1155,6 @@ static gboolean window_state_changed(GtkWidget *, GdkEventWindowState *event, gp
       (flags & GDK_WINDOW_STATE_TILED) ? BOXRIG_UI_WINDOW_TILED : BOXRIG_UI_WINDOW_NORMAL;
   if (runtime->selected && !runtime->ui_failed) {
     ui_result(boxrig_gtk3_terminal_widget_set_window_state(runtime->widget, runtime->window_state), "window state");
-    ui_result(boxrig_gtk3_terminal_widget_set_geometry_hints(runtime->widget, runtime->window, runtime->cell_geometry_hints), "geometry hints");
   }
   request_frame(runtime);
   return FALSE;
@@ -1291,6 +1288,8 @@ TerminalConnection *terminal_runtime_connection(TerminalRuntime *runtime) { retu
 void terminal_runtime_set_window(TerminalRuntime *runtime, GtkWindow *window, GtkBox *content, bool selected) {
   runtime->content = content;
   if (runtime->window == window && runtime->selected == selected) return;
+  if (runtime->selected && !runtime->ui_failed)
+    ui_result(boxrig_gtk3_terminal_widget_set_geometry_hints(runtime->widget, runtime->window, false), "release geometry hints");
   g_signal_handlers_disconnect_by_data(runtime->window, runtime);
   runtime->window = window;
   runtime->selected = selected;
@@ -1300,6 +1299,14 @@ void terminal_runtime_set_window(TerminalRuntime *runtime, GtkWindow *window, Gt
   GdkEventWindowState state{};
   if (auto *native = gtk_widget_get_window(GTK_WIDGET(window))) state.new_window_state = gdk_window_get_state(native);
   window_state_changed(GTK_WIDGET(window), &state, runtime);
+  if (gtk_widget_get_mapped(GTK_WIDGET(runtime->widget)) && !runtime->ui_failed && !runtime->drag_hints_deferred)
+    ui_result(boxrig_gtk3_terminal_widget_set_geometry_hints(runtime->widget, window, true), "geometry hints");
+}
+
+void terminal_runtime_prepare_resize(TerminalRuntime *runtime) {
+  if (runtime->drag_hints_deferred && runtime->selected && !runtime->ui_failed &&
+      ui_result(boxrig_gtk3_terminal_widget_set_geometry_hints(runtime->widget, runtime->window, true), "geometry hints"))
+    runtime->drag_hints_deferred = false;
 }
 
 void destroy_terminal_runtime(TerminalRuntime *runtime) {
@@ -1424,10 +1431,12 @@ boxrig_ui_status terminal_runtime_visual_zoom(TerminalRuntime *runtime, boxrig_f
     bool preserve_window) {
   if (runtime->zoom_preserve_window && *runtime->zoom_preserve_window != preserve_window)
     return BOXRIG_UI_BUSY;
-  if (runtime->cell_geometry_hints == preserve_window) {
-    const auto hints = boxrig_gtk3_terminal_widget_set_geometry_hints(runtime->widget, runtime->window, !preserve_window);
-    if (hints != BOXRIG_UI_OK) return hints;
-    runtime->cell_geometry_hints = !preserve_window;
+  // Some window managers immediately fit the window when its increments
+  // change. Keep its zoomed size until the user starts the next frame drag.
+  if (preserve_window != runtime->drag_hints_deferred) {
+    const auto status = boxrig_gtk3_terminal_widget_set_geometry_hints(runtime->widget, runtime->window, !preserve_window);
+    if (status != BOXRIG_UI_OK) return status;
+    runtime->drag_hints_deferred = preserve_window;
   }
   bool changed = false;
   const auto status = boxrig_gtk3_terminal_widget_visual_zoom(runtime->widget,

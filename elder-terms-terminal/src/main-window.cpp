@@ -1142,7 +1142,8 @@ std::optional<MainWindow> load_main_window(TerminalAmbiguousWidth ambiguous_widt
   gtk_widget_set_vexpand(main_window.frame_start_border, TRUE);
   gtk_widget_set_vexpand(main_window.frame_end_border, TRUE);
   install_window_resize_borders(GTK_WINDOW(main_window.window), main_window.frame_start_border,
-      main_window.frame_end_border, main_window.frame_bottom_border);
+      main_window.frame_end_border, main_window.frame_bottom_border,
+      [runtime = main_window.runtime] { terminal_runtime_prepare_resize(runtime); });
   PangoAttrList *status_attributes = pango_attr_list_new();
   pango_attr_list_insert(status_attributes,
                          pango_attr_font_features_new("tnum=1"));
