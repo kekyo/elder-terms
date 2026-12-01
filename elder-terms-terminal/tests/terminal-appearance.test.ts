@@ -10,7 +10,11 @@ import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { describe, expect, it } from 'vitest';
 import { waitForResult } from 'gestament/testing';
-import { runGtkTest, readTerminalGridLayout } from './gtk-test-helpers';
+import {
+  runGtkTest,
+  readTerminalGridLayout,
+  readTerminalGridPixels,
+} from './gtk-test-helpers.ts';
 import {
   withTemporaryDirectory,
   expectElementKind,
@@ -56,7 +60,10 @@ process.stdout.write('\\x1b]12;#ffffff\\x07\\x1b[48;2;0;0;0m\\x1b[2J\\x1b[H\\x1b
             const layout = await readTerminalGridLayout(app);
             const terminal = await app.getById('terminal_view');
             await waitForResult(async () => {
-              const png = PNG.sync.read((await terminal.capture()).image);
+              const png = readTerminalGridPixels(
+                await terminal.capture(),
+                layout
+              );
               let white = 0;
               for (let y = 0; y < layout.cellHeight; y++)
                 for (let x = 0; x < layout.cellWidth; x++) {
@@ -80,7 +87,10 @@ process.stdout.write('\\x1b]12;#ffffff\\x07\\x1b[48;2;0;0;0m\\x1b[2J\\x1b[H\\x1b
             // The existing modal overlay dims white to 166 while Settings is open.
             // Count the box geometry in both states, preserving that behavior.
             const count = async (): Promise<number> => {
-              const png = PNG.sync.read((await terminal.capture()).image);
+              const png = readTerminalGridPixels(
+                await terminal.capture(),
+                layout
+              );
               let ink = 0;
               for (let y = 0; y < layout.cellHeight; y++)
                 for (let x = 0; x < layout.cellWidth; x++) {
@@ -126,7 +136,7 @@ process.stdout.write('\\x1b]12;#ffffff\\x07\\x1b[48;2;0;0;0m\\x1b[2J\\x1b[H\\x1b
                   '-video_size',
                   `${layout.cellWidth}x${layout.cellHeight}`,
                   '-i',
-                  `${env.DISPLAY}+${layout.terminalCapture.bounds.x},${layout.terminalCapture.bounds.y}`,
+                  `${env.DISPLAY}+${layout.gridX},${layout.gridY}`,
                   '-frames:v',
                   '90',
                   '-c:v',
@@ -331,7 +341,7 @@ process.stdout.write('\\x1b]12;#ffffff\\x07\\x1b[48;2;0;0;0m\\x1b[2J\\x1b[H\\x1b
     });
   }
 
-  it('keeps the active renderer at the left and actions at the right of the settings footer', async (context) => {
+  it('keeps settings actions at the right and shows the active renderer in About', async (context) => {
     await withTemporaryDirectory(async (directory) => {
       const config = join(directory, 'renderer.ini');
       await writeFile(config, '[terminal]\n');
@@ -347,8 +357,46 @@ process.stdout.write('\\x1b]12;#ffffff\\x07\\x1b[48;2;0;0;0m\\x1b[2J\\x1b[H\\x1b
             await app.getById('settings_menu_item'),
             'menuItem'
           ).click();
+          for (const width of [560, 900]) {
+            await expectElementKind(
+              await app.getById('settings_dialog'),
+              'window'
+            ).resizeTo(width, 430);
+            await waitForResult(async () => {
+              const panel = (
+                await (await app.getById('settings_action_row')).capture()
+              ).bounds;
+              const apply = (
+                await (await app.getById('settings_apply_button')).capture()
+              ).bounds;
+              const save = (
+                await (await app.getById('settings_save_button')).capture()
+              ).bounds;
+              const cancel = (
+                await (await app.getById('settings_cancel_button')).capture()
+              ).bounds;
+              expect(apply.x + apply.width).toBeLessThan(save.x);
+              expect(save.x + save.width).toBeLessThan(cancel.x);
+              expect(panel.x + panel.width - cancel.x - cancel.width).toBe(12);
+            });
+          }
+          await expectElementKind(
+            await app.getById('settings_cancel_button'),
+            'button'
+          ).click();
+          await waitForResult(async () =>
+            expect(await app.getWindowCount()).toBe(1)
+          );
+          await expectElementKind(
+            await app.getById('application_menu_button'),
+            'toggleButton'
+          ).click();
+          await expectElementKind(
+            await app.getById('about_menu_item'),
+            'menuItem'
+          ).click();
           const label = expectElementKind(
-            await app.getById('settings_runtime_status'),
+            await app.getById('terminal_about_renderer'),
             'label'
           );
           await waitForResult(async () =>
@@ -363,43 +411,9 @@ process.stdout.write('\\x1b]12;#ffffff\\x07\\x1b[48;2;0;0;0m\\x1b[2J\\x1b[H\\x1b
               native.includes('backend=opengl') ? 'OpenGL' : 'Cairo'
             )
           ).toBe(true);
-          for (const width of [560, 900]) {
-            await expectElementKind(
-              await app.getById('settings_dialog'),
-              'window'
-            ).resizeTo(width, 430);
-            await waitForResult(async () => {
-              const panel = (
-                await (await app.getById('settings_action_row')).capture()
-              ).bounds;
-              const status = (await label.capture()).bounds;
-              const apply = (
-                await (await app.getById('settings_apply_button')).capture()
-              ).bounds;
-              const save = (
-                await (await app.getById('settings_save_button')).capture()
-              ).bounds;
-              const cancel = (
-                await (await app.getById('settings_cancel_button')).capture()
-              ).bounds;
-              expect(status.x - panel.x).toBe(12);
-              expect(status.x + status.width).toBeLessThanOrEqual(apply.x);
-              expect(apply.x + apply.width).toBeLessThan(save.x);
-              expect(save.x + save.width).toBeLessThan(cancel.x);
-              expect(panel.x + panel.width - cancel.x - cancel.width).toBe(12);
-              expect(
-                Math.abs(
-                  status.y + status.height / 2 - cancel.y - cancel.height / 2
-                )
-              ).toBeLessThan(2);
-            });
-          }
-          await evidence.captureEvidence('renderer-footer', async () =>
-            app.capture()
+          await evidence.captureEvidence('terminal-about', async () =>
+            (await app.getById('terminal_about_dialog')).capture()
           );
-          expect(
-            (await (await app.getById('settings_save_button')).info()).states
-          ).toContain('showing');
         }
       );
     });

@@ -3401,3 +3401,48 @@ msgstr "Material (黒)"
 
 msgid "Material (White)"
 msgstr "Material (白)"
+
+msgid "Show activity indicators"
+msgstr "通信インジケーターを表示"
+
+msgid "Drop regular files to send"
+msgstr "送信するファイルをドロップしてください"
+
+msgid "Drop one file for text send"
+msgstr "テキスト送信ではファイルを1つドロップしてください"
+
+msgid "Could not create the temporary download folder"
+msgstr "受信用の一時フォルダーを作成できませんでした"
+
+msgid "Terminal padding (DIP)"
+msgstr "端末のパディング（DIP）"
+
+msgid "Vertical grid alignment"
+msgstr "セルの縦位置"
+
+msgid "Top"
+msgstr "上寄せ"
+
+msgid "Undock terminal shortcut"
+msgstr "端末を分離するショートカット"
+
+msgid "Clear the text selection to move this terminal"
+msgstr "文字の選択を解除すると、この端末を移せます"
+
+msgid "Drag to dock all tabs in another terminal window"
+msgstr "別の端末ウインドウにドラッグして、すべてのタブをドッキング"
+
+msgid "Scrollback storage"
+msgstr "履歴バッファの管理方式"
+
+msgid "Uncompressed"
+msgstr "非圧縮"
+
+msgid "Custom compression"
+msgstr "独自圧縮"
+
+msgid "DEFLATE (level 1)"
+msgstr "DEFLATE（レベル1）"
+
+msgid "Allow terminal docking"
+msgstr "端末のドッキングを許可"

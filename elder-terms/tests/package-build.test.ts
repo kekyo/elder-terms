@@ -3,7 +3,11 @@
 // Under MIT.
 // https://github.com/kekyo/elder-terms/
 
-import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import {
+  execFileSync,
+  spawnSync,
+  type SpawnSyncReturns,
+} from 'node:child_process';
 import {
   chmodSync,
   copyFileSync,
@@ -205,7 +209,6 @@ Description: GTK terminal for serial, TELNET, local shell, SSH, SFTP, and FTP co
     'libpng-LICENSE',
     'zlib-LICENSE',
     'Unicode-LICENSE.txt',
-    'WHATWG-Encoding-LICENSE',
     'Wayland-protocols-NOTICES.md',
   ]) {
     textFiles.set(
@@ -406,13 +409,14 @@ container_image_for_target debian trixie riscv64
       }
     );
     expectSuccess(versions, 'build SDK version lookup failed');
-    expect(versions.stdout.trim().split(/\s+/)).toEqual([
-      '0.15.0',
-      '0.15.0',
-      '0.15.0',
-      '0.15.0',
-      '0.15.0',
-    ]);
+    const checkoutVersion = execFileSync(
+      join(projectRoot, 'node_modules/.bin/screw-up'),
+      ['format', '-e', '{version}', '-f'],
+      { cwd: join(projectRoot, 'deps/boxrig'), encoding: 'utf8' }
+    ).trim();
+    expect(versions.stdout.trim().split(/\s+/)).toEqual(
+      Array(5).fill(checkoutVersion)
+    );
   });
 
   it('builds a usable SDK from relocated host-prepared tools without target npm or Git', () => {
@@ -562,7 +566,14 @@ int main(void) {
       { ...process.env, PKG_CONFIG_PATH: join(sdk, 'lib/pkgconfig') }
     );
     expectSuccess(versions, 'prepared SDK version lookup failed');
-    expect(versions.stdout.trim().split(/\s+/)).toEqual(['0.15.0', '0.15.0']);
+    const packagedVersion = readFileSync(
+      join(relocated, 'boxrig/version.txt'),
+      'utf8'
+    ).trim();
+    expect(versions.stdout.trim().split(/\s+/)).toEqual([
+      packagedVersion,
+      packagedVersion,
+    ]);
     const consumer = join(temporaryRoot, 'prepared-sdk-consumer');
     expectSuccess(
       run('cc', [
@@ -1330,7 +1341,6 @@ exit 1
         'libpng-LICENSE',
         'zlib-LICENSE',
         'Unicode-LICENSE.txt',
-        'WHATWG-Encoding-LICENSE',
         'Wayland-protocols-NOTICES.md',
       ].map((name) => `usr/share/doc/elder-terms/licenses/boxrig/${name}`),
       'usr/share/doc/elder-terms/licenses/jemalloc/COPYING',
@@ -1455,32 +1465,29 @@ exit 1
         'utf8'
       )
     ).toContain(`<release version="${installedVersion}"`);
+    const terminalBinary = join(
+      libraryDirectory,
+      'elder-terms/elder-terms-terminal/elder-terms-terminal'
+    );
+    const transferBinary = join(
+      libraryDirectory,
+      'elder-terms/elder-terms-file-transfer/elder-terms-file-transfer'
+    );
     const expectedLinks = new Map([
       [
         'bin/elder-terms',
         join('..', libraryDirectory, 'elder-terms/launcher/elder-terms'),
       ],
-      [
-        'bin/elder-terms-terminal',
-        join(
-          '..',
-          libraryDirectory,
-          'elder-terms/elder-terms-terminal/elder-terms-terminal'
-        ),
-      ],
-      [
-        'bin/elder-terms-file-transfer',
-        join(
-          '..',
-          libraryDirectory,
-          'elder-terms/elder-terms-file-transfer/elder-terms-file-transfer'
-        ),
-      ],
+      ['bin/elder-terms-terminal', join('..', terminalBinary)],
+      ['bin/elder-terms-file-transfer', join('..', transferBinary)],
     ]);
     for (const [linkPath, expectedTarget] of expectedLinks) {
       const path = join(installedRoot, linkPath);
       expect(lstatSync(path).isSymbolicLink()).toBe(true);
       expect(readlinkSync(path)).toBe(expectedTarget);
+      expect(realpathSync(path)).toBe(
+        join(realpathSync(installedRoot), 'bin', expectedTarget)
+      );
     }
     for (const relativePath of [
       join(libraryDirectory, 'elder-terms/libelder-terms.so.0'),
@@ -1541,12 +1548,19 @@ exit 1
     const environment = { ...process.env };
     delete environment.LD_LIBRARY_PATH;
     delete environment.LD_PRELOAD;
-    // ldd's direct loader invocation does not resolve executable symlinks as exec does.
-    const loaded = run('ldd', [realpathSync(terminal)], environment);
+    // Inspect the staged binaries at their verified installation paths.
+    const loaded = run(
+      'ldd',
+      ['--', join(installedRoot, terminalBinary)],
+      environment
+    );
     expectSuccess(loaded, 'installed terminal dependency resolution failed');
     expect(loaded.stdout).not.toContain('not found');
-    const transfer = join(installedRoot, 'bin/elder-terms-file-transfer');
-    const transferLibraries = run('ldd', [realpathSync(transfer)], environment);
+    const transferLibraries = run(
+      'ldd',
+      ['--', join(installedRoot, transferBinary)],
+      environment
+    );
     expectSuccess(
       transferLibraries,
       'installed file transfer dependency resolution failed'
@@ -1572,7 +1586,7 @@ exit 1
       libraryDirectory,
       'elder-terms/elder-terms-file-transfer/elder-terms-smb1-worker'
     );
-    const helperLibraries = run('ldd', [helper], environment);
+    const helperLibraries = run('ldd', ['--', helper], environment);
     expectSuccess(
       helperLibraries,
       'installed SMB1 helper dependency resolution failed'

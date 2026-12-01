@@ -146,6 +146,7 @@ struct SettingsWidgetState {
   GtkWidget *general_compact_mode_combo = nullptr;
   GtkWidget *general_receive_effect_combo = nullptr;
   GtkWidget *general_show_border_combo = nullptr;
+  GtkWidget *general_show_indicators_combo = nullptr;
   GtkWidget *general_border_width_entry = nullptr;
   bool general_border_width_valid = true;
   KeyBindingInputWidgetState *general_open_connection_input = nullptr;
@@ -160,8 +161,13 @@ struct SettingsWidgetState {
   GtkWidget *terminal_width_entry = nullptr;
   GtkWidget *terminal_height_entry = nullptr;
   GtkWidget *terminal_scrollback_lines_entry = nullptr;
+  GtkWidget *terminal_scrollback_compression_combo = nullptr;
+  GtkWidget *terminal_docking_enabled_combo = nullptr;
   GtkWidget *terminal_font_size_dip_entry = nullptr;
   GtkWidget *terminal_font_zoom_mode_combo = nullptr;
+  GtkWidget *terminal_padding_dip_entry = nullptr;
+  bool terminal_padding_dip_valid = true;
+  GtkWidget *terminal_grid_alignment_combo = nullptr;
   GtkWidget *general_indicator_color_mode_combo = nullptr;
   GtkWidget *general_indicator_color_button = nullptr;
   GtkWidget *general_indicator_off_color_mode_combo = nullptr;
@@ -205,9 +211,11 @@ struct SettingsWidgetState {
   KeyBindingInputWidgetState *terminal_zoom_in_key_input = nullptr;
   KeyBindingInputWidgetState *terminal_zoom_out_key_input = nullptr;
   KeyBindingInputWidgetState *terminal_send_break_key_input = nullptr;
+  KeyBindingInputWidgetState *terminal_undock_key_input = nullptr;
   GtkWidget *terminal_zoom_in_key_reset_button = nullptr;
   GtkWidget *terminal_zoom_out_key_reset_button = nullptr;
   GtkWidget *terminal_send_break_key_reset_button = nullptr;
+  GtkWidget *terminal_undock_key_reset_button = nullptr;
   GtkWidget *macro_list = nullptr;
   GtkWidget *macro_editor = nullptr;
   GtkWidget *macro_id_entry = nullptr;
@@ -293,9 +301,6 @@ struct SettingsWidgetState {
   GtkWidget *apply_button = nullptr;
   GtkWidget *save_button = nullptr;
   GtkWidget *cancel_button = nullptr;
-  GtkWidget *runtime_status = nullptr;
-  std::string runtime_status_text;
-  std::string runtime_status_tooltip;
   std::vector<ConnectionSettingsPage> connection_pages;
 };
 
@@ -1058,9 +1063,7 @@ update_terminal_scrollback_lines_from_widget(SettingsWidgetState *state) {
     sync_cleared_entry(
         state, state->terminal_scrollback_lines_entry,
         terminal_scrollback_lines_setting_key(),
-        std::to_string(setting_integer_value_or_default(
-            state->draft_store, terminal_scrollback_lines_setting_key(),
-            10000)));
+        std::to_string(terminal_display_settings(state->draft_store).scrollback_lines));
     return;
   }
   gtk_entry_set_placeholder_text(
@@ -1111,24 +1114,32 @@ update_general_border_width_from_widget(SettingsWidgetState *state) {
   }
 }
 
-static void update_terminal_color_vision_strength(SettingsWidgetState *state) {
-  auto *entry = state->terminal_color_vision_strength_entry;
-  const auto key = terminal_color_vision_strength_setting_key();
+static void update_terminal_integer(SettingsWidgetState *state, GtkWidget *entry, const SettingKey &key,
+    gint64 maximum, gint64 fallback, bool &valid) {
   const auto *text = gtk_entry_get_text(GTK_ENTRY(entry));
   if (trim_ascii_whitespace(text ? text : "").empty()) {
     clear_explicit_setting_value(&state->draft_store, key);
-    state->terminal_color_vision_strength_valid = true;
+    valid = true;
     set_entry_validation(entry, true, {});
-    sync_cleared_entry(state, entry, key, std::to_string(terminal_color_vision_settings(state->draft_store).strength));
+    sync_cleared_entry(state, entry, key, std::to_string(setting_integer_value_or_default(state->draft_store, key, fallback)));
     return;
   }
   gtk_entry_set_placeholder_text(GTK_ENTRY(entry), nullptr);
   gint64 value = 0;
   std::string reason;
-  state->terminal_color_vision_strength_valid = parse_integer_entry(entry, 0, 100, &value, &reason);
-  set_entry_validation(entry, state->terminal_color_vision_strength_valid, reason);
-  if (state->terminal_color_vision_strength_valid)
-    set_explicit_setting_value(&state->draft_store, key, SettingValue{value});
+  valid = parse_integer_entry(entry, 0, maximum, &value, &reason);
+  set_entry_validation(entry, valid, reason);
+  if (valid) set_explicit_setting_value(&state->draft_store, key, SettingValue{value});
+}
+
+static void update_terminal_color_vision_strength(SettingsWidgetState *state) {
+  update_terminal_integer(state, state->terminal_color_vision_strength_entry, terminal_color_vision_strength_setting_key(),
+      100, 100, state->terminal_color_vision_strength_valid);
+}
+
+static void update_terminal_padding(SettingsWidgetState *state) {
+  update_terminal_integer(state, state->terminal_padding_dip_entry, terminal_padding_dip_setting_key(),
+      maximum_terminal_padding_dip, default_terminal_padding_dip, state->terminal_padding_dip_valid);
 }
 
 static void update_terminal_font_size_dip_from_widget(SettingsWidgetState *state) {
@@ -1489,7 +1500,7 @@ static bool terminal_key_binding_inputs_conflict(
                ? key_binding_input_widget_text(input)
                : effective;
   };
-  const std::array<KeyBindingParseResult, 3> bindings = {
+  const std::array<KeyBindingParseResult, 4> bindings = {
       parse_key_binding(binding_text(
           state->terminal_zoom_in_key_input,
           terminal_zoom_in_key_setting_key(),
@@ -1502,6 +1513,10 @@ static bool terminal_key_binding_inputs_conflict(
           state->terminal_send_break_key_input,
           terminal_send_break_key_setting_key(),
           terminal_send_break_key(state->draft_store))),
+      parse_key_binding(binding_text(
+          state->terminal_undock_key_input,
+          terminal_undock_key_setting_key(),
+          terminal_undock_key(state->draft_store))),
   };
   for (std::size_t left = 0; left < bindings.size(); ++left) {
     if (!bindings[left].error.empty() ||
@@ -1527,7 +1542,8 @@ static bool terminal_key_binding_inputs_valid(
          key_binding_input_widget_is_valid(
              state->terminal_zoom_out_key_input) &&
          key_binding_input_widget_is_valid(
-             state->terminal_send_break_key_input);
+             state->terminal_send_break_key_input) &&
+         key_binding_input_widget_is_valid(state->terminal_undock_key_input);
 }
 
 static bool connection_hotkey_input_valid(
@@ -1564,7 +1580,7 @@ static bool settings_inputs_valid(const SettingsWidgetState *state) {
          state->terminal_height_valid &&
          state->terminal_scrollback_lines_valid &&
          state->general_border_width_valid && state->terminal_font_size_dip_valid &&
-         state->terminal_color_vision_strength_valid &&
+         state->terminal_padding_dip_valid && state->terminal_color_vision_strength_valid &&
          state->terminal_encoding_valid &&
          state->terminal_bell_sound_valid && state->terminal_fonts_valid &&
          state->telnet_port_valid && state->ssh_port_valid &&
@@ -1657,6 +1673,9 @@ static void update_terminal_key_binding_validation(
   set_key_binding_input_widget_external_error(
       state->terminal_send_break_key_input,
       conflict ? conflict_error : std::string());
+  set_key_binding_input_widget_external_error(
+      state->terminal_undock_key_input,
+      conflict ? conflict_error : std::string());
   update_action_sensitivity(state);
 }
 
@@ -1694,6 +1713,17 @@ static void update_terminal_send_break_key_from_widget(
       &state->draft_store, terminal_send_break_key_setting_key(),
       SettingValue{key_binding_input_widget_text(
           state->terminal_send_break_key_input)});
+}
+static void update_terminal_undock_key_from_widget(
+    SettingsWidgetState *state) {
+  if (!key_binding_input_widget_is_valid(
+          state->terminal_undock_key_input)) {
+    return;
+  }
+  set_explicit_setting_value(
+      &state->draft_store, terminal_undock_key_setting_key(),
+      SettingValue{key_binding_input_widget_text(
+          state->terminal_undock_key_input)});
 }
 
 static void update_local_command_line_from_widget(
@@ -2136,9 +2166,7 @@ static void update_transfer_text_send_rate_from_widget(
     sync_cleared_entry(
         state, state->transfer_text_send_rate_entry,
         transfer_text_send_bytes_per_second_setting_key(),
-        std::to_string(setting_integer_value_or_default(
-            state->draft_store,
-            transfer_text_send_bytes_per_second_setting_key(), 1024)));
+        std::to_string(transfer_text_send_bytes_per_second(state->draft_store)));
     return;
   }
   gtk_entry_set_placeholder_text(
@@ -3493,6 +3521,32 @@ static void sync_widgets_from_draft(SettingsWidgetState *state, bool preserve_in
   if (state->terminal_fonts_mode_combo != nullptr) {
     sync_terminal_font_controls(state);
   }
+  if (state->terminal_padding_dip_entry) {
+    sync_inheritable_entry(state->terminal_padding_dip_entry, state->draft_store, terminal_padding_dip_setting_key(),
+        std::to_string(terminal_padding_dip(state->draft_store)));
+    state->terminal_padding_dip_valid = true;
+    set_entry_validation(state->terminal_padding_dip_entry, true, {});
+  }
+  if (state->terminal_grid_alignment_combo) {
+    const auto key = terminal_grid_vertical_alignment_setting_key();
+    const auto fallback = std::get<std::string>(setting_fallback_value(state->draft_store, key, std::string("auto")));
+    std::vector<ComboOption> options;
+    for (const auto *mode : {"auto", "top"}) options.push_back({mode, setting_choice_label(key, mode)});
+    populate_inheritable_combo(state->terminal_grid_alignment_combo, state->draft_store, key,
+        setting_choice_label(key, fallback), options, setting_string_value_or_default(state->draft_store, key, "auto"));
+  }
+  if (state->terminal_scrollback_compression_combo) {
+    const auto key = terminal_scrollback_compression_setting_key();
+    const auto fallback = std::get<std::string>(setting_fallback_value(state->draft_store, key, std::string("packed")));
+    std::vector<ComboOption> options;
+    for (const auto *mode : {"none", "packed", "deflate"}) options.push_back({mode, setting_choice_label(key, mode)});
+    populate_inheritable_combo(state->terminal_scrollback_compression_combo, state->draft_store, key,
+        setting_choice_label(key, fallback), options, setting_string_value_or_default(state->draft_store, key, "packed"));
+  }
+  if (state->terminal_docking_enabled_combo) {
+    populate_boolean_combo(state->terminal_docking_enabled_combo, state->draft_store,
+        terminal_docking_enabled_setting_key(), terminal_docking_enabled(state->draft_store));
+  }
   if (state->terminal_font_zoom_mode_combo != nullptr) {
     const auto key = terminal_font_zoom_mode_setting_key();
     const auto fallback = std::get<std::string>(setting_fallback_value(state->draft_store, key, std::string("preserve-grid")));
@@ -3514,6 +3568,9 @@ static void sync_widgets_from_draft(SettingsWidgetState *state, bool preserve_in
                            general_compact_mode_setting_key(),
                            general_compact_mode(state->draft_store));
   }
+  if (state->general_show_indicators_combo)
+    populate_boolean_combo(state->general_show_indicators_combo, state->draft_store,
+        general_show_indicators_setting_key(), general_show_indicators(state->draft_store));
   if (state->general_show_border_combo != nullptr) {
     populate_boolean_combo(state->general_show_border_combo,
                            state->draft_store,
@@ -3657,6 +3714,15 @@ static void sync_widgets_from_draft(SettingsWidgetState *state, bool preserve_in
     sync_key_binding_reset_button(
         state, state->terminal_send_break_key_reset_button,
         terminal_send_break_key_setting_key());
+  }
+  if (state->terminal_undock_key_input != nullptr) {
+    sync_key_binding_widget(
+        state, state->terminal_undock_key_input,
+        terminal_undock_key_setting_key(),
+        terminal_undock_key(state->draft_store));
+    sync_key_binding_reset_button(
+        state, state->terminal_undock_key_reset_button,
+        terminal_undock_key_setting_key());
   }
   if (state->telnet_address_entry != nullptr) {
     sync_inheritable_entry(state->telnet_address_entry, state->draft_store,
@@ -4585,6 +4651,8 @@ enum class TerminalKeyBindingField {
   zoom_in,
   zoom_out,
   send_break,
+
+  undock,
 };
 
 static KeyBindingInputWidgetState *terminal_key_binding_input(
@@ -4596,6 +4664,8 @@ static KeyBindingInputWidgetState *terminal_key_binding_input(
     return state->terminal_zoom_out_key_input;
   case TerminalKeyBindingField::send_break:
     return state->terminal_send_break_key_input;
+  case TerminalKeyBindingField::undock:
+    return state->terminal_undock_key_input;
   }
   return nullptr;
 }
@@ -4609,6 +4679,8 @@ static GtkWidget *terminal_key_binding_reset_button(
     return state->terminal_zoom_out_key_reset_button;
   case TerminalKeyBindingField::send_break:
     return state->terminal_send_break_key_reset_button;
+  case TerminalKeyBindingField::undock:
+    return state->terminal_undock_key_reset_button;
   }
   return nullptr;
 }
@@ -4622,6 +4694,8 @@ static SettingKey terminal_key_binding_setting_key(
     return terminal_zoom_out_key_setting_key();
   case TerminalKeyBindingField::send_break:
     return terminal_send_break_key_setting_key();
+  case TerminalKeyBindingField::undock:
+    return terminal_undock_key_setting_key();
   }
   return {};
 }
@@ -4635,6 +4709,8 @@ static std::string terminal_key_binding_effective_text(
     return terminal_zoom_out_key(state->draft_store);
   case TerminalKeyBindingField::send_break:
     return terminal_send_break_key(state->draft_store);
+  case TerminalKeyBindingField::undock:
+    return terminal_undock_key(state->draft_store);
   }
   return {};
 }
@@ -4650,6 +4726,9 @@ static void update_terminal_key_binding_from_widget(
     return;
   case TerminalKeyBindingField::send_break:
     update_terminal_send_break_key_from_widget(state);
+    return;
+  case TerminalKeyBindingField::undock:
+    update_terminal_undock_key_from_widget(state);
     return;
   }
 }
@@ -4719,6 +4798,12 @@ static void on_terminal_send_break_key_reset_clicked(GtkButton *,
   reset_terminal_key_binding(
       static_cast<SettingsWidgetState *>(data),
       TerminalKeyBindingField::send_break);
+}
+static void on_terminal_undock_key_reset_clicked(GtkButton *,
+                                                     gpointer data) {
+  reset_terminal_key_binding(
+      static_cast<SettingsWidgetState *>(data),
+      TerminalKeyBindingField::undock);
 }
 
 static void on_local_command_line_changed(GtkEditable *, gpointer data) {
@@ -5185,6 +5270,7 @@ static void on_theme_changed(GtkComboBox *, gpointer data) {
 static GtkWidget *create_general_page(SettingsWidgetState *state) {
   const std::string page_id = widget_id(state, "general_page");
   GtkWidget *page = create_page_grid(page_id.c_str());
+  gtk_grid_set_row_spacing(GTK_GRID(page), 5);
   int row = 0;
   if (state->mode == SettingsWidgetMode::connection) {
     state->general_name_entry =
@@ -5306,6 +5392,18 @@ static GtkWidget *create_general_page(SettingsWidgetState *state) {
                      state->general_background_button, FALSE, FALSE, 0);
   attach_row(page, row++, general_background_setting_key(),
              background_color_row);
+
+  state->general_show_indicators_combo = create_combo_box(widget_id(state, "general_show_indicators_combo").c_str());
+  g_signal_connect(state->general_show_indicators_combo, "changed", G_CALLBACK(+[](GtkComboBox *combo, gpointer data) {
+    auto *state = static_cast<SettingsWidgetState *>(data);
+    if (state->synchronizing) return;
+    const auto choice = active_combo_id(GTK_WIDGET(combo), inherit_choice);
+    const auto key = general_show_indicators_setting_key();
+    if (choice == inherit_choice) clear_explicit_setting_value(&state->draft_store, key);
+    else set_explicit_setting_value(&state->draft_store, key, SettingValue{choice == boolean_enabled});
+    notify_changed(state);
+  }), state);
+  attach_row(page, row++, general_show_indicators_setting_key(), state->general_show_indicators_combo);
 
   GtkWidget *indicator_color_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   state->general_indicator_color_mode_combo = create_combo_box(
@@ -5470,6 +5568,17 @@ create_terminal_pages(SettingsWidgetState *state) {
                    G_CALLBACK(on_terminal_scrollback_lines_changed), state);
   attach_row(page, 6, terminal_scrollback_lines_setting_key(),
              state->terminal_scrollback_lines_entry);
+  state->terminal_scrollback_compression_combo = create_combo_box(widget_id(state, "terminal_scrollback_compression_combo").c_str());
+  g_signal_connect(state->terminal_scrollback_compression_combo, "changed", G_CALLBACK(+[](GtkComboBox *combo, gpointer data) {
+    auto *state = static_cast<SettingsWidgetState *>(data);
+    if (state->synchronizing) return;
+    const auto key = terminal_scrollback_compression_setting_key();
+    const auto choice = active_combo_id(GTK_WIDGET(combo), inherit_choice);
+    if (choice == inherit_choice) clear_explicit_setting_value(&state->draft_store, key);
+    else set_explicit_setting_value(&state->draft_store, key, SettingValue{choice});
+    notify_changed(state);
+  }), state);
+  attach_row(page, 7, terminal_scrollback_compression_setting_key(), state->terminal_scrollback_compression_combo);
 
   state->terminal_font_size_dip_entry =
       create_entry(widget_id(state, "terminal_font_size_dip_entry"));
@@ -5491,6 +5600,25 @@ create_terminal_pages(SettingsWidgetState *state) {
     notify_changed(state);
   }), state);
   attach_row(appearance_page, 2, terminal_font_zoom_mode_setting_key(), state->terminal_font_zoom_mode_combo);
+  state->terminal_padding_dip_entry = create_entry(widget_id(state, "terminal_padding_dip_entry"));
+  g_signal_connect(state->terminal_padding_dip_entry, "changed", G_CALLBACK(+[](GtkEditable *, gpointer data) {
+    auto *state = static_cast<SettingsWidgetState *>(data);
+    if (state->synchronizing) return;
+    update_terminal_padding(state);
+    notify_changed(state);
+  }), state);
+  attach_row(appearance_page, 3, terminal_padding_dip_setting_key(), state->terminal_padding_dip_entry);
+  state->terminal_grid_alignment_combo = create_combo_box(widget_id(state, "terminal_grid_alignment_combo").c_str());
+  g_signal_connect(state->terminal_grid_alignment_combo, "changed", G_CALLBACK(+[](GtkComboBox *, gpointer data) {
+    auto *state = static_cast<SettingsWidgetState *>(data);
+    if (state->synchronizing) return;
+    const auto key = terminal_grid_vertical_alignment_setting_key();
+    const auto choice = active_combo_id(state->terminal_grid_alignment_combo, inherit_choice);
+    if (choice == inherit_choice) clear_explicit_setting_value(&state->draft_store, key);
+    else set_explicit_setting_value(&state->draft_store, key, SettingValue{choice});
+    notify_changed(state);
+  }), state);
+  attach_row(appearance_page, 4, terminal_grid_vertical_alignment_setting_key(), state->terminal_grid_alignment_combo);
 
   state->terminal_bell_sound_entry =
       create_entry(widget_id(state, "terminal_bell_sound_entry"));
@@ -5508,7 +5636,7 @@ create_terminal_pages(SettingsWidgetState *state) {
                    G_CALLBACK(on_terminal_bell_sound_browse_clicked), state);
   gtk_box_pack_start(GTK_BOX(bell_sound_row), bell_sound_browse, FALSE, FALSE,
                      0);
-  attach_row(page, 7, terminal_bell_sound_setting_key(), bell_sound_row);
+  attach_row(page, 8, terminal_bell_sound_setting_key(), bell_sound_row);
 
   const std::string zoom_in_id =
       widget_id(state, "terminal_zoom_in_key_entry");
@@ -5536,7 +5664,7 @@ create_terminal_pages(SettingsWidgetState *state) {
   gtk_box_pack_start(GTK_BOX(zoom_in_row),
                      state->terminal_zoom_in_key_reset_button, FALSE, FALSE,
                      0);
-  attach_row(page, 8, terminal_zoom_in_key_setting_key(), zoom_in_row);
+  attach_row(page, 9, terminal_zoom_in_key_setting_key(), zoom_in_row);
 
   const std::string zoom_out_id =
       widget_id(state, "terminal_zoom_out_key_entry");
@@ -5564,7 +5692,7 @@ create_terminal_pages(SettingsWidgetState *state) {
   gtk_box_pack_start(GTK_BOX(zoom_out_row),
                      state->terminal_zoom_out_key_reset_button, FALSE, FALSE,
                      0);
-  attach_row(page, 9, terminal_zoom_out_key_setting_key(), zoom_out_row);
+  attach_row(page, 10, terminal_zoom_out_key_setting_key(), zoom_out_row);
 
   const std::string send_break_id =
       widget_id(state, "terminal_send_break_key_entry");
@@ -5594,8 +5722,50 @@ create_terminal_pages(SettingsWidgetState *state) {
   gtk_box_pack_start(GTK_BOX(send_break_row),
                      state->terminal_send_break_key_reset_button, FALSE,
                      FALSE, 0);
-  attach_row(page, 10, terminal_send_break_key_setting_key(),
+  attach_row(page, 11, terminal_send_break_key_setting_key(),
              send_break_row);
+
+  const std::string undock_id =
+      widget_id(state, "terminal_undock_key_entry");
+  state->terminal_undock_key_input = create_key_binding_input_widget({
+      .text = "",
+      .accessible_id = undock_id,
+      .changed = [state]() {
+        on_terminal_key_binding_changed(
+            state, TerminalKeyBindingField::undock);
+      },
+  });
+  GtkWidget *undock_row =
+      gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_box_pack_start(
+      GTK_BOX(undock_row),
+      key_binding_input_widget_root(state->terminal_undock_key_input),
+      TRUE, TRUE, 0);
+  state->terminal_undock_key_reset_button =
+      gtk_button_new_with_label(settings_ui_text(SettingsUiText::reset));
+  const std::string undock_reset_id =
+      widget_id(state, "terminal_undock_key_reset_button");
+  assign_accessible_id(state->terminal_undock_key_reset_button,
+                       undock_reset_id.c_str());
+  g_signal_connect(state->terminal_undock_key_reset_button, "clicked",
+                   G_CALLBACK(on_terminal_undock_key_reset_clicked),
+                   state);
+  gtk_box_pack_start(GTK_BOX(undock_row),
+                     state->terminal_undock_key_reset_button, FALSE,
+                     FALSE, 0);
+  state->terminal_docking_enabled_combo = create_combo_box(widget_id(state, "terminal_docking_enabled_combo").c_str());
+  g_signal_connect(state->terminal_docking_enabled_combo, "changed", G_CALLBACK(+[](GtkComboBox *combo, gpointer data) {
+    auto *state = static_cast<SettingsWidgetState *>(data);
+    if (state->synchronizing) return;
+    const auto key = terminal_docking_enabled_setting_key();
+    const auto choice = active_combo_id(GTK_WIDGET(combo), inherit_choice);
+    if (choice == inherit_choice) clear_explicit_setting_value(&state->draft_store, key);
+    else set_explicit_setting_value(&state->draft_store, key, SettingValue{choice == boolean_enabled});
+    notify_changed(state);
+  }), state);
+  attach_row(page, 15, terminal_docking_enabled_setting_key(), state->terminal_docking_enabled_combo);
+  attach_row(page, 16, terminal_undock_key_setting_key(),
+             undock_row);
 
   auto *font_panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
   auto *font_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -5617,7 +5787,7 @@ create_terminal_pages(SettingsWidgetState *state) {
       widget_id(state, "terminal_accessibility_enabled_combo").c_str());
   g_signal_connect(state->terminal_accessibility_enabled_combo, "changed",
                    G_CALLBACK(on_terminal_accessibility_enabled_changed), state);
-  attach_row(page, 11, terminal_accessibility_enabled_setting_key(),
+  attach_row(page, 12, terminal_accessibility_enabled_setting_key(),
              state->terminal_accessibility_enabled_combo);
 
   state->terminal_block_copy_trim_trailing_spaces_combo = create_combo_box(
@@ -5629,7 +5799,7 @@ create_terminal_pages(SettingsWidgetState *state) {
                    "changed",
                    G_CALLBACK(on_terminal_block_copy_trim_trailing_spaces_changed),
                    state);
-  attach_row(page, 12, terminal_block_copy_trim_trailing_spaces_setting_key(),
+  attach_row(page, 13, terminal_block_copy_trim_trailing_spaces_setting_key(),
              state->terminal_block_copy_trim_trailing_spaces_combo);
 
   state->terminal_ambiguous_width_combo = create_combo_box(
@@ -5645,18 +5815,18 @@ create_terminal_pages(SettingsWidgetState *state) {
     else set_explicit_setting_value(&state->draft_store, key, SettingValue{choice});
     notify_changed(state);
   }), state);
-  attach_row(page, 13, terminal_ambiguous_width_setting_key(), state->terminal_ambiguous_width_combo);
+  attach_row(page, 14, terminal_ambiguous_width_setting_key(), state->terminal_ambiguous_width_combo);
 
   state->terminal_cursor_shape_combo = create_combo_box(widget_id(state, "terminal_cursor_shape_combo").c_str());
   state->terminal_cursor_blink_combo = create_combo_box(widget_id(state, "terminal_cursor_blink_combo").c_str());
   for (auto *combo : {state->terminal_cursor_shape_combo, state->terminal_cursor_blink_combo})
     g_signal_connect(combo, "changed", G_CALLBACK(on_terminal_cursor_changed), state);
-  attach_row(appearance_page, 3, terminal_cursor_shape_setting_key(), state->terminal_cursor_shape_combo);
-  attach_row(appearance_page, 4, terminal_cursor_blink_setting_key(), state->terminal_cursor_blink_combo);
+  attach_row(appearance_page, 5, terminal_cursor_shape_setting_key(), state->terminal_cursor_shape_combo);
+  attach_row(appearance_page, 6, terminal_cursor_blink_setting_key(), state->terminal_cursor_blink_combo);
   auto *labels = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
   state->terminal_background_editor = create_terminal_background_editor(&state->draft_store, state->id_prefix,
       labels, [state] { notify_changed(state); });
-  gtk_grid_attach(GTK_GRID(appearance_page), terminal_background_editor_root(state->terminal_background_editor), 0, 5, 2, 1);
+  gtk_grid_attach(GTK_GRID(appearance_page), terminal_background_editor_root(state->terminal_background_editor), 0, 7, 2, 1);
   state->terminal_color_filter_combo = create_combo_box(widget_id(state, "terminal_color_filter_combo").c_str());
   gtk_widget_set_tooltip_text(state->terminal_color_filter_combo,
       _("Choose a visibility correction or a background reversal. Only one color filter is applied."));
@@ -5669,7 +5839,7 @@ create_terminal_pages(SettingsWidgetState *state) {
     else set_explicit_setting_value(&state->draft_store, key, SettingValue{choice});
     notify_changed(state);
   }), state);
-  attach_row(appearance_page, 6, terminal_color_filter_setting_key(), state->terminal_color_filter_combo);
+  attach_row(appearance_page, 8, terminal_color_filter_setting_key(), state->terminal_color_filter_combo);
   state->terminal_color_vision_combo = create_combo_box(widget_id(state, "terminal_color_vision_combo").c_str());
   gtk_widget_set_tooltip_text(state->terminal_color_vision_combo,
       _("Recolor text, explicit cell backgrounds and markers to help distinguish colors. Choose the setting that works for you."));
@@ -5682,7 +5852,7 @@ create_terminal_pages(SettingsWidgetState *state) {
     else set_explicit_setting_value(&state->draft_store, key, SettingValue{choice});
     notify_changed(state);
   }), state);
-  attach_row(appearance_page, 7, terminal_color_vision_setting_key(), state->terminal_color_vision_combo);
+  attach_row(appearance_page, 9, terminal_color_vision_setting_key(), state->terminal_color_vision_combo);
   state->terminal_color_vision_strength_entry = create_entry(widget_id(state, "terminal_color_vision_strength_entry"));
   gtk_widget_set_tooltip_text(state->terminal_color_vision_strength_entry,
       _("0 disables recoloring; 100 is the strongest adjustment. This value does not measure your color vision."));
@@ -5692,13 +5862,13 @@ create_terminal_pages(SettingsWidgetState *state) {
     update_terminal_color_vision_strength(state);
     notify_changed(state);
   }), state);
-  attach_row(appearance_page, 8, terminal_color_vision_strength_setting_key(), state->terminal_color_vision_strength_entry);
+  attach_row(appearance_page, 10, terminal_color_vision_strength_setting_key(), state->terminal_color_vision_strength_entry);
   state->terminal_visual_bell_combo = create_combo_box(widget_id(state, "terminal_visual_bell_combo").c_str());
   g_signal_connect(state->terminal_visual_bell_combo, "changed", G_CALLBACK(on_titlebar_effect_changed), state);
-  attach_row(appearance_page, 10, terminal_visual_bell_setting_key(), state->terminal_visual_bell_combo);
+  attach_row(appearance_page, 12, terminal_visual_bell_setting_key(), state->terminal_visual_bell_combo);
   state->terminal_color_preview = create_terminal_color_preview(&state->draft_store, state->id_prefix);
-  gtk_grid_attach(GTK_GRID(appearance_page), terminal_color_preview_root(state->terminal_color_preview), 0, 9, 2, 1);
-  for (int row = 0; row <= 10; row++) {
+  gtk_grid_attach(GTK_GRID(appearance_page), terminal_color_preview_root(state->terminal_color_preview), 0, 11, 2, 1);
+  for (int row = 0; row <= 12; row++) {
     auto *label = gtk_grid_get_child_at(GTK_GRID(appearance_page), 0, row);
     if (GTK_IS_LABEL(label)) gtk_size_group_add_widget(labels, label);
   }
@@ -6585,8 +6755,7 @@ static GtkWidget *create_logging_page(SettingsWidgetState *state) {
 }
 
 static GtkWidget *create_button_box(SettingsWidgetState *state) {
-  GtkWidget *panel =
-      gtk_box_new(state->is_runtime ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   GtkWidget *button_box = gtk_button_box_new(GTK_ORIENTATION_HORIZONTAL);
   const std::string action_row_id = widget_id(state, "action_row");
   assign_accessible_id(panel, action_row_id.c_str());
@@ -6627,31 +6796,8 @@ static GtkWidget *create_button_box(SettingsWidgetState *state) {
                    G_CALLBACK(on_cancel_clicked), state);
   gtk_container_add(GTK_CONTAINER(button_box), state->cancel_button);
 
-  gtk_box_pack_end(
-      GTK_BOX(panel), button_box, !state->is_runtime, !state->is_runtime, 0);
-  if (state->is_runtime) {
-    state->runtime_status = gtk_label_new("");
-    assign_accessible_id(state->runtime_status, widget_id(state, "runtime_status").c_str());
-    gtk_label_set_xalign(GTK_LABEL(state->runtime_status), 0);
-    gtk_label_set_ellipsize(GTK_LABEL(state->runtime_status), PANGO_ELLIPSIZE_END);
-    gtk_label_set_max_width_chars(GTK_LABEL(state->runtime_status), 28);
-    gtk_widget_set_margin_start(state->runtime_status, 12);
-    gtk_widget_set_no_show_all(state->runtime_status, TRUE);
-    gtk_box_pack_start(GTK_BOX(panel), state->runtime_status, TRUE, TRUE, 0);
-  }
+  gtk_box_pack_end(GTK_BOX(panel), button_box, TRUE, TRUE, 0);
   return panel;
-}
-
-void settings_widget_set_runtime_status(SettingsWidgetState *state,
-    const std::string &text, const std::string &tooltip) {
-  if (!state || !state->runtime_status) return;
-  if (state->runtime_status_text == text && state->runtime_status_tooltip == tooltip) return;
-  state->runtime_status_text = text;
-  state->runtime_status_tooltip = tooltip;
-  gtk_label_set_text(GTK_LABEL(state->runtime_status), text.c_str());
-  gtk_widget_set_tooltip_text(state->runtime_status, tooltip.c_str());
-  atk_object_set_description(gtk_widget_get_accessible(state->runtime_status), tooltip.c_str());
-  gtk_widget_set_visible(state->runtime_status, !text.empty());
 }
 
 SettingsWidgetState *create_settings_widget(SettingsWidgetOptions options) {
@@ -7152,6 +7298,7 @@ void settings_widget_rebase_fallbacks(
   const bool scrollback_lines_invalid =
       !state->terminal_scrollback_lines_valid;
   const bool border_width_invalid = !state->general_border_width_valid;
+  const bool padding_invalid = !state->terminal_padding_dip_valid;
   const bool zoom_invalid = !state->terminal_font_size_dip_valid;
   const bool color_vision_strength_invalid = !state->terminal_color_vision_strength_valid;
   const bool encoding_invalid = !state->terminal_encoding_valid;
@@ -7176,6 +7323,7 @@ void settings_widget_rebase_fallbacks(
   const std::string border_width_text =
       entry_text(state->general_border_width_entry);
   const std::string zoom_text = entry_text(state->terminal_font_size_dip_entry);
+  const auto padding_text = entry_text(state->terminal_padding_dip_entry);
   const std::string color_vision_strength_text = entry_text(state->terminal_color_vision_strength_entry);
   const std::string encoding_text =
       entry_text(state->terminal_encoding_entry);
@@ -7249,6 +7397,8 @@ void settings_widget_rebase_fallbacks(
                   border_width_invalid, [state]() {
                     update_general_border_width_from_widget(state);
                   });
+  restore_invalid(state->terminal_padding_dip_entry, padding_text, padding_invalid,
+                  [state]() { update_terminal_padding(state); });
   restore_invalid(state->terminal_font_size_dip_entry, zoom_text, zoom_invalid,
                   [state]() { update_terminal_font_size_dip_from_widget(state); });
   restore_invalid(state->terminal_color_vision_strength_entry, color_vision_strength_text, color_vision_strength_invalid,
@@ -7378,6 +7528,7 @@ void destroy_settings_widget(SettingsWidgetState *state) {
   destroy_key_binding_input_widget(state->terminal_zoom_in_key_input);
   destroy_key_binding_input_widget(state->terminal_zoom_out_key_input);
   destroy_key_binding_input_widget(state->terminal_send_break_key_input);
+  destroy_key_binding_input_widget(state->terminal_undock_key_input);
   destroy_key_binding_input_widget(
       state->general_open_connection_input);
   destroy_hyperlink_settings_editor(state->hyperlink_editor);

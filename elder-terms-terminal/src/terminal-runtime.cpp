@@ -70,6 +70,7 @@ struct TerminalRuntime {
   BoxrigGtk3TerminalWidget *widget = nullptr;
   GtkWidget *scroll = nullptr;
   GtkWindow *window = nullptr;
+  bool selected = true;
   GtkBox *content = nullptr;
   GtkBox *attachment = nullptr;
   TerminalRuntimeHostCallbacks host;
@@ -112,7 +113,7 @@ struct TerminalRuntime {
   int command_start_height = 0;
   boxrig_ui_window_state window_state = BOXRIG_UI_WINDOW_NORMAL;
   std::optional<bool> zoom_preserve_window;
-  bool cell_geometry_hints = true;
+  bool drag_hints_deferred = false;
   void (*changed)(void *) = nullptr;
   void *changed_context = nullptr;
   std::function<void()> prepare_frame;
@@ -328,8 +329,8 @@ static boxrig_ui_status update_selection_endpoint(TerminalRuntime *runtime) {
   if (layout.grid_width <= 0 || layout.grid_height <= 0) return BOXRIG_UI_UNAVAILABLE;
   boxrig_ui_hit_test_result endpoint{};
   status = boxrig_gtk3_terminal_widget_hit_test(runtime->widget,
-      std::clamp<boxrig_ui_fixed>(runtime->selection_pointer->first, 0, layout.grid_width - 1),
-      std::clamp<boxrig_ui_fixed>(runtime->selection_pointer->second, 0, layout.grid_height - 1), &endpoint);
+      std::clamp<boxrig_ui_fixed>(runtime->selection_pointer->first, layout.origin_x, layout.origin_x + layout.grid_width - 1),
+      std::clamp<boxrig_ui_fixed>(runtime->selection_pointer->second, layout.origin_y, layout.origin_y + layout.grid_height - 1), &endpoint);
   if (status != BOXRIG_UI_OK) return status;
   if (!endpoint.text_position_valid) return BOXRIG_UI_OK;
   // A motion may precede an asynchronous scroll frame. Retain only the policy
@@ -382,7 +383,7 @@ static std::optional<std::pair<bool, std::size_t>> selection_scroll_step(Termina
   if (boxrig_ui_view_get_layout(boxrig_gtk3_terminal_widget_view(runtime->widget), &layout) != BOXRIG_UI_OK ||
       layout.rows == 0 || layout.grid_height <= 0 || boxrig_scrollbar_model_read(runtime->terminal, &model) != 0 ||
       !model.enabled) return std::nullopt;
-  const auto y = runtime->selection_pointer->second;
+  const auto y = runtime->selection_pointer->second - layout.origin_y;
   const bool up = y < 0;
   if ((!up && y < layout.grid_height) || (up ? model.position == 0 : model.position == model.history_rows)) return std::nullopt;
   const auto cell_height = layout.grid_height / static_cast<boxrig_ui_fixed>(layout.rows);
@@ -716,6 +717,13 @@ static cardio::promise<void> watch_availability(TerminalRuntime *runtime,
   request_frame(runtime);
 }
 
+static void monitor_transport_availability(TerminalRuntime *runtime, const TerminalTransportRequest &request) {
+  if (!request.watch_availability) return;
+  runtime->recovery_request = request;
+  runtime->recovery_stop = {};
+  runtime->recovery_completion.emplace(watch_availability(runtime, request, runtime->recovery_stop.get_cancellation()));
+}
+
 static bool process_input_policy(TerminalRuntime *runtime) {
   if (runtime->pending_input) {
     const auto &settings = *runtime->pending_input;
@@ -772,14 +780,8 @@ static bool process_input_policy(TerminalRuntime *runtime) {
       (runtime->pending_recovery || !runtime->recovery_completion || runtime->recovery_completion->is_ready())) {
     auto command = std::move(*runtime->pending_connection);
     runtime->pending_connection.reset();
-    if (!runtime->pending_recovery && std::holds_alternative<TerminalTransportRequest>(command)) {
-      const auto &request = std::get<TerminalTransportRequest>(command);
-      if (request.watch_availability) {
-        runtime->recovery_request = request;
-        runtime->recovery_stop = {};
-        runtime->recovery_completion.emplace(watch_availability(runtime, request, runtime->recovery_stop.get_cancellation()));
-      }
-    }
+    if (!runtime->pending_recovery && std::holds_alternative<TerminalTransportRequest>(command))
+      monitor_transport_availability(runtime, std::get<TerminalTransportRequest>(command));
     runtime->pending_recovery = false;
     runtime->attempted_recovery_epoch = runtime->recovery_epoch;
     if (!std::visit([runtime](auto request) {
@@ -904,8 +906,6 @@ static bool process_layout(TerminalRuntime *runtime) {
   runtime->command_allocation = runtime->allocation_generation;
   runtime->command_start_width = gtk_widget_get_allocated_width(widget);
   runtime->command_start_height = gtk_widget_get_allocated_height(widget);
-  if (!ui_result(boxrig_gtk3_terminal_widget_set_geometry_hints(
-      runtime->widget, runtime->window, runtime->cell_geometry_hints), "geometry hints")) return false;
   // GtkWindow accounts for CSD itself; only actual content siblings are added.
   gtk_window_resize(runtime->window, static_cast<int>(logical_width) + extra_width,
                     static_cast<int>(logical_height) + extra_height);
@@ -913,7 +913,7 @@ static bool process_layout(TerminalRuntime *runtime) {
 }
 
 static boxrig_ui_status apply_host_grid(TerminalRuntime *runtime, boxrig_grid_size_request request) {
-  if (runtime->ui_failed || !runtime->widget_allocated || runtime->window_state != BOXRIG_UI_WINDOW_NORMAL)
+  if (!runtime->selected || runtime->ui_failed || !runtime->widget_allocated || runtime->window_state != BOXRIG_UI_WINDOW_NORMAL)
     return BOXRIG_UI_OK;
   auto *widget = GTK_WIDGET(runtime->widget);
   auto *native_window = gtk_widget_get_window(GTK_WIDGET(runtime->window));
@@ -1046,7 +1046,7 @@ static gboolean dispatch_frame(gpointer context) {
   runtime->links_pending = runtime->links && terminal_links_dispatch(runtime->links.get(), link_budget);
   if (runtime->links_pending) request_continuation(runtime);
   // Communication and stream finalization continue while the window is hidden.
-  if (!runtime->widget_allocated || !gtk_widget_get_mapped(GTK_WIDGET(runtime->widget))) return G_SOURCE_REMOVE;
+  if (!runtime->selected || !runtime->widget_allocated || !gtk_widget_get_mapped(GTK_WIDGET(runtime->widget))) return G_SOURCE_REMOVE;
   boxrig_ui_component_frame_result result{};
   if (!process_layout(runtime) ||
       !ui_result(boxrig_ui_model_synchronize(runtime->model), "synchronize")) {
@@ -1135,9 +1135,9 @@ static void allocated(GtkWidget *, GtkAllocation *, gpointer context) {
 
 static void mapped(GtkWidget *, gpointer context) {
   auto *runtime = static_cast<TerminalRuntime *>(context);
-  // An initial preferred grid can already fit its allocation and therefore
-  // need no content-size action. Install native hints on that path as well.
-  ui_result(boxrig_gtk3_terminal_widget_set_geometry_hints(runtime->widget, runtime->window, runtime->cell_geometry_hints), "geometry hints");
+  // The selected widget tracks cell metrics and window chrome on each allocation.
+  if (runtime->selected && !runtime->ui_failed && !runtime->drag_hints_deferred)
+    ui_result(boxrig_gtk3_terminal_widget_set_geometry_hints(runtime->widget, runtime->window, true), "geometry hints");
   request_frame(runtime);
 }
 
@@ -1153,9 +1153,8 @@ static gboolean window_state_changed(GtkWidget *, GdkEventWindowState *event, gp
   runtime->window_state = (flags & GDK_WINDOW_STATE_FULLSCREEN) ? BOXRIG_UI_WINDOW_FULLSCREEN :
       (flags & GDK_WINDOW_STATE_MAXIMIZED) ? BOXRIG_UI_WINDOW_MAXIMIZED :
       (flags & GDK_WINDOW_STATE_TILED) ? BOXRIG_UI_WINDOW_TILED : BOXRIG_UI_WINDOW_NORMAL;
-  if (!runtime->ui_failed) {
+  if (runtime->selected && !runtime->ui_failed) {
     ui_result(boxrig_gtk3_terminal_widget_set_window_state(runtime->widget, runtime->window_state), "window state");
-    ui_result(boxrig_gtk3_terminal_widget_set_geometry_hints(runtime->widget, runtime->window, runtime->cell_geometry_hints), "geometry hints");
   }
   request_frame(runtime);
   return FALSE;
@@ -1232,10 +1231,7 @@ static bool attach_widget(TerminalRuntime *runtime) {
   g_signal_connect(widget, "size-allocate", G_CALLBACK(terminal_allocated), runtime);
   size_t rows = 0, columns = 0;
   boxrig_terminal_size(runtime->terminal, &rows, &columns);
-  // Cell-addressed TUIs need the same order for painting, hit tests and copying,
-  // including when a failed widget is replaced while its terminal is retained.
-  if (!ui_result(boxrig_gtk3_terminal_widget_set_text_direction(widget, BOXRIG_TEXT_DIRECTION_LOGICAL), "text direction") ||
-      !ui_result(boxrig_gtk3_terminal_widget_set_preferred_grid(widget, rows, columns), "preferred grid") ||
+  if (!ui_result(boxrig_gtk3_terminal_widget_set_preferred_grid(widget, rows, columns), "preferred grid") ||
       !ui_result(boxrig_gtk3_terminal_widget_set_window_state(widget, runtime->window_state), "window state") ||
       !ui_result(boxrig_gtk3_terminal_widget_set_mouse_router(widget, route_mouse, runtime), "mouse router") ||
       !ui_result(boxrig_gtk3_terminal_widget_set_visible(widget, true), "visibility")) return false;
@@ -1246,7 +1242,7 @@ static bool attach_widget(TerminalRuntime *runtime) {
 }
 
 TerminalRuntime *create_terminal_runtime(GtkWindow *window, GtkBox *content, GtkBox *attachment,
-    TerminalAmbiguousWidth ambiguous_width) {
+    TerminalAmbiguousWidth ambiguous_width, std::span<const std::uint8_t> checkpoint) {
   auto *runtime = new (std::nothrow) TerminalRuntime;
   if (!runtime) return nullptr;
   runtime->window = window;
@@ -1255,11 +1251,12 @@ TerminalRuntime *create_terminal_runtime(GtkWindow *window, GtkBox *content, Gtk
   auto config = boxrig_terminal_config_default();
   config.rows = 24;
   config.columns = 80;
-  config.emoji_variation_width = BOXRIG_EMOJI_VARIATION_WIDTH_PRESERVE;
   config.ambiguous_width = ambiguous_width == TerminalAmbiguousWidth::font
       ? BOXRIG_AMBIGUOUS_WIDTH_FONT : ambiguous_width == TerminalAmbiguousWidth::wide
       ? BOXRIG_AMBIGUOUS_WIDTH_WIDE : BOXRIG_AMBIGUOUS_WIDTH_NARROW;
-  if (boxrig_terminal_create(&config, &runtime->terminal) != BOXRIG_STATUS_OK ||
+  const auto status = checkpoint.empty() ? boxrig_terminal_create(&config, &runtime->terminal) :
+      boxrig_terminal_import_checkpoint(checkpoint.data(), checkpoint.size(), 64U * 1024 * 1024, &runtime->terminal);
+  if (status != BOXRIG_STATUS_OK ||
       !ui_result(boxrig_ui_model_create(runtime->terminal, &runtime->model), "create model") ||
       !attach_widget(runtime)) {
     destroy_terminal_runtime(runtime);
@@ -1284,6 +1281,50 @@ TerminalRuntime *create_terminal_runtime(GtkWindow *window, GtkBox *content, Gtk
   g_signal_connect(window, "size-allocate", G_CALLBACK(allocated), runtime);
   g_signal_connect(window, "window-state-event", G_CALLBACK(window_state_changed), runtime);
   return runtime;
+}
+
+TerminalConnection *terminal_runtime_connection(TerminalRuntime *runtime) { return runtime->connection; }
+
+boxrig_ui_status terminal_runtime_defer_resize_hints(TerminalRuntime *runtime) {
+  if (runtime->drag_hints_deferred) return BOXRIG_UI_OK;
+  const auto status = boxrig_gtk3_terminal_widget_set_geometry_hints(runtime->widget, runtime->window, false);
+  if (!ui_result(status, "release geometry hints")) return status;
+  runtime->drag_hints_deferred = true;
+  auto *host = GTK_WIDGET(runtime->window);
+  if (runtime->selected && gtk_widget_get_mapped(host)) {
+    // The WM can round GTK's minimum down to a whole cell. Removing the
+    // increments must also accept that already allocated size.
+    auto *native = gtk_widget_get_window(host);
+    GtkRequisition minimum{};
+    gtk_widget_get_preferred_size(host, &minimum, nullptr);
+    GdkGeometry hints{};
+    hints.min_width = std::min(minimum.width, gdk_window_get_width(native));
+    hints.min_height = std::min(minimum.height, gdk_window_get_height(native));
+    if (hints.min_width < minimum.width || hints.min_height < minimum.height)
+      gdk_window_set_geometry_hints(native, &hints, GDK_HINT_MIN_SIZE);
+  }
+  return status;
+}
+
+void terminal_runtime_set_window(TerminalRuntime *runtime, GtkWindow *window, GtkBox *content, bool selected) {
+  runtime->content = content;
+  if (runtime->window == window && runtime->selected == selected) return;
+  if (!runtime->ui_failed) terminal_runtime_defer_resize_hints(runtime);
+  g_signal_handlers_disconnect_by_data(runtime->window, runtime);
+  runtime->window = window;
+  runtime->selected = selected;
+  if (!selected) return;
+  g_signal_connect(window, "size-allocate", G_CALLBACK(allocated), runtime);
+  g_signal_connect(window, "window-state-event", G_CALLBACK(window_state_changed), runtime);
+  GdkEventWindowState state{};
+  if (auto *native = gtk_widget_get_window(GTK_WIDGET(window))) state.new_window_state = gdk_window_get_state(native);
+  window_state_changed(GTK_WIDGET(window), &state, runtime);
+}
+
+void terminal_runtime_prepare_resize(TerminalRuntime *runtime) {
+  if (runtime->drag_hints_deferred && runtime->selected && !runtime->ui_failed &&
+      ui_result(boxrig_gtk3_terminal_widget_set_geometry_hints(runtime->widget, runtime->window, true), "geometry hints"))
+    runtime->drag_hints_deferred = false;
 }
 
 void destroy_terminal_runtime(TerminalRuntime *runtime) {
@@ -1408,10 +1449,11 @@ boxrig_ui_status terminal_runtime_visual_zoom(TerminalRuntime *runtime, boxrig_f
     bool preserve_window) {
   if (runtime->zoom_preserve_window && *runtime->zoom_preserve_window != preserve_window)
     return BOXRIG_UI_BUSY;
-  if (runtime->cell_geometry_hints == preserve_window) {
-    const auto hints = boxrig_gtk3_terminal_widget_set_geometry_hints(runtime->widget, runtime->window, !preserve_window);
-    if (hints != BOXRIG_UI_OK) return hints;
-    runtime->cell_geometry_hints = !preserve_window;
+  // Some window managers immediately fit the window when its increments
+  // change. Keep its zoomed size until the user starts the next frame drag.
+  if (preserve_window) {
+    const auto status = terminal_runtime_defer_resize_hints(runtime);
+    if (status != BOXRIG_UI_OK) return status;
   }
   bool changed = false;
   const auto status = boxrig_gtk3_terminal_widget_visual_zoom(runtime->widget,
@@ -1489,6 +1531,14 @@ bool terminal_runtime_connect_transport(TerminalRuntime *runtime, TerminalTransp
   runtime->pending_connection = std::move(request);
   runtime->input_allowed = true;
   request_frame(runtime);
+  return true;
+}
+
+bool terminal_runtime_resume_serial(TerminalRuntime *runtime, TerminalSerialPort port, bool input_finished,
+    const TerminalTransportRequest &request, TerminalCodecEndpoints codecs) {
+  if (!terminal_connection_resume_serial(runtime->connection, port, input_finished, request, std::move(codecs))) return false;
+  monitor_transport_availability(runtime, request);
+  runtime->attempted_recovery_epoch = runtime->recovery_epoch;
   return true;
 }
 
@@ -1650,6 +1700,44 @@ void terminal_runtime_request_input_enabled(TerminalRuntime *runtime, bool enabl
   if (!enabled) cancel_selection_gesture(runtime);
   runtime->input_allowed = enabled;
   request_frame(runtime);
+}
+
+bool terminal_runtime_pause_input_for_handoff(TerminalRuntime *runtime) {
+  boxrig_ui_input_state state{};
+  const auto status = boxrig_gtk3_terminal_widget_set_input_enabled(runtime->widget, false);
+  return status == BOXRIG_UI_OK &&
+      boxrig_gtk3_terminal_widget_get_input_state(runtime->widget, &state) == BOXRIG_UI_OK &&
+      state.phase == BOXRIG_UI_INPUT_DISABLED;
+}
+
+std::shared_ptr<GVariant> terminal_runtime_save_host_state(const TerminalRuntime *runtime) {
+  auto line = runtime->macros ? terminal_received_macros_snapshot(runtime->macros.get()) : ReceivedMacroLine{};
+  if (!line) return {};
+  GVariantBuilder titles;
+  g_variant_builder_init(&titles, G_VARIANT_TYPE_STRING_ARRAY);
+  for (const auto &title : runtime->title_stack) g_variant_builder_add(&titles, "s", title.c_str());
+  auto *bytes = g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, line->bytes.data(), line->bytes.size(), 1);
+  return {g_variant_ref_sink(g_variant_new("(as@aybb)", &titles, bytes, line->pending_carriage_return,
+      line->action_executed)), g_variant_unref};
+}
+
+void terminal_runtime_restore_host_state(TerminalRuntime *runtime, const std::string &title, GVariant *state) {
+  runtime->title = title;
+  runtime->has_title = !title.empty();
+  GVariantIter *titles;
+  GVariant *bytes;
+  gboolean carriage_return, executed;
+  g_variant_get(state, "(as@aybb)", &titles, &bytes, &carriage_return, &executed);
+  const char *saved;
+  while (g_variant_iter_loop(titles, "&s", &saved)) runtime->title_stack.emplace_back(saved);
+  g_variant_iter_free(titles);
+  if (runtime->macros) {
+    gsize size;
+    auto *data = static_cast<const char *>(g_variant_get_fixed_array(bytes, &size, 1));
+    terminal_received_macros_restore(runtime->macros.get(), terminal_connection_state(runtime->connection).generation,
+        {size ? std::string(data, size) : std::string{}, carriage_return != FALSE, executed != FALSE});
+  }
+  g_variant_unref(bytes);
 }
 
 }

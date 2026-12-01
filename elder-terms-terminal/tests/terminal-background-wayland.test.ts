@@ -168,8 +168,23 @@ for (const backend of ['cairo', 'opengl']) {
                   : 'Transparent background'
               )
             );
+            await expectElementKind(
+              await app.getById('settings_cancel_button'),
+              'button'
+            ).click();
+            await waitForResult(async () =>
+              expect(await app.getWindowCount()).toBe(1)
+            );
+            await expectElementKind(
+              await app.getById('application_menu_button'),
+              'toggleButton'
+            ).click();
+            await expectElementKind(
+              await app.getById('about_menu_item'),
+              'menuItem'
+            ).click();
             const renderer = await expectElementKind(
-              await app.getById('settings_runtime_status'),
+              await app.getById('terminal_about_renderer'),
               'label'
             ).text();
             expect(renderer).toContain('Wayland');
@@ -178,7 +193,7 @@ for (const backend of ['cairo', 'opengl']) {
             );
             await writeFile(join(evidence, 'renderer.txt'), renderer + '\n');
             await expectElementKind(
-              await app.getById('settings_cancel_button'),
+              await app.getById('terminal_about_close'),
               'button'
             ).click();
             await writeFile(

@@ -20,6 +20,13 @@ namespace elder_terms {
 /** Owns a terminal, its model, and the GTK attachment on the GTK thread. */
 struct TerminalRuntime;
 
+/** Stops GTK input and reports whether accepted paste output can be drained by the connection. */
+bool terminal_runtime_pause_input_for_handoff(TerminalRuntime *runtime);
+/** Copies the title stack and received-line context after transport quiescence. Null requests a rollback. */
+std::shared_ptr<GVariant> terminal_runtime_save_host_state(const TerminalRuntime *runtime);
+/** Restores host state on a resumed connection before its first input dispatch. */
+void terminal_runtime_restore_host_state(TerminalRuntime *runtime, const std::string &title, GVariant *state);
+
 /** Application integration retained when a failed GTK attachment is replaced. */
 struct TerminalRuntimeHostCallbacks {
   /** Installs application input routing, widget identity and UI signal handlers. */
@@ -53,7 +60,25 @@ using TerminalZmodemAutoStart = std::function<cardio::promise<std::optional<Term
  * @return An owned runtime, or nullptr after a reported initialization failure.
  */
 TerminalRuntime *create_terminal_runtime(GtkWindow *window, GtkBox *content, GtkBox *attachment,
-    TerminalAmbiguousWidth ambiguous_width);
+    TerminalAmbiguousWidth ambiguous_width, std::span<const std::uint8_t> checkpoint = {});
+
+/** Binds size and window-state notifications to the current tray. */
+void terminal_runtime_set_window(TerminalRuntime *runtime, GtkWindow *window, GtkBox *content, bool selected);
+
+/**
+ * Releases the cell-size hints until the next manual frame drag.
+ * @param runtime The terminal whose viewport or host is about to change.
+ * @return The boxrig status from releasing the native hints.
+ */
+boxrig_ui_status terminal_runtime_defer_resize_hints(TerminalRuntime *runtime);
+
+/** Restores the selected terminal's cell increments when a native frame drag begins.
+ * @param runtime The terminal providing the window's active grid.
+ */
+void terminal_runtime_prepare_resize(TerminalRuntime *runtime);
+
+/** Borrows the communication owner for a negotiated handoff on its dispatcher. */
+TerminalConnection *terminal_runtime_connection(TerminalRuntime *runtime);
 
 /**
  * Replaces application hooks for native attachment and terminal host events.
@@ -223,6 +248,18 @@ bool terminal_runtime_connect_local(TerminalRuntime *runtime, TerminalLocalComma
  * @remarks Joins an old carrier-disconnected channel before opening the new one.
  */
 bool terminal_runtime_connect_transport(TerminalRuntime *runtime, TerminalTransportRequest request);
+
+/**
+ * Attaches an open serial port and watches the same device for later recovery.
+ * @param runtime Runtime of the imported terminal.
+ * @param port Open port and its carrier history, adopted on success.
+ * @param input_finished EOF state from the handoff.
+ * @param request Factory with the device settings, live callbacks and encoding.
+ * @param codecs Character converters from the original terminal.
+ * @return True if the port was adopted.
+ */
+bool terminal_runtime_resume_serial(TerminalRuntime *runtime, TerminalSerialPort port, bool input_finished,
+    const TerminalTransportRequest &request, TerminalCodecEndpoints codecs);
 
 /**
  * Requests a normal-state grid and schedules its layout work.

@@ -277,8 +277,8 @@ static void test_default_settings() {
   const TerminalDisplaySettings display = terminal_display_settings(store);
   expect_true(display.width == 80, "default terminal width should be 80");
   expect_true(display.height == 24, "default terminal height should be 24");
-  expect_true(display.scrollback_lines == 10000,
-              "default terminal scrollback should retain 10000 lines");
+  expect_true(display.scrollback_lines == 100000,
+              "default terminal scrollback should retain 100000 lines");
   expect_true(display.font_size_dip == default_font_size_dip,
               "default terminal font_size_dip should be retained");
   const TerminalFontFamilies fonts = terminal_font_families(store);
@@ -329,8 +329,8 @@ static void test_default_settings() {
               "default terminal BREAK key text should be empty");
   expect_true(transfer_base_path(store).empty(),
               "default transfer base path should be empty");
-  expect_true(transfer_text_send_bytes_per_second(store) == 1024,
-              "default text send rate should be 1024 bytes per second");
+  expect_true(transfer_text_send_bytes_per_second(store) == 2048,
+              "default text send rate should be 2048 bytes per second");
   expect_true(transfer_text_send_follow_return_code(store),
               "text send should follow the Return code by default");
   expect_true(!transfer_zmodem_autostart(store),
@@ -614,7 +614,7 @@ static void test_terminal_scrollback_lines_range_and_round_trip() {
       load_terminal_scrollback_lines("scrollback-below-minimum", "999");
   expect_true(
       terminal_display_settings(below_minimum.store).scrollback_lines ==
-          10000,
+          100000,
       "terminal scrollback below the minimum should use the default");
   expect_true(warnings_contain(
                   below_minimum.warnings,
@@ -625,7 +625,7 @@ static void test_terminal_scrollback_lines_range_and_round_trip() {
       load_terminal_scrollback_lines("scrollback-above-maximum", "100001");
   expect_true(
       terminal_display_settings(above_maximum.store).scrollback_lines ==
-          10000,
+          100000,
       "terminal scrollback above the maximum should use the default");
   expect_true(warnings_contain(
                   above_maximum.warnings,
@@ -1246,6 +1246,22 @@ static void test_terminal_font_zoom_mode() {
     return elder_terms::setting_string_value_or_default(store, key, "");
   };
   auto store = create_default_settings(default_terminal_display_settings(12), "Zoom");
+  const auto padding = elder_terms::make_setting_key("terminal", "padding_dip");
+  const auto align = elder_terms::make_setting_key("terminal", "grid_vertical_alignment");
+  using elder_terms::TerminalGridVerticalAlignment;
+  expect_true(elder_terms::terminal_padding_dip(store) == 2 &&
+      elder_terms::terminal_grid_vertical_alignment(store) == TerminalGridVerticalAlignment::automatic,
+      "default grid must align automatically with a 2 DIP inset");
+  expect_true(set_explicit_setting_value(&store, padding, gint64{0}) &&
+      set_explicit_setting_value(&store, align, std::string("top")) &&
+      elder_terms::terminal_padding_dip(store) == 0 &&
+      elder_terms::terminal_grid_vertical_alignment(store) == TerminalGridVerticalAlignment::top,
+      "explicit zero padding and top alignment must override the defaults");
+  expect_true(set_explicit_setting_value(&store, align, std::string("auto")) &&
+      elder_terms::terminal_grid_vertical_alignment(store) == TerminalGridVerticalAlignment::automatic,
+      "automatic alignment must be selectable explicitly");
+  expect_true(!set_explicit_setting_value(&store, padding, gint64{-1}) &&
+      !set_explicit_setting_value(&store, align, std::string("diagonal")), "reject invalid grid placement");
   expect_true(mode(store) == "preserve-grid", "font zoom must preserve the grid by default");
   write_config(global, "[terminal]\nfont_zoom_mode=preserve-window\n");
   write_config(path, "");
@@ -2277,7 +2293,7 @@ static void test_transfer_text_send_bytes_per_second_setting() {
   const std::filesystem::path valid = temporary_config_path("text-send-rate");
   write_config(valid,
                "[transfer]\n"
-               "text_send_bytes_per_second=4096\n");
+               "text_send_bytes_per_second=1024\n");
 
   const SettingsLoadResult valid_result = load_settings(
       SettingsLoadOptions{
@@ -2287,7 +2303,7 @@ static void test_transfer_text_send_bytes_per_second_setting() {
       1.0);
   remove_config(valid);
 
-  expect_true(transfer_text_send_bytes_per_second(valid_result.store) == 4096,
+  expect_true(transfer_text_send_bytes_per_second(valid_result.store) == 1024,
               "text send rate should come from the configuration file");
 
   const std::filesystem::path invalid =
@@ -2305,7 +2321,7 @@ static void test_transfer_text_send_bytes_per_second_setting() {
   remove_config(invalid);
 
   expect_true(transfer_text_send_bytes_per_second(invalid_result.store) ==
-                  1024,
+                  2048,
               "out-of-range text send rate should use the default");
   expect_true(warnings_contain(invalid_result.warnings,
                                "text_send_bytes_per_second"),
@@ -3324,7 +3340,7 @@ static void test_save_settings_omits_default_values() {
       &store, transfer_base_path_setting_key(),
       elder_terms::SettingValue{std::string("file:///tmp/downloads")});
   set_setting_value(&store, transfer_text_send_bytes_per_second_setting_key(),
-                    elder_terms::SettingValue{gint64{2048}});
+                    elder_terms::SettingValue{gint64{1024}});
   set_setting_value(
       &store, transfer_text_send_follow_return_code_setting_key(),
       elder_terms::SettingValue{false});
@@ -3363,7 +3379,7 @@ static void test_save_settings_omits_default_values() {
   expect_true(content.find("base_path=file:///tmp/downloads") !=
                   std::string::npos,
               "saved settings should include non-default transfer base_path");
-  expect_true(content.find("text_send_bytes_per_second=2048") !=
+  expect_true(content.find("text_send_bytes_per_second=1024") !=
                   std::string::npos,
               "saved settings should include non-default text send rate");
   expect_true(content.find("text_send_follow_return_code=false") !=

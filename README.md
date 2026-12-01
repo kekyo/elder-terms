@@ -187,6 +187,24 @@ Well then, enjoy elder-terms!
 
 ---
 
+## Grouping running terminals
+
+You can group running local, SSH, Telnet, and serial terminals in the same window. You can mix connection types and add a terminal to a window that already has tabs.
+
+On supported X11 desktops, drag a window by its title text, empty title bar, or connection icon. Release it inside another terminal window to add its tabs there. Releasing it elsewhere leaves the window at its new position. On Wayland and other desktops, drag the connection icon onto the other terminal.
+
+Click a row on the left to display its terminal on the right and give it keyboard focus. The list starts at 220 logical pixels wide when space permits. Drag the splitter between the list and terminal to adjust its width.
+
+The receiving window keeps its size and position when you dock terminals, switch tabs, or change the width of the list. Each terminal fits its rows and columns to the available space using its own font. Its “Vertical grid alignment” setting determines how rows appear when the height falls between cell boundaries. Only complete columns are visible. Dragging the window frame resizes it in steps of the selected terminal's cell size.
+
+“Allow terminal docking” on the Terminal tab is enabled by default. Turning it off prevents the window from joining other terminals or accepting them. If a window already has several tabs, turning it off for any tab applies this restriction to the whole window.
+
+Drag a row onto another terminal window to move just that session. Press `Ctrl+Shift+U` to detach the selected session. The terminal keeps the display area it had in the tab. You can change this shortcut in the terminal settings. Dropping a row on the desktop also detaches it. On Wayland, use the shortcut when other terminal windows are open.
+
+Hover over a tab title or its close button to see a tooltip in that tab's colors. Click the close button to end that session. When one session remains, the list disappears and the terminal expands into the space it occupied. Closing the window ends all the sessions it contains.
+
+Each terminal keeps its running shell, network connection, or open serial port, along with its character encoding, including CP932. Clear any text selection and let file transfers running inside the terminal finish before moving it. A separate SFTP window stays connected during the move.
+
 ## INI File Locations
 
 elder-terms configuration files are stored under the XDG user configuration directory.
@@ -451,6 +469,11 @@ Filename encoding defaults to UTF-8 and can be set to CP932, EUC-JP, or another 
 ![File transfer item menu](./images/file-transfer-item-menu.png)
 
 SFTP/FTP/FTPS, WebDAV, SMB, and NFS use the same two-pane file browser.
+
+Drag from the local pane to the remote pane to upload, or from remote to local to download. Drop on a folder to copy into it, on a file to copy into its parent, or in empty space to use the current folder. You can select several items or whole folders.
+
+You can also drop local files from your desktop file manager onto the remote pane. Dragging the other way downloads the selection to a private temporary folder and hands the completed files to the file manager. The Transfers pane shows progress and lets you cancel. Interrupted downloads are removed. Completed copies stay available in the login session’s runtime directory so the file manager can finish reading them. Sessions without a runtime directory use the system temporary directory.
+
 Select an item in either the local or remote pane and right-click it to open the item menu.
 Multiple items can be selected with `Ctrl`+click or a drag rectangle before opening the menu.
 
@@ -624,6 +647,8 @@ See [selection and copying details](./docs/en/text-selection.md) for clipboard d
 
 ## Newlines When Sending and Pasting Text
 
+Drop a file onto the terminal to choose how to send it. A local shell accepts one file as text. SSH, serial and Telnet connections offer text, XMODEM, XMODEM 1K, YMODEM and ZMODEM for one file, and YMODEM or ZMODEM for several files. Dismiss the menu to cancel the send.
+
 ![Text sending and pasting settings](./images/terminal-send-paste.png)
 
 "Follow Enter/Return code for text send" applies to sending text files,
@@ -691,7 +716,7 @@ The default for TELNET and SSH is `xterm-256color`. Use global or connection set
 ![Scrollback buffer settings](./images/scrollback-settings.png)
 
 "Scrollback lines" on the "Terminal" tab sets the normal-screen history, from 1,000 to 100,000 lines.
-The built-in default is 10,000 lines.
+The default is 100,000 lines. “Scrollback storage” offers uncompressed history, custom compression (the default), and DEFLATE level 1. Custom compression packs text and attributes for each offscreen row.
 
 ## Configuring the BEL Sound
 
@@ -785,7 +810,7 @@ Desktop transparency requires a compositor that combines the windows on your des
 Frosted glass requests a compositor effect that blurs the desktop behind the terminal; text and background images remain sharp.
 The settings panel reports the actual state. Unavailable blur falls back to transparency, and unavailable transparency falls back to an opaque background.
 "Frosted glass requested" means the request was accepted; compositor effect settings still determine whether the blur appears.
-See [boxrig's background effects](https://github.com/kekyo/boxrig/blob/0.15.0/docs/en/background.md) for platform requirements.
+See [boxrig's background effects](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/background.md) for platform requirements.
 
 ## Improving Text Color Visibility
 
@@ -817,7 +842,7 @@ E's preview uses the standard palette. The actual display can differ when the co
 
 Only one color filter can be selected, so reversal and the existing Oklch filter are mutually exclusive. Color discrimination assistance can be combined with every mode and is applied before reversal. Logical terminal colors, text, communication, copied text, and logs remain unchanged.
 
-Background images, the desktop behind transparent windows, Kitty images, and intrinsic color-emoji pixels are not reversed. Check the actual display when combining reversal with transparency or images. See [boxrig's supported filtering scope](https://github.com/kekyo/boxrig/blob/0.15.0/docs/en/color-filters.md).
+Background images, the desktop behind transparent windows, Kitty images, and intrinsic color-emoji pixels are not reversed. Check the actual display when combining reversal with transparency or images. See [boxrig's supported filtering scope](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/color-filters.md).
 
 See the [settings reference](./docs/en/configuration.md#background-and-color-correction) for INI syntax.
 
@@ -846,7 +871,7 @@ Oklch remains independent when recoloring strength is zero.
 
 Correction affects display only. Communication, logical terminal colors, copied text, and logs remain unchanged.
 Background images, the desktop behind transparent windows, Kitty images, and intrinsic color-emoji pixels are excluded.
-See [boxrig's display color filters](https://github.com/kekyo/boxrig/blob/0.15.0/docs/en/color-filters.md) for the supported scope.
+See [boxrig's display color filters](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/color-filters.md) for the supported scope.
 
 ## Ambiguous Character Width
 
@@ -867,16 +892,16 @@ If input positions or borders become misaligned, select one or two columns to ma
 
 A cell is a position at one terminal row and column. Text is drawn in the terminal's cell order to support terminal applications that place borders and text at specific rows and columns (TUIs).
 Contextual shaping, such as joining Arabic letters, is retained while right-to-left text keeps its cell order. Text is not reordered bidirectionally as it would be in a browser paragraph.
-Selection, copying, and link clicks use the same cell positions. See [boxrig's text layout](https://github.com/kekyo/boxrig/blob/0.15.0/docs/en/fonts-and-layout.md).
+Selection, copying, and link clicks use the same cell positions. See [boxrig's text layout](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/fonts-and-layout.md).
 
 Adding the emoji presentation selector VS16 (U+FE0F) preserves the base character's column width. For example, adding VS16 to a one-column `❤` produces a one-column `❤️`.
 Emoji that are already wide, flags, and keycaps remain two columns. This policy is separate from the ambiguous character width setting.
 
 Solid block characters such as `█` and `▀` are drawn as cell-aligned rectangles to avoid gaps between adjacent blocks.
-Shading, box-drawing characters, blocks with combining characters, and IME preedit text use the font. Copying returns the original text. See [boxrig's block rendering](https://github.com/kekyo/boxrig/blob/0.15.0/docs/en/renderers.md).
+Shading, box-drawing characters, blocks with combining characters, and IME preedit text use the font. Copying returns the original text. See [boxrig's block rendering](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/renderers.md).
 
 The Kitty graphics protocol is also supported. Applications can store images before placing them, then replace or delete displayed images.
-Large images sent in chunks work with both Cairo and OpenGL. See [boxrig's graphics protocol reference](https://github.com/kekyo/boxrig/blob/0.15.0/docs/en/reference/graphics.md) for the supported scope.
+Large images sent in chunks work with both Cairo and OpenGL. See [boxrig's graphics protocol reference](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/reference/graphics.md) for the supported scope.
 
 ## Configuring Font Families
 
@@ -1072,10 +1097,11 @@ Application settings retain edits across tabs, and "Save" covers all editing tab
 
 ## Checking the Running Version
 
-![Version in the About dialog](./images/about-dialog.png)
+![About page in the launcher](./images/about-dialog.png)
 
-Open the application menu in either the launcher or a terminal window and
-select "About elder-terms". The "About" page shows the version of elder-terms currently running.
+Select "About elder-terms" from the application menu. In a terminal window,
+the dialog shows the running terminal's version and rendering environment (for example, OpenGL / X11).
+In the launcher, the "About" page in Application Settings shows the launcher's version.
 
 ---
 
@@ -1094,7 +1120,7 @@ elder-terms bundles the following libraries, each covered by its own license.
 
 | Library | Use | License |
 | --- | --- | --- |
-| [boxrig](https://github.com/kekyo/boxrig) | Terminal control sequence parsing and rendering | [MIT](https://github.com/kekyo/boxrig/blob/0.15.0/LICENSE) |
+| [boxrig](https://github.com/kekyo/boxrig) | Terminal control sequence parsing and rendering | [MIT](https://github.com/kekyo/boxrig/blob/0.19.0/LICENSE) |
 | [cardio](https://github.com/kekyo/cardio) | Asynchronous I/O | [MIT](https://github.com/kekyo/cardio/blob/31e8149ce52cdfdaaa48838ca9de39288074885c/LICENSE) |
 | [libxyzm](https://github.com/kekyo/libxyzm) | X/Y/ZMODEM file transfers | [MIT](https://github.com/kekyo/libxyzm/blob/b1cd04cfd2769bbd1a5a6bc6990d60338b5a3cf5/LICENSE) |
 | [jemalloc](https://github.com/jemalloc/jemalloc) | Memory allocation and management | [BSD-2-Clause](https://github.com/jemalloc/jemalloc/blob/7a34f18502e7b222724097cdcd499b437d189acc/COPYING) |
@@ -1102,8 +1128,8 @@ elder-terms bundles the following libraries, each covered by its own license.
 | [libdsm](https://github.com/videolabs/libdsm) | SMB1 file transfers and share listing | [LGPL-2.1-or-later](https://github.com/videolabs/libdsm/blob/0f3edc6df6ab5950f2550d453035351440f71e31/COPYING) |
 
 boxrig also includes utf8proc, libpng, zlib, and data or generated code from
-Unicode, WHATWG Encoding, and Wayland protocols.
-See [boxrig's license list](https://github.com/kekyo/boxrig/blob/0.15.0/packaging/licenses/README.md)
+Unicode and the Wayland protocols.
+See [boxrig's license list](https://github.com/kekyo/boxrig/blob/0.19.0/packaging/licenses/README.md)
 for each component's license.
 
 Distribution packages include the licenses and notices for boxrig, jemalloc,
@@ -1120,3 +1146,88 @@ Bundled connection artwork and emoji names are covered by their respective
 licenses. See [artwork sources and licenses](./docs/ja/connection-icon-artwork.md).
 Distribution packages include the licenses and notices under
 `/usr/share/doc/elder-terms/licenses/connection-icons/`.
+
+---
+
+## History
+
+- 1.15.0
+  - Running local, SSH, TELNET, and serial terminals can share a tabbed window. Drag a tab to another terminal window or press `Ctrl+Shift+U` to detach it. Each session keeps its connection and character encoding. [Grouping running terminals](#grouping-running-terminals)
+  - Each tab uses its session's title and colors and can show notifications for incoming data and terminal bells. The receiving window keeps its size and position when you dock a terminal or switch tabs. Docking can be disabled per connection.
+  - Drag files and folders between the local and remote panes to transfer them. You can also drop files from your desktop file manager onto the remote pane or drag remote items back to the file manager.
+  - Dropping a file onto a terminal opens a menu for sending it as text or, on SSH, TELNET, and serial connections, via X/Y/ZMODEM. The default rate for sending text files and pasting text doubled to 2,048 bytes per second.
+  - Raised the default scrollback from 10,000 to 100,000 lines. History uses packed storage by default, with options for uncompressed storage or DEFLATE level 1.
+  - Updated to boxrig 0.19.0. Normal terminal windows resize in whole-cell steps and have configurable grid padding. The default Auto alignment keeps the last row at the bottom when output overflows. Top alignment shows only complete rows. [Grid alignment and window sizing](./docs/en/configuration.md#fonts-and-character-width)
+  - Activity indicators can be hidden per connection in terminal and file transfer windows.
+  - The terminal's About dialog now shows its build version and rendering environment, such as OpenGL on X11.
+- 1.14.0
+  - Local terminals can set `TERM` per connection. Shells and commands started in a local terminal receive `COLORTERM=truecolor` to advertise 24-bit color.
+  - Terminal text now follows the stored cell order, keeping selections and clickable links aligned with the characters on screen. Filled block characters meet at cell edges.
+  - Fixed display of Kitty images sent in separately padded chunks. [Kitty graphics fix in boxrig](https://github.com/kekyo/boxrig/commit/5cfae272913d621fba38f986a615b11eed78a646)
+  - Added name search to the connection icon picker. You can browse the Emoji, Material, and new Glyphs Poly presets in one list.
+  - File transfers use the current destination folder when nothing is selected. Remote folders show an activity indicator while loading.
+- 1.13.0
+  - Added read-only browsing of HTTP and HTTPS sites. Follow links, save a page's HTML source, or download files recursively from a selected page.
+  - Added NFS v2, v3, and v4.0 file transfers, including connections through an SSH gateway. Older file servers can also be reached over SMB1 via a direct IPv4 connection.
+  - Each file transfer window now has a job list for queuing transfers, tracking progress, cancelling jobs, and retrying failed transfers. Connection failure notices offer a Reconnect button.
+  - Added named themes so connections can share settings while keeping their own overrides.
+  - Font zoom can preserve either the window size or the number of rows and columns.
+  - Added title-bar effects for incoming data, title changes, and the terminal bell.
+  - Links detected in terminal text and hyperlinks supplied by applications (OSC 8) can now have separate styles.
+- 1.12.0
+  - Added recognition of absolute paths and paths starting with `~/` in terminal text. An optional link style dims a path until the local file or directory is found.
+  - Made text selection more responsive in long scrollback histories.
+  - Added AppStream metadata to distribution packages for Linux software catalogs.
+- 1.11.0
+  - Added SMB2/3 share browsing, uploads, and downloads, with experimental support for connections through an SSH gateway.
+  - Extended IP Scan to check the standard WebDAV, FTPS, and SMB ports.
+  - The system tray menu lists open terminal and file transfer windows. Selecting a window brings it to the front.
+  - Extended manual reconnection to local and serial terminals and to SFTP windows opened from an SSH terminal.
+  - Added a context menu action to copy a link target and reduced input lag in terminals with many links.
+- 1.10.0
+  - Added a choice of one column, two columns, or font-dependent width for ambiguous-width characters such as `①`. The default is one column.
+  - Rectangular copies trim trailing spaces by default, with an option to keep them.
+  - Fixed lost scrollback in applications that scroll above a fixed footer. [Scrollback fix in boxrig](https://github.com/kekyo/boxrig/commit/8d7a116241d7cb2ca7e143b278c1b033b6814f25)
+- 1.9.0
+  - Switched from VTE to boxrig for terminal display, with OpenGL rendering and a Cairo fallback. The command to start a terminal changed from `elder-terms-vte` to `elder-terms-terminal`.
+  - Added cursor shapes, background images and transparency, and display filters for contrast, reversed colors, and color vision differences.
+  - Linear and rectangular selections can extend into scrollback to copy text beyond the visible screen.
+  - Link rules and received-text macros now use boxrig's regular expression syntax. [Rule syntax and arguments](./docs/en/terminal-links.md#regular-expressions-and-command-arguments)
+  - Added per-connection icons and a system tray menu for launching saved connections.
+  - Dropped Debian bookworm packages with the move to boxrig. [Build requirements](./docs/en/building.md)
+- 1.8.0
+  - Added SSH gateway support for SSH, SFTP, TELNET, WebDAV, and passive FTP and FTPS connections.
+  - Reduced the height of the terminal title bar in compact mode.
+- 1.7.0
+  - Moved the desktop “New Window” connection selector to the launcher's application settings.
+  - Improved text contrast on custom backgrounds and centered titles in terminal and file transfer windows.
+- 1.6.0
+  - Added a per-connection compact mode that hides the status bar and places activity indicators beside the title in terminals and file browsers.
+  - Restored the system tray icon when the desktop panel starts late or restarts.
+- 1.5.0
+  - The desktop “New Window” action can open a saved terminal connection.
+  - Changes to launcher and connection hotkeys take effect when saved.
+  - Added an anonymous login button to the FTP username prompt.
+- 1.4.0
+  - Added `etctl` to open the launcher or a saved connection from a desktop shortcut. The launcher can set up hotkeys automatically on Sway and labwc.
+  - Added activity indicators to file transfer windows and restored the option to reconnect after a disconnection.
+- 1.3.0
+  - Added WebDAV file transfers and support for explicit and implicit FTPS. TLS connections verify the server certificate.
+  - SSH and TELNET sessions can reconnect in the same terminal window and retain their scrollback.
+  - IP Scan can resolve local hostnames using mDNS and LLMNR.
+  - The launcher can open a saved connection profile in the default text editor.
+  - Added an ordered list of fallback fonts and configurable colors for active and idle indicators.
+- 1.2.0
+  - Added active and passive FTP transfers to the two-pane file browser. FTP and SFTP gained rename and delete actions, and SFTP can calculate remote file hashes over SSH.
+  - Added IP Scan to find SSH/SFTP, TELNET, and FTP services on local IPv4 networks.
+  - Extended link rules to recognize URLs in visible terminal text and made link actions configurable per connection.
+  - The SSH host key prompt displays each key as a pattern of characters (random art) for visual comparison.
+- 1.1.0
+  - Added settings for the local startup command, terminal border width, and custom WAV or Ogg Vorbis bell sounds.
+  - Added an About dialog showing the running version, accessible from both the launcher and terminal windows.
+- 1.0.0
+  - Added a launcher action to duplicate saved connections and fixed tray-only autostart so the launcher stays hidden at login.
+  - Preserved modifiers on special keys such as Ctrl+Enter when an application requests enhanced keyboard input.
+- 0.1.0
+  - Initial Linux release with a connection launcher for local shells, SSH, TELNET, and serial terminals.
+  - Included a two-pane SFTP browser, X/Y/ZMODEM transfers over SSH, TELNET, and serial connections, session logging, and macros triggered by received text.

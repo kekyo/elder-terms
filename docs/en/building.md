@@ -19,12 +19,12 @@ version as libcurl; the application checks this before connecting.
 To build on Ubuntu or Debian, install a C++20-capable compiler, Meson, Ninja,
 gettext, and the development packages for the libraries used by elder-terms:
 
-Rendering requires GTK3 3.24 or later, Pango 1.50 or later, Cairo 1.18 or later, IBus 1.5.29 or later, and Wayland client 1.22 or later. See the [boxrig build requirements](https://github.com/kekyo/boxrig/blob/0.15.0/docs/en/building.md).
+Rendering requires GTK3 3.24 or later, Pango 1.50 or later, Cairo 1.18 or later, IBus 1.5.29 or later, and Wayland client 1.22 or later. See the [boxrig build requirements](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/building.md).
 
 ```bash
 sudo apt update
 sudo apt install build-essential git meson ninja-build pkg-config gettext imagemagick libgdk-pixbuf2.0-bin librsvg2-common \
-  libglib2.0-dev libgtk-3-dev libgdk-pixbuf-2.0-dev libcanberra-dev libx11-dev libxfixes-dev \
+  libglib2.0-dev libgtk-3-dev libgdk-pixbuf-2.0-dev libcanberra-dev libx11-dev libxext-dev libxtst-dev libxfixes-dev \
   libxkbcommon-dev liburing-dev libudev-dev libsystemd-dev libssh-dev libnfs-dev libcurl4-openssl-dev \
   libcairo2-dev libpango1.0-dev libfontconfig1-dev libepoxy-dev libibus-1.0-dev \
   libwayland-dev libgl-dev libegl-dev libssl-dev libxml2-dev libtasn1-6-dev libtasn1-bin doxygen patch ca-certificates xz-utils xdg-utils
@@ -66,7 +66,7 @@ submodules with:
 git submodule update --init --recursive
 ```
 
-The bundled boxrig submodule is version 0.15.0. Its headers and shared libraries
+The bundled boxrig submodule is version 0.19.0. Its headers and shared libraries
 are built from the same source. This set is the SDK, and the version management
 tool screw-up supplies its reported version. Host-prepared tools for package builds include this version information,
 so target SDK builds do not need npm or Git to recalculate it.
@@ -92,7 +92,7 @@ Alternatively:
 npm run dev
 ```
 
-To run the tests (which take a very long time because they include UI tests):
+The drag-and-drop tests use GNOME Files (`nautilus`), `gjs` and `xdotool`. Run the suite with the following command. The UI tests can take some time.
 
 ```bash
 npm run test

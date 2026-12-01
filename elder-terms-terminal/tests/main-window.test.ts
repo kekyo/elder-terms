@@ -37,9 +37,10 @@ import {
   defaultRows,
   expectFixtureTerminalGridSize,
   readTerminalGridLayout,
+  type WindowCellLayout,
   readWindowCellLayout,
   runGtkTest,
-} from './gtk-test-helpers';
+} from './gtk-test-helpers.ts';
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -250,20 +251,19 @@ const openTerminalContextMenu = async (
 
 const selectTerminalCells = async (
   app: GtkApp,
-  bounds: GtkCapture['bounds'],
+  layout: WindowCellLayout,
   cellCount: number,
   row: number
 ): Promise<void> => {
-  const cellWidth = bounds.width / defaultColumns;
-  const cellHeight = bounds.height / defaultRows;
+  const { cellWidth, cellHeight } = layout;
   await app.input.moveMouseTo(
-    Math.trunc(bounds.x + cellWidth / 4),
-    Math.trunc(bounds.y + cellHeight * (row + 0.5))
+    Math.trunc(layout.gridX + cellWidth / 4),
+    Math.trunc(layout.gridY + cellHeight * (row + 0.5))
   );
   await app.input.setMouseButton('left', true);
   await app.input.moveMouseTo(
-    Math.trunc(bounds.x + cellWidth * (cellCount - 0.25)),
-    Math.trunc(bounds.y + cellHeight * (row + 0.5))
+    Math.trunc(layout.gridX + cellWidth * (cellCount - 0.25)),
+    Math.trunc(layout.gridY + cellHeight * (row + 0.5))
   );
   await app.input.setMouseButton('left', false);
 };
@@ -290,75 +290,88 @@ const clickWidget = async (
 };
 
 describe.concurrent('elder-terms-terminal main window', () => {
-  it('opens runtime settings from the first application menu item and requests the launcher-owned About page', async (context) => {
-    await withTemporaryDirectory(async (directory) => {
-      const launcher = join(directory, 'elder-terms-launcher');
-      const capture = join(directory, 'application-dialog-requests.txt');
-      await writeFile(
-        launcher,
-        '#!/bin/sh\nset -eu\nprintf \'%s\\n\' "$@" >>"$ELDER_TERMS_APPLICATION_REQUEST_CAPTURE"\n'
-      );
-      await chmod(launcher, 0o755);
+  it('opens runtime settings and shows the terminal build version in its own About dialog', async (context) => {
+    const metainfo = await readFile(
+      new URL(
+        '../../.build/elder-terms/net.kekyo.elder-terms.metainfo.xml',
+        import.meta.url
+      ),
+      'utf8'
+    );
+    const release = metainfo.match(/<release version="([^"]+)"/u);
+    expect(release).toBeTruthy();
+    await runGtkTest(
+      context,
+      ['--test-fixture'],
+      async (app) => {
+        await expect(app.getById('settings_button')).rejects.toThrow();
+        await expect(
+          app.getById('application_settings_menu_item')
+        ).rejects.toThrow();
 
-      await runGtkTest(
-        context,
-        ['--test-fixture'],
-        async (app) => {
-          await expect(app.getById('settings_button')).rejects.toThrow();
-          await expect(
-            app.getById('application_settings_menu_item')
-          ).rejects.toThrow();
+        const menu = expectElementKind(
+          await app.getById('application_menu_button'),
+          'toggleButton'
+        );
+        await clickWidget(app, menu);
+        const settingsItem = expectElementKind(
+          await app.getById('settings_menu_item'),
+          'menuItem'
+        );
+        const aboutItem = expectElementKind(
+          await app.getById('about_menu_item'),
+          'menuItem'
+        );
+        const settingsInfo = await settingsItem.info();
+        const aboutInfo = await aboutItem.info();
+        expect(settingsInfo.name).toBe('Settings');
+        expect(settingsInfo.states).toContain('showing');
+        expect(aboutInfo.name).toBe('About elder-terms');
+        expect(aboutInfo.states).toContain('showing');
+        expect((await settingsItem.capture()).bounds.y).toBeLessThan(
+          (await aboutItem.capture()).bounds.y
+        );
 
-          const menu = expectElementKind(
-            await app.getById('application_menu_button'),
-            'toggleButton'
+        await settingsItem.click();
+        await waitForResult(async () => {
+          expectElementKind(await app.getById('settings_dialog'), 'window');
+          expectElementKind(
+            await app.getById('settings_widget_root'),
+            'container'
           );
-          await clickWidget(app, menu);
-          const settingsItem = expectElementKind(
-            await app.getById('settings_menu_item'),
-            'menuItem'
-          );
-          const aboutItem = expectElementKind(
-            await app.getById('about_menu_item'),
-            'menuItem'
-          );
-          const settingsInfo = await settingsItem.info();
-          const aboutInfo = await aboutItem.info();
-          expect(settingsInfo.name).toBe('Settings');
-          expect(settingsInfo.states).toContain('showing');
-          expect(aboutInfo.name).toBe('About elder-terms');
-          expect(aboutInfo.states).toContain('showing');
-          expect((await settingsItem.capture()).bounds.y).toBeLessThan(
-            (await aboutItem.capture()).bounds.y
-          );
+        });
+        await expectElementKind(
+          await app.getById('settings_cancel_button'),
+          'button'
+        ).click();
 
-          await settingsItem.click();
-          await waitForResult(async () => {
-            expectElementKind(await app.getById('settings_dialog'), 'window');
-            expectElementKind(
-              await app.getById('settings_widget_root'),
-              'container'
-            );
-          });
-          await expectElementKind(
-            await app.getById('settings_cancel_button'),
-            'button'
-          ).click();
-
+        for (let opening = 0; opening < 2; opening++) {
+          await waitForResult(async () =>
+            expect(await app.getWindowCount()).toBe(1)
+          );
           await clickWidget(app, menu);
           await aboutItem.click();
-          await waitForResult(async () => {
-            expect(await readFile(capture, 'utf8')).toBe('--about\n');
-          });
-        },
-        {
-          env: {
-            ELDER_TERMS_APPLICATION_REQUEST_CAPTURE: capture,
-            ELDER_TERMS_LAUNCHER_PATH: launcher,
-          },
+          const dialog = expectElementKind(
+            await app.getById('terminal_about_dialog'),
+            'window'
+          );
+          expect((await dialog.info()).name).toBe('About elder-terms');
+          const version = expectElementKind(
+            await app.getById('terminal_about_version'),
+            'label'
+          );
+          expect(await version.text()).toBe(`Version ${release![1]}`);
+          await expectElementKind(
+            await app.getById('terminal_about_close'),
+            'button'
+          ).click();
         }
-      );
-    });
+        await waitForResult(async () =>
+          expect(await app.getWindowCount()).toBe(1)
+        );
+      },
+      { env: { ELDER_TERMS_LAUNCHER_PATH: '/nonexistent/elder-terms' } }
+    );
   });
 
   it('publishes a runtime icon and desktop identity for its main window', async (context) => {
@@ -771,14 +784,12 @@ describe.concurrent('elder-terms-terminal main window', () => {
             await waitForResult(async () =>
               expectFixtureTerminalGridSize(app, defaultColumns, defaultRows)
             );
-            const { bounds } = layout.terminalCapture;
-            const cellWidth = bounds.width / defaultColumns;
-            const cellHeight = bounds.height / defaultRows;
+            const { cellWidth, cellHeight } = layout;
 
             await openTerminalContextMenu(
               app,
-              bounds.x + cellWidth / 2,
-              bounds.y + cellHeight / 2
+              layout.gridX + cellWidth / 2,
+              layout.gridY + cellHeight / 2
             );
             const copyItem = await waitForResult(async () => {
               const item = expectElementKind(
@@ -798,11 +809,11 @@ describe.concurrent('elder-terms-terminal main window', () => {
               expect((await copyItem.info()).states).not.toContain('showing');
             });
             await waitForResult(async () => {
-              await selectTerminalCells(app, bounds, 5, 0);
+              await selectTerminalCells(app, layout, 5, 0);
               await openTerminalContextMenu(
                 app,
-                bounds.x + cellWidth * 6.5,
-                bounds.y + cellHeight / 2
+                layout.gridX + cellWidth * 6.5,
+                layout.gridY + cellHeight / 2
               );
               const info = await copyItem.info();
               if (!info.states.includes('enabled')) {
@@ -860,8 +871,6 @@ describe.concurrent('elder-terms-terminal main window', () => {
           const layout = await waitForResult(async () =>
             readTerminalGridLayout(app)
           );
-          const { bounds } = layout.terminalCapture;
-
           await writeFile(releasePath, 'exit\n', 'utf8');
           await waitForResult(async () => {
             expect(await readFile(markerPath, 'utf8')).toBe('exited');
@@ -875,14 +884,14 @@ describe.concurrent('elder-terms-terminal main window', () => {
 
           await selectTerminalCells(
             app,
-            bounds,
+            layout,
             'READ_ONLY_COPY'.length,
             defaultRows - 1
           );
           await openTerminalContextMenu(
             app,
-            bounds.x + (bounds.width / defaultColumns) * 15.5,
-            bounds.y + (bounds.height / defaultRows) * (defaultRows - 0.5)
+            layout.gridX + layout.cellWidth * 15.5,
+            layout.gridY + layout.cellHeight * (layout.rows - 0.5)
           );
           const copyItem = await waitForResult(async () => {
             const item = expectElementKind(
@@ -899,6 +908,7 @@ describe.concurrent('elder-terms-terminal main window', () => {
           expect(await readClipboardText(app)).toBe('READ_ONLY_COPY');
 
           const initialScrollValue = await terminalScrollbar.value();
+          const { bounds } = layout.terminalCapture;
           await app.input.moveMouseTo(
             Math.trunc(bounds.x + bounds.width / 2),
             Math.trunc(bounds.y + bounds.height / 2)
@@ -1258,18 +1268,21 @@ describe.concurrent('elder-terms-terminal main window', () => {
                 }
               }
 
-              // New frames may be pending after recording; selection only
-              // needs the terminal bounds, not settled rendering metrics.
-              const { bounds } = await (
-                await app.getById('terminal_view')
-              ).capture();
+              // Wait for the final connected grid before selecting its first row.
+              const layout = await waitForResult(() =>
+                readWindowCellLayout(app)
+              );
               await selectTerminalCells(
                 app,
-                bounds,
+                layout,
                 'KEEP_SCROLLBACK'.length,
                 0
               );
-              await openTerminalContextMenu(app, bounds.x + 20, bounds.y + 10);
+              await openTerminalContextMenu(
+                app,
+                layout.gridX + 20,
+                layout.gridY + 10
+              );
               await expectElementKind(
                 await app.getById('terminal_context_copy_item'),
                 'menuItem'
@@ -1737,7 +1750,7 @@ describe.concurrent('elder-terms-terminal main window', () => {
 
           await mainWindow.activate();
           await expectElementKind(
-            await app.getByPath('main_window.0.0.3'),
+            await app.getByPath('header_bar.0.3'),
             'button'
           ).click();
           await waitForResult(
@@ -2108,7 +2121,7 @@ describe.concurrent('elder-terms-terminal main window', () => {
   it('exits when the main window is closed', async (context) => {
     await runGtkTest(context, ['--test-fixture'], async (app, evidence) => {
       const closeButton = expectElementKind(
-        await app.getByPath('main_window.0.0.3'),
+        await app.getByPath('header_bar.0.3'),
         'button'
       );
       await closeButton.click();

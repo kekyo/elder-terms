@@ -182,7 +182,6 @@ validate_installed_package() {
 		/usr/share/doc/elder-terms/licenses/boxrig/libpng-LICENSE \
 		/usr/share/doc/elder-terms/licenses/boxrig/zlib-LICENSE \
 		/usr/share/doc/elder-terms/licenses/boxrig/Unicode-LICENSE.txt \
-		/usr/share/doc/elder-terms/licenses/boxrig/WHATWG-Encoding-LICENSE \
 		/usr/share/doc/elder-terms/licenses/boxrig/Wayland-protocols-NOTICES.md \
 		/usr/share/doc/elder-terms/licenses/jemalloc/COPYING \
 		/usr/share/doc/elder-terms/licenses/libdsm/COPYING \
@@ -342,7 +341,6 @@ for staged_file in \
 	usr/share/doc/elder-terms/licenses/boxrig/libpng-LICENSE \
 	usr/share/doc/elder-terms/licenses/boxrig/zlib-LICENSE \
 	usr/share/doc/elder-terms/licenses/boxrig/Unicode-LICENSE.txt \
-	usr/share/doc/elder-terms/licenses/boxrig/WHATWG-Encoding-LICENSE \
 	usr/share/doc/elder-terms/licenses/boxrig/Wayland-protocols-NOTICES.md \
 	usr/share/doc/elder-terms/licenses/jemalloc/COPYING \
 	usr/share/doc/elder-terms/licenses/libdsm/COPYING \

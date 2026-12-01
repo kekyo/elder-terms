@@ -18,7 +18,7 @@ namespace elder_terms {
 
 static constexpr glong default_terminal_width = 80;
 static constexpr glong default_terminal_height = 24;
-static constexpr glong default_terminal_scrollback_lines = 10000;
+static constexpr glong default_terminal_scrollback_lines = 100000;
 static constexpr gint64 minimum_terminal_scrollback_lines = 1000;
 static constexpr gint64 maximum_terminal_scrollback_lines = 100000;
 static constexpr char terminal_section[] = "terminal";
@@ -35,6 +35,7 @@ static constexpr char terminal_bell_sound_key[] = "bell_sound";
 static constexpr char terminal_zoom_in_key_name[] = "zoom_in_key";
 static constexpr char terminal_zoom_out_key_name[] = "zoom_out_key";
 static constexpr char terminal_send_break_key_name[] = "send_break_key";
+static constexpr char terminal_undock_key_name[] = "undock_key";
 static constexpr char terminal_encoding_key[] = "encoding";
 static constexpr char terminal_backspace_code_key[] = "backspace_code";
 static constexpr char terminal_cursor_key_mode_key[] = "cursor_key_mode";
@@ -42,6 +43,7 @@ static constexpr char terminal_return_code_key[] = "return_code";
 static constexpr char default_terminal_zoom_in_key[] = "ctrl+equal";
 static constexpr char default_terminal_zoom_out_key[] = "ctrl+minus";
 static constexpr char default_terminal_send_break_key[] = "";
+static constexpr char default_terminal_undock_key[] = "ctrl+shift+u";
 static constexpr char default_terminal_encoding[] = "UTF-8";
 static constexpr char default_terminal_backspace_code[] = "auto";
 static constexpr char default_terminal_cursor_key_mode[] = "normal";
@@ -103,6 +105,20 @@ static bool validate_font_size_dip(const SettingValue &value, std::string *reaso
   return true;
 }
 
+static bool validate_terminal_padding(const SettingValue &value, std::string *reason) {
+  const auto *padding = std::get_if<gint64>(&value);
+  if (padding && *padding >= 0 && *padding <= maximum_terminal_padding_dip) return true;
+  *reason = "must be a nonnegative, representable terminal inset";
+  return false;
+}
+
+static bool validate_grid_alignment(const SettingValue &value, std::string *reason) {
+  const auto *mode = std::get_if<std::string>(&value);
+  if (mode && (*mode == "auto" || *mode == "top")) return true;
+  *reason = "must be auto or top";
+  return false;
+}
+
 static bool validate_font_zoom_mode(const SettingValue &value, std::string *reason) {
   const auto *mode = std::get_if<std::string>(&value);
   if (mode == nullptr || (*mode != "preserve-grid" && *mode != "preserve-window")) {
@@ -110,6 +126,13 @@ static bool validate_font_zoom_mode(const SettingValue &value, std::string *reas
     return false;
   }
   return true;
+}
+
+static bool validate_scrollback_compression(const SettingValue &value, std::string *reason) {
+  const auto *format = std::get_if<std::string>(&value);
+  if (format && (*format == "none" || *format == "packed" || *format == "deflate")) return true;
+  *reason = "must be none, packed, or deflate";
+  return false;
 }
 
 static bool validate_scrollback_lines(const SettingValue &value,
@@ -329,6 +352,21 @@ SettingKey terminal_scrollback_lines_setting_key() {
   return terminal_key(terminal_scrollback_lines_key);
 }
 
+SettingKey terminal_scrollback_compression_setting_key() { return terminal_key("scrollback_compression"); }
+
+SettingKey terminal_docking_enabled_setting_key() { return terminal_key("docking_enabled"); }
+
+bool terminal_docking_enabled(const SettingsStore &store) {
+  return setting_boolean_value_or_default(store, terminal_docking_enabled_setting_key(), true);
+}
+
+TerminalScrollbackCompression terminal_scrollback_compression(const SettingsStore &store) {
+  const auto format = setting_string_value_or_default(store, terminal_scrollback_compression_setting_key(), "packed");
+  if (format == "none") return TerminalScrollbackCompression::none;
+  if (format == "deflate") return TerminalScrollbackCompression::deflate;
+  return TerminalScrollbackCompression::packed;
+}
+
 SettingKey terminal_ambiguous_width_setting_key() {
   return terminal_key(terminal_ambiguous_width_key);
 }
@@ -345,6 +383,18 @@ SettingKey terminal_block_copy_trim_trailing_spaces_setting_key() {
 
 SettingKey terminal_font_size_dip_setting_key() {
   return terminal_key(terminal_font_size_dip_key);
+}
+
+SettingKey terminal_padding_dip_setting_key() { return terminal_key("padding_dip"); }
+unsigned int terminal_padding_dip(const SettingsStore &store) {
+  return static_cast<unsigned int>(setting_integer_value_or_default(store, terminal_padding_dip_setting_key(), default_terminal_padding_dip));
+}
+
+SettingKey terminal_grid_vertical_alignment_setting_key() { return terminal_key("grid_vertical_alignment"); }
+TerminalGridVerticalAlignment terminal_grid_vertical_alignment(const SettingsStore &store) {
+  const auto mode = setting_string_value_or_default(store, terminal_grid_vertical_alignment_setting_key(), "auto");
+  if (mode == "top") return TerminalGridVerticalAlignment::top;
+  return TerminalGridVerticalAlignment::automatic;
 }
 
 SettingKey terminal_font_zoom_mode_setting_key() {
@@ -455,6 +505,9 @@ SettingKey terminal_zoom_out_key_setting_key() {
 
 SettingKey terminal_send_break_key_setting_key() {
   return terminal_key(terminal_send_break_key_name);
+}
+SettingKey terminal_undock_key_setting_key() {
+  return terminal_key(terminal_undock_key_name);
 }
 
 SettingKey terminal_encoding_setting_key() {
@@ -582,6 +635,11 @@ terminal_setting_definitions(TerminalDisplaySettings terminal_defaults) {
           .validate = validate_scrollback_lines,
       },
       {
+          .key = terminal_scrollback_compression_setting_key(),
+          .default_value = SettingValue{std::string("packed")},
+          .validate = validate_scrollback_compression,
+      },
+      {
           .key = terminal_block_copy_trim_trailing_spaces_setting_key(),
           .default_value = SettingValue{true},
           .validate = nullptr,
@@ -596,6 +654,16 @@ terminal_setting_definitions(TerminalDisplaySettings terminal_defaults) {
           .default_value = SettingValue{std::vector<std::string>{}},
           .validate = validate_font_families,
           .normalize = normalize_font_families,
+      },
+      {
+          .key = terminal_padding_dip_setting_key(),
+          .default_value = SettingValue{gint64{default_terminal_padding_dip}},
+          .validate = validate_terminal_padding,
+      },
+      {
+          .key = terminal_grid_vertical_alignment_setting_key(),
+          .default_value = SettingValue{std::string("auto")},
+          .validate = validate_grid_alignment,
       },
       {
           .key = terminal_font_zoom_mode_setting_key(),
@@ -629,6 +697,16 @@ terminal_setting_definitions(TerminalDisplaySettings terminal_defaults) {
           .key = terminal_send_break_key_setting_key(),
           .default_value =
               SettingValue{std::string(default_terminal_send_break_key)},
+          .validate = validate_key_binding,
+      },
+      {
+          .key = terminal_docking_enabled_setting_key(),
+          .default_value = SettingValue{true},
+      },
+      {
+          .key = terminal_undock_key_setting_key(),
+          .default_value =
+              SettingValue{std::string(default_terminal_undock_key)},
           .validate = validate_key_binding,
       },
       {
@@ -717,6 +795,11 @@ std::string terminal_send_break_key(const SettingsStore &store) {
       store, terminal_send_break_key_setting_key(),
       default_terminal_send_break_key);
 }
+std::string terminal_undock_key(const SettingsStore &store) {
+  return setting_string_value_or_default(
+      store, terminal_undock_key_setting_key(),
+      default_terminal_undock_key);
+}
 
 TerminalKeyBindings terminal_key_bindings(const SettingsStore &store) {
   const KeyBindingParseResult zoom_in =
@@ -725,10 +808,13 @@ TerminalKeyBindings terminal_key_bindings(const SettingsStore &store) {
       parse_key_binding(terminal_zoom_out_key(store));
   const KeyBindingParseResult send_break =
       parse_key_binding(terminal_send_break_key(store));
+  const KeyBindingParseResult undock =
+      parse_key_binding(terminal_undock_key(store));
   return {
       .zoom_in = zoom_in.binding,
       .zoom_out = zoom_out.binding,
       .send_break = send_break.binding,
+      .undock = undock.binding,
   };
 }
 
@@ -741,7 +827,9 @@ bool terminal_key_bindings_conflict(const SettingsStore &store) {
   };
   return conflict(bindings.zoom_in, bindings.zoom_out) ||
          conflict(bindings.zoom_in, bindings.send_break) ||
-         conflict(bindings.zoom_out, bindings.send_break);
+         conflict(bindings.zoom_out, bindings.send_break) ||
+         conflict(bindings.zoom_in, bindings.undock) || conflict(bindings.zoom_out, bindings.undock) ||
+         conflict(bindings.send_break, bindings.undock);
 }
 
 } // namespace elder_terms

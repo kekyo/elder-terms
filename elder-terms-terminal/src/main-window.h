@@ -65,8 +65,14 @@ struct MainWindow {
   GtkBuilder *builder = nullptr;
   /** Top-level application window. */
   GtkWidget *window = nullptr;
+  /** Screen retained for CSS providers after a docked window is destroyed. */
+  GdkScreen *style_screen = nullptr;
+  /** Whether this session supplies the native tray title and controls. */
+  bool selected = true;
   /** Header bar widget. */
   GtkWidget *header_bar = nullptr;
+  /** Docked row using this session's title, palette and icon while attached. */
+  GtkWidget *tab_row = nullptr;
   /** Connection icon at the start of the header bar. */
   GtkWidget *header_connection_icon = nullptr;
   /** Symbolic image inside the transfer button. */
@@ -165,6 +171,8 @@ struct MainWindow {
   GtkWidget *settings_widget_root = nullptr;
   /** Effective connection colors, also applied when opening settings. */
   GeneralColorSettings colors;
+  /** CSS scope for this session's header and status bar controls. */
+  std::string exterior_component_class;
   /** Provider applying the configured header-bar and status-bar background. */
   GtkCssProvider *exterior_background_provider = nullptr;
   /** Screen provider applying exterior-derived colors below exterior
@@ -223,7 +231,8 @@ struct MainWindow {
  * @param ambiguous_width Column width used when creating the terminal.
  * @returns Loaded window widgets, or std::nullopt after logging an error.
  */
-std::optional<MainWindow> load_main_window(TerminalAmbiguousWidth ambiguous_width);
+std::optional<MainWindow> load_main_window(TerminalAmbiguousWidth ambiguous_width,
+    std::span<const std::uint8_t> checkpoint = {});
 
 /**
  * Applies optional connection colors to the window and terminal.
@@ -237,12 +246,9 @@ void set_main_window_colors(MainWindow *main_window,
 /**
  * Applies shared active and inactive tints without resetting current activity.
  * @param main_window Window owning indicator images and states.
- * @param color Active RGB tint, or null to restore the original green image.
- * @param off_color Inactive RGB tint, or null to restore the original gray image.
+ * @param settings Effective indicator visibility and colors.
  */
-void set_main_window_indicator_color(MainWindow *main_window,
-                                      const std::optional<RgbColor> &color,
-                                      const std::optional<RgbColor> &off_color);
+void apply_main_window_indicator_settings(MainWindow *main_window, const SettingsStore &settings);
 
 /**
  * Registers the open runtime settings dialog for connection color updates.
@@ -378,6 +384,9 @@ void set_main_window_terminal_interactive(MainWindow *main_window,
  * @remarks Hidden, unmapped, and read-only terminal states are left unchanged.
  */
 void focus_main_window_terminal_if_interactive(MainWindow *main_window);
+
+/** Reports whether the view owns a nonempty linear or rectangular text selection. */
+bool terminal_widget_has_selected_text(BoxrigGtk3TerminalWidget *terminal);
 
 /**
  * Displays one SSH question as an overlay on the dimmed terminal surface.

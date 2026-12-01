@@ -40,8 +40,13 @@
 #include <elder-terms/settings-widget.h>
 
 #include "../../shared/src/connection-runtime/launch-options.h"
+#include "application-version-config.h"
 #include "gtk-initialization.h"
 #include "main-window.h"
+#include "terminal-tabs.h"
+#include "terminal-dock-bus.h"
+#include "terminal-dock-resume.h"
+#include "sftp-origin-bus.h"
 #include "../../elder-terms-file-transfer/src/file-transfer/file-hash.h"
 #include "../../elder-terms-file-transfer/src/file-transfer/file-transfer-paths.h"
 #include "../../elder-terms-file-transfer/src/file-transfer/file-transfer-window.h"
@@ -64,6 +69,17 @@ static constexpr char terminal_application_id[] =
     "net.kekyo.elder-terms-terminal";
 
 struct ApplicationState {
+  std::optional<elder_terms::MainWindow> owned_window;
+  elder_terms::TerminalTab *tab = nullptr;
+  std::optional<std::filesystem::path> startup_path;
+  bool transferring = false;
+  bool origin_active = false;
+  bool owns_desktop_entry = false;
+  std::string session_id, launcher, sftp_origin;
+  elder_terms::SftpOriginService *sftp_service = nullptr;
+  elder_terms::TerminalTransportOrigin *transport_origin = nullptr;
+  bool cleanup_queued = false;
+  gulong sensitivity_handler = 0;
   elder_terms::MainWindow *main_window = nullptr;
   elder_terms::TerminalRuntime *runtime = nullptr;
   elder_terms::TerminalPresentation *presentation = nullptr;
@@ -77,7 +93,6 @@ struct ApplicationState {
   elder_terms::TerminalLogState *log_state = nullptr;
   elder_terms::TerminalBellPlayer *bell_player = nullptr;
   elder_terms::TerminalBellState *bell_state = nullptr;
-  cardio::dispatcher_group_glib *dispatcher_group = nullptr;
   std::optional<cardio::promise<void>> shutdown_task;
   std::optional<cardio::promise<void>> ssh_prompt_fixture_task;
   std::optional<cardio::promise<void>> sftp_open_task;
@@ -101,11 +116,25 @@ struct ApplicationState {
   bool terminal_shutdown_complete = false;
   GtkWidget *window = nullptr;
   GtkWidget *settings_dialog = nullptr;
+  GtkWidget *about_dialog = nullptr;
+  GtkWidget *about_renderer_label = nullptr;
   GtkWidget *transfer_file_dialog = nullptr;
   guint settings_dialog_close_idle_id = 0;
   elder_terms::SettingsWidgetState *settings_widget = nullptr;
   GtkWidget *log_enabled_menu_item = nullptr;
 };
+
+static std::vector<std::unique_ptr<ApplicationState>> sessions;
+static cardio::dispatcher_group_glib *process_dispatcher;
+static unsigned int background_operations = 0;
+static void dispose_session(ApplicationState *state);
+static std::string offer_terminal_pages(const std::vector<elder_terms::TerminalTab *> &, elder_terms::TerminalTab *);
+static void receive_terminal_pages(ApplicationState *, std::string, std::function<void(bool)>);
+static bool can_transfer_terminal(const ApplicationState *state);
+static gboolean on_main_window_delete(GtkWidget *, GdkEvent *, gpointer);
+static void stop_if_finished() {
+  if (sessions.empty() && background_operations == 0) process_dispatcher->shutdown();
+}
 
 struct TransferMenuAction {
   elder_terms::TerminalTransferProtocol protocol =
@@ -203,45 +232,6 @@ static bool spawn_external_command(ApplicationState *state,
   return true;
 }
 
-static std::string resolve_launcher_executable() {
-  const char *configured = g_getenv("ELDER_TERMS_LAUNCHER_PATH");
-  if (configured != nullptr && configured[0] != '\0') {
-    return configured;
-  }
-
-  std::error_code read_error;
-  const std::filesystem::path executable =
-      std::filesystem::read_symlink("/proc/self/exe", read_error);
-  if (!read_error) {
-    const std::filesystem::path private_directory =
-        executable.parent_path().parent_path();
-    const std::filesystem::path candidates[] = {
-        private_directory / "launcher" / "elder-terms",
-        private_directory / "elder-terms" / "elder-terms",
-    };
-    for (const std::filesystem::path &candidate : candidates) {
-      if (g_file_test(candidate.c_str(), G_FILE_TEST_IS_EXECUTABLE)) {
-        return candidate.string();
-      }
-    }
-  }
-
-  char *found = g_find_program_in_path("elder-terms");
-  if (found == nullptr) {
-    return "elder-terms";
-  }
-  const std::string result = found;
-  g_free(found);
-  return result;
-}
-
-static void request_launcher_about_page(ApplicationState *state) {
-  (void)spawn_external_command(
-      state, resolve_launcher_executable(), {"--about"},
-      "application dialog request", _("Failed to open elder-terms"),
-      "application_dialog_request_error");
-}
-
 static void spawn_macro_command(ApplicationState *state, std::string command,
                                 std::vector<std::string> arguments) {
   (void)spawn_external_command(
@@ -286,11 +276,18 @@ static std::string format_translated_string(const char *format, ...) {
 static void maybe_shutdown_application(ApplicationState *state) {
   if (state == nullptr || !state->terminal_shutdown_complete ||
       state->window != nullptr || state->sftp_window != nullptr ||
-      state->sftp_opening) {
+      state->sftp_opening || state->origin_active) {
     return;
   }
-  elder_terms::shutdown_connection_desktop_session();
-  state->dispatcher_group->shutdown();
+  if (state->cleanup_queued) return;
+  state->cleanup_queued = true;
+  g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, +[](gpointer data) -> gboolean {
+    auto *state = static_cast<ApplicationState *>(data);
+    dispose_session(state);
+    std::erase_if(sessions, [state](const auto &entry) { return entry.get() == state; });
+    stop_if_finished();
+    return G_SOURCE_REMOVE;
+  }, state, nullptr);
 }
 
 static cardio::promise<void>
@@ -399,6 +396,8 @@ static gboolean destroy_terminal_window_idle(gpointer context) {
   auto *state = static_cast<ApplicationState *>(context);
   elder_terms::terminal_runtime_set_changed_callback(state->runtime, nullptr, nullptr);
   elder_terms::terminal_runtime_set_host_callbacks(state->runtime, {});
+  if (state->sensitivity_handler) g_signal_handler_disconnect(state->window, state->sensitivity_handler);
+  state->sensitivity_handler = 0;
   elder_terms::destroy_terminal_presentation(state->presentation);
   state->presentation = nullptr;
   elder_terms::destroy_terminal_runtime(state->runtime);
@@ -406,7 +405,10 @@ static gboolean destroy_terminal_window_idle(gpointer context) {
   state->main_window->runtime = nullptr;
   state->main_window->terminal = nullptr;
   state->terminal_shutdown_complete = true;
-  if (state->window) gtk_widget_destroy(state->window);
+  elder_terms::untrack_terminal_dock_page(state->session_id);
+  elder_terms::destroy_terminal_tab(state->tab);
+  state->tab = nullptr;
+  state->window = nullptr;
   maybe_shutdown_application(state);
   return G_SOURCE_REMOVE;
 }
@@ -511,12 +513,12 @@ static void update_application_terminal_presentation(
 
   update_application_reconnect_presentation(state);
 
-  const bool terminal_interactive =
+  const bool terminal_interactive = !state->transferring &&
       state->connection_active && !state->transfer_active &&
       !elder_terms::has_modal_dialog(state->window);
   elder_terms::set_main_window_terminal_interactive(
       state->main_window, terminal_interactive);
-  if (terminal_interactive) {
+  if (terminal_interactive && state->main_window->selected) {
     elder_terms::focus_main_window_terminal_if_interactive(
         state->main_window);
   }
@@ -634,43 +636,32 @@ static void restore_terminal_focus(ApplicationState *state) {
   }
 }
 
-static gboolean on_main_window_focus_in(
-    GtkWidget *, GdkEventFocus *, gpointer user_data) {
-  auto *state = static_cast<ApplicationState *>(user_data);
-  if (state != nullptr && !elder_terms::has_modal_dialog(state->window)) {
-    elder_terms::focus_main_window_terminal_if_interactive(
-        state->main_window);
-  }
-  return GDK_EVENT_PROPAGATE;
-}
-
-static void on_main_window_destroy(GtkWidget *, gpointer user_data) {
-  auto *state = static_cast<ApplicationState *>(user_data);
-  state->window = nullptr;
-  elder_terms::cancel_main_window_ssh_prompt(state->main_window);
-  elder_terms::set_main_window_transfer_progress_visible(state->main_window,
-                                                         false);
-  elder_terms::deactivate_main_window_activity_indicators(state->main_window);
-  close_settings_dialog(state);
-  close_transfer_file_dialog(state);
-  elder_terms::set_terminal_log_connection_active(state->log_state, false);
-  if (!state->closing) {
-    state->closing = true;
-    state->shutdown_task.emplace(stop_application_async(state));
-  }
-  maybe_shutdown_application(state);
-}
-
 static gboolean on_main_window_delete(GtkWidget *, GdkEvent *, gpointer data) {
   auto *state = static_cast<ApplicationState *>(data);
-  if (!state->closing) {
+  if (!state->closing && !state->transferring) {
     state->closing = true;
     elder_terms::cancel_main_window_ssh_prompt(state->main_window);
     close_settings_dialog(state);
+    if (state->about_dialog) gtk_widget_destroy(state->about_dialog);
     close_transfer_file_dialog(state);
     state->shutdown_task.emplace(stop_application_async(state));
   }
   return TRUE;
+}
+
+static elder_terms::TerminalSessionCallbacks session_callbacks(ApplicationState *state) {
+  elder_terms::TerminalSessionCallbacks callbacks;
+  callbacks.activity = [state](elder_terms::ActivityIndicatorId id) { if (state->window && !state->closing) elder_terms::note_main_window_activity(state->main_window, id); };
+  callbacks.indicator_state = [state](elder_terms::ActivityIndicatorId id, bool active) {
+    if (state->window && !state->closing) elder_terms::set_main_window_indicator_state(state->main_window, id, active);
+  };
+  callbacks.connection_phase = [state](elder_terms::TerminalSessionConnectionPhase phase) {
+    if (!state->closing) set_application_connection_phase(state, phase);
+  };
+  callbacks.ssh_prompt = [state](const elder_terms::SshUserPrompt &prompt, cardio::cancellation cancellation) {
+    return elder_terms::prompt_main_window_ssh_async(state->main_window, prompt, cancellation);
+  };
+  return callbacks;
 }
 
 static bool connect_application_terminal(ApplicationState *state) {
@@ -679,17 +670,7 @@ static bool connect_application_terminal(ApplicationState *state) {
   if (!profile) return false;
   state->active_profile = *profile;
   state->transport.reset();
-  elder_terms::TerminalSessionCallbacks callbacks;
-  callbacks.activity = [state](elder_terms::ActivityIndicatorId id) { elder_terms::note_main_window_activity(state->main_window, id); };
-  callbacks.indicator_state = [state](elder_terms::ActivityIndicatorId id, bool active) {
-    elder_terms::set_main_window_indicator_state(state->main_window, id, active);
-  };
-  callbacks.connection_phase = [state](elder_terms::TerminalSessionConnectionPhase phase) {
-    if (!state->closing) set_application_connection_phase(state, phase);
-  };
-  callbacks.ssh_prompt = [state](const elder_terms::SshUserPrompt &prompt, cardio::cancellation cancellation) {
-    return elder_terms::prompt_main_window_ssh_async(state->main_window, prompt, cancellation);
-  };
+  const auto callbacks = session_callbacks(state);
   const elder_terms::AuthenticatedSshTransportOptions options{
       state->test_options.ssh_known_hosts_file, {}, profile->ssh_proxy};
   elder_terms::terminal_runtime_request_input_settings(state->runtime, profile->text_settings);
@@ -721,19 +702,32 @@ static bool connect_application_terminal(ApplicationState *state) {
   }, profile->settings);
 }
 
-static void update_settings_renderer_status(ApplicationState *state) {
-  if (!state->settings_widget || !state->runtime) return;
-  const auto status = elder_terms::terminal_renderer_status(elder_terms::terminal_runtime_widget(state->runtime));
-  elder_terms::settings_widget_set_runtime_status(state->settings_widget, status.text, status.tooltip);
+static void update_settings_background_status(ApplicationState *state) {
+  if (!state->settings_widget) return;
   elder_terms::settings_widget_set_background_status(state->settings_widget,
       elder_terms::terminal_presentation_background_status(state->presentation));
+}
+
+static void update_about_renderer_status(ApplicationState *state) {
+  auto *label = state->about_renderer_label;
+  if (!label) return;
+  const auto status = elder_terms::terminal_renderer_status(elder_terms::terminal_runtime_widget(state->runtime));
+  if (status.text != gtk_label_get_text(GTK_LABEL(label))) {
+    gtk_label_set_text(GTK_LABEL(label), status.text.c_str());
+  }
+  auto *accessible = gtk_widget_get_accessible(label);
+  if (g_strcmp0(atk_object_get_description(accessible), status.tooltip.c_str()) != 0) {
+    gtk_widget_set_tooltip_text(label, status.tooltip.c_str());
+    atk_object_set_description(accessible, status.tooltip.c_str());
+  }
 }
 
 static void application_terminal_changed(void *context) {
   auto *state = static_cast<ApplicationState *>(context);
   if (!state->window || state->closing) return;
   elder_terms::refresh_terminal_presentation(state->presentation);
-  update_settings_renderer_status(state);
+  update_settings_background_status(state);
+  update_about_renderer_status(state);
   if (state->test_options.fixture) return;
   if (state->connect_when_ready && elder_terms::terminal_runtime_is_settled(state->runtime)) {
     state->connect_when_ready = false;
@@ -784,7 +778,7 @@ static void application_terminal_changed(void *context) {
     }
     set_application_connection_phase(state, elder_terms::TerminalSessionConnectionPhase::disconnected);
     if (should_auto_close_terminal(state))
-      gtk_window_close(GTK_WINDOW(state->window));
+      on_main_window_delete(nullptr, nullptr, state);
   }
   update_application_reconnect_presentation(state);
 }
@@ -852,7 +846,9 @@ static bool apply_runtime_settings(ApplicationState *state,
     return false;
   }
   state->settings_store = store;
-  elder_terms::update_connection_desktop_session(state->settings_store);
+  elder_terms::set_terminal_tab_docking_enabled(state->tab, elder_terms::terminal_docking_enabled(store));
+  if (state->owns_desktop_entry)
+    elder_terms::update_connection_desktop_session(state->settings_store);
   elder_terms::set_connection_window_icon(GTK_WINDOW(state->main_window->window),
       GTK_IMAGE(state->main_window->header_connection_icon),
       elder_terms::general_connection_icon(state->settings_store),
@@ -866,19 +862,14 @@ static bool apply_runtime_settings(ApplicationState *state,
       elder_terms::general_color_settings(state->settings_store);
   elder_terms::set_main_window_colors(
       state->main_window, colors);
-  elder_terms::set_main_window_indicator_color(
-      state->main_window, elder_terms::general_indicator_color(state->settings_store),
-      elder_terms::general_indicator_off_color(state->settings_store));
+  elder_terms::apply_main_window_indicator_settings(state->main_window, state->settings_store);
   if (state->sftp_window != nullptr) {
     elder_terms::set_file_transfer_window_connection_icon(
         state->sftp_window,
         elder_terms::general_connection_icon(state->settings_store));
     elder_terms::set_file_transfer_window_colors(
         state->sftp_window, colors);
-    elder_terms::set_file_transfer_window_indicator_colors(
-        state->sftp_window,
-        elder_terms::general_indicator_color(state->settings_store),
-        elder_terms::general_indicator_off_color(state->settings_store));
+    elder_terms::apply_file_transfer_window_indicator_settings(state->sftp_window, state->settings_store);
   }
   const elder_terms::TerminalLogSettings log_settings =
       elder_terms::terminal_log_settings(state->settings_store);
@@ -1030,7 +1021,7 @@ static void open_settings_dialog(ApplicationState *state) {
   };
   state->settings_widget =
       elder_terms::create_settings_widget(std::move(options));
-  update_settings_renderer_status(state);
+  update_settings_background_status(state);
   GtkWidget *settings_root =
       elder_terms::settings_widget_root(state->settings_widget);
   gtk_container_add(
@@ -1051,7 +1042,46 @@ static void on_settings_menu_item_activate(GtkMenuItem *, gpointer user_data) {
 }
 
 static void on_about_menu_item_activate(GtkMenuItem *, gpointer user_data) {
-  request_launcher_about_page(static_cast<ApplicationState *>(user_data));
+  auto *state = static_cast<ApplicationState *>(user_data);
+  if (state->about_dialog) {
+    elder_terms::present_modal_dialog(state->about_dialog);
+    return;
+  }
+
+  GtkWidget *dialog = gtk_dialog_new_with_buttons(
+      _("About elder-terms"), GTK_WINDOW(state->window), GTK_DIALOG_USE_HEADER_BAR,
+      _("Close"), GTK_RESPONSE_CLOSE, nullptr);
+  gestament_gtk_assign_accessible_id(dialog, "terminal_about_dialog");
+  gtk_window_set_default_size(GTK_WINDOW(dialog), 300, -1);
+  gtk_window_set_resizable(GTK_WINDOW(dialog), FALSE);
+
+  auto *content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+  gtk_container_set_border_width(GTK_CONTAINER(content), 16);
+  gtk_box_set_spacing(GTK_BOX(content), 8);
+  const auto version = format_translated_string(_("Version %s"), ELDER_TERMS_APPLICATION_VERSION);
+  auto *version_label = gtk_label_new(version.c_str());
+  gestament_gtk_assign_accessible_id(version_label, "terminal_about_version");
+  gtk_label_set_selectable(GTK_LABEL(version_label), TRUE);
+  gtk_box_pack_start(GTK_BOX(content), version_label, FALSE, FALSE, 0);
+
+  state->about_dialog = dialog;
+  state->about_renderer_label = gtk_label_new(nullptr);
+  gestament_gtk_assign_accessible_id(state->about_renderer_label, "terminal_about_renderer");
+  gtk_label_set_selectable(GTK_LABEL(state->about_renderer_label), TRUE);
+  gtk_box_pack_start(GTK_BOX(content), state->about_renderer_label, FALSE, FALSE, 0);
+  update_about_renderer_status(state);
+
+  auto *close = gtk_dialog_get_widget_for_response(GTK_DIALOG(dialog), GTK_RESPONSE_CLOSE);
+  gestament_gtk_assign_accessible_id(close, "terminal_about_close");
+  gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_CLOSE);
+  gtk_window_set_focus(GTK_WINDOW(dialog), close);
+  g_signal_connect_swapped(dialog, "response", G_CALLBACK(gtk_widget_destroy), dialog);
+  g_signal_connect(dialog, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer data) {
+    auto *state = static_cast<ApplicationState *>(data);
+    state->about_dialog = nullptr;
+    state->about_renderer_label = nullptr;
+  }), state);
+  elder_terms::show_modal_dialog(dialog, GTK_WINDOW(state->window));
 }
 
 static gboolean emit_transfer_dialog_current_folder_uri(gpointer data) {
@@ -1392,6 +1422,130 @@ static bool can_paste_terminal_text(const ApplicationState *state) {
          !elder_terms::has_modal_dialog(state->window);
 }
 
+struct TerminalFileDrop {
+  GWeakRef owner;
+  ApplicationState *state;
+  std::uint64_t generation;
+  std::vector<std::string> files;
+  std::size_t next = 0;
+  GdkRectangle anchor;
+  GdkEvent *trigger;
+
+  TerminalFileDrop(GtkWidget *widget, ApplicationState *application, gint x, gint y, GdkEvent *event)
+      : state(application), generation(elder_terms::terminal_runtime_connection_state(application->runtime).generation),
+        anchor{x, y, 1, 1}, trigger(event) {
+    g_weak_ref_init(&owner, widget);
+  }
+  ~TerminalFileDrop() {
+    g_weak_ref_clear(&owner);
+    if (trigger) gdk_event_free(trigger);
+  }
+};
+
+static bool terminal_drop_available(const TerminalFileDrop &drop) {
+  return can_paste_terminal_text(drop.state) && !drop.state->closing &&
+      elder_terms::terminal_runtime_connection_state(drop.state->runtime).generation == drop.generation;
+}
+
+static void present_terminal_drop(GtkWidget *owner, const std::shared_ptr<TerminalFileDrop> &drop) {
+  GtkWidget *menu = gtk_menu_new();
+  gtk_menu_attach_to_widget(GTK_MENU(menu), owner, nullptr);
+  g_signal_connect_swapped(menu, "selection-done", G_CALLBACK(gtk_widget_destroy), menu);
+  const auto append = [&](const char *label, const char *id, std::optional<TransferMenuAction> action) {
+    auto *item = gtk_menu_item_new_with_label(label);
+    gestament_gtk_assign_accessible_id(item, id);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+    using Choice = std::function<void()>;
+    auto *activate = new Choice([drop, action] {
+      auto *state = drop->state;
+      const bool started = terminal_drop_available(*drop) && (action
+          ? start_transfer_request(state, *action, drop->files)
+          : start_text_send_request(state, elder_terms::TerminalTextSendFileSource{drop->files.front()}));
+      if (!started) elder_terms::set_main_window_status_text(state->main_window, _("Transfer unavailable"));
+    });
+    g_signal_connect_data(item, "activate", G_CALLBACK(+[](GtkMenuItem *, gpointer data) {
+      (*static_cast<Choice *>(data))();
+    }), activate, +[](gpointer data, GClosure *) { delete static_cast<Choice *>(data); }, G_CONNECT_DEFAULT);
+  };
+  const bool single = drop->files.size() == 1;
+  if (single) append(_("Text (Send)"), "drop_text_send_item", std::nullopt);
+  if (drop->state->active_profile.kind != elder_terms::TerminalConnectionKind::local_shell) {
+    TransferMenuAction action;
+    if (single) {
+      action.protocol = elder_terms::TerminalTransferProtocol::xmodem;
+      action.options.xmodem_packet_size = elder_terms::TerminalTransferXmodemPacketSize::bytes_128;
+      append(_("XMODEM (send)"), "drop_xmodem_send_item", action);
+      action.options.xmodem_packet_size = elder_terms::TerminalTransferXmodemPacketSize::bytes_1024;
+      append(_("XMODEM 1K (send)"), "drop_xmodem_1k_send_item", action);
+    }
+    action.options = {};
+    action.protocol = elder_terms::TerminalTransferProtocol::ymodem;
+    append(_("YMODEM (send)"), "drop_ymodem_send_item", action);
+    action.protocol = elder_terms::TerminalTransferProtocol::zmodem;
+    append(_("ZMODEM (send)"), "drop_zmodem_send_item", action);
+  }
+  gtk_widget_show_all(menu);
+  GtkWidget *toplevel = gtk_widget_get_toplevel(owner);
+  GdkRectangle anchor = drop->anchor;
+  gtk_widget_translate_coordinates(owner, toplevel, anchor.x, anchor.y, &anchor.x, &anchor.y);
+  gtk_menu_popup_at_rect(GTK_MENU(menu), gtk_widget_get_window(toplevel), &anchor,
+      GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, drop->trigger);
+}
+
+// Query metadata asynchronously: a file manager can supply a mounted or remote URI.
+static void check_terminal_drop(std::shared_ptr<TerminalFileDrop> drop) {
+  auto *file = g_file_new_for_uri(drop->files[drop->next++].c_str());
+  g_file_query_info_async(file, G_FILE_ATTRIBUTE_STANDARD_TYPE, G_FILE_QUERY_INFO_NONE,
+      G_PRIORITY_DEFAULT, nullptr, +[](GObject *source, GAsyncResult *result, gpointer data) {
+    std::unique_ptr<std::shared_ptr<TerminalFileDrop>> pending(static_cast<std::shared_ptr<TerminalFileDrop> *>(data));
+    auto drop = *pending;
+    std::unique_ptr<GFileInfo, decltype(&g_object_unref)> info(
+        g_file_query_info_finish(G_FILE(source), result, nullptr), g_object_unref);
+    std::unique_ptr<GtkWidget, decltype(&g_object_unref)> owner(
+        static_cast<GtkWidget *>(g_weak_ref_get(&drop->owner)), g_object_unref);
+    if (!owner || !gtk_widget_get_mapped(owner.get()) || !terminal_drop_available(*drop)) return;
+    if (!info || g_file_info_get_file_type(info.get()) != G_FILE_TYPE_REGULAR) {
+      elder_terms::set_main_window_status_text(drop->state->main_window, _("Drop regular files to send"));
+    } else if (drop->next < drop->files.size()) {
+      check_terminal_drop(drop);
+    } else {
+      present_terminal_drop(owner.get(), drop);
+    }
+  }, new std::shared_ptr<TerminalFileDrop>(drop));
+  g_object_unref(file);
+}
+
+static void install_terminal_file_drop(ApplicationState *state) {
+  GtkWidget *owner = state->main_window->terminal_attachment;
+  gtk_drag_dest_set(owner, GTK_DEST_DEFAULT_ALL, nullptr, 0, GDK_ACTION_COPY);
+  gtk_drag_dest_add_uri_targets(owner);
+  g_signal_connect(owner, "drag-data-received", G_CALLBACK(+[](GtkWidget *widget,
+      GdkDragContext *context, gint x, gint y, GtkSelectionData *data, guint, guint time, gpointer user) {
+    if (gtk_selection_data_get_target(data) != gdk_atom_intern_static_string("text/uri-list")) return;
+    auto *state = static_cast<ApplicationState *>(user);
+    gtk_drag_finish(context, can_paste_terminal_text(state), FALSE, time);
+    if (!can_paste_terminal_text(state)) {
+      elder_terms::set_main_window_status_text(state->main_window, _("Transfer unavailable"));
+      return;
+    }
+    auto *event = gdk_event_new(GDK_BUTTON_RELEASE);
+    event->button.window = GDK_WINDOW(g_object_ref(gtk_widget_get_window(widget)));
+    event->button.time = time;
+    event->button.button = GDK_BUTTON_PRIMARY;
+    gdk_event_set_device(event, gdk_drag_context_get_device(context));
+    auto drop = std::make_shared<TerminalFileDrop>(widget, state, x, y, event);
+    gchar **uris = gtk_selection_data_get_uris(data);
+    for (gchar **uri = uris; uri && *uri; ++uri) drop->files.emplace_back(*uri);
+    g_strfreev(uris);
+    if (drop->files.empty()) return;
+    if (drop->files.size() > 1 && state->active_profile.kind == elder_terms::TerminalConnectionKind::local_shell) {
+      elder_terms::set_main_window_status_text(state->main_window, _("Drop one file for text send"));
+      return;
+    }
+    check_terminal_drop(drop);
+  }), state);
+}
+
 static bool can_send_terminal_break(const ApplicationState *state) {
   return state != nullptr && state->window != nullptr &&
          state->connection_active && !state->transfer_active &&
@@ -1655,18 +1809,28 @@ static void on_sftp_menu_item_activate(GtkMenuItem *,
   if (state == nullptr) {
     return;
   }
+  if (!state->sftp_service && !state->sftp_origin.empty()) {
+    const auto id = state->session_id;
+    elder_terms::request_sftp_origin(elder_terms::terminal_dock_connection(), state->sftp_origin, id,
+        [id](bool shown) {
+          if (!shown) for (auto &s : sessions) if (s->session_id == id && s->tab && !s->closing)
+            elder_terms::set_main_window_status_text(s->main_window, _("SFTP unavailable"));
+        });
+    return;
+  }
   if (state->sftp_window != nullptr) {
     elder_terms::present_file_transfer_window(state->sftp_window);
     return;
   }
-  if (state->sftp_opening || !state->connection_active) {
+  if (state->sftp_opening || (!state->transport_origin && !state->connection_active)) {
     return;
   }
 
   std::shared_ptr<elder_terms::AuthenticatedSshTransport> transport;
   if (!state->test_options.fixture) {
     transport =
-        elder_terms::terminal_runtime_authenticated_ssh(state->runtime);
+        state->transport_origin ? elder_terms::terminal_transport_origin_authenticated_ssh(state->transport_origin) :
+        state->runtime ? elder_terms::terminal_runtime_authenticated_ssh(state->runtime) : nullptr;
     if (transport == nullptr) {
       elder_terms::set_main_window_status_text(
           state->main_window, _("SFTP unavailable"));
@@ -1854,91 +2018,44 @@ static bool select_new_window_connection(elder_terms::LaunchOptions *options) {
   return true;
 }
 
-int main(int argc, char **argv) {
-  // Advertise terminal capabilities before GTK or Cardio can start threads.
-  if (setenv("COLORTERM", "truecolor", 1) != 0) {
-    std::perror("Error: failed to set COLORTERM");
-    return 1;
-  }
-
-  const elder_terms::ApplicationUiLanguage ui_language =
-      elder_terms::load_application_ui_language_preference(
-          elder_terms::default_global_config_path());
-  const elder_terms::LocalizationInitializationResult localization =
-      elder_terms::initialize_localization(ui_language);
-  for (const std::string &warning : localization.warnings) {
-    std::cerr << warning << '\n';
-  }
-  gtk_disable_setlocale();
-  auto launch_options =
-    elder_terms::parse_launch_options(&argc, argv);
-  if (!select_new_window_connection(&launch_options)) {
-    return 1;
-  }
-  elder_terms::initialize_terminal_gtk(&argc, &argv);
-  g_set_prgname(terminal_application_id);
-  (void)elder_terms::initialize_application_window_icon();
-
-  const double default_font_size_dip = 12.0;
-  const elder_terms::SettingsLoadOptions settings_load_options{
-      .config_path = launch_options.config_path,
-      .startup_config_path = launch_options.startup_config_path,
-      .global_config_path = elder_terms::default_global_config_path(),
-  };
-  auto settings_result =
-    elder_terms::load_settings(settings_load_options, default_font_size_dip);
-
-  for (const std::string &warning : settings_result.warnings) {
-    std::cerr << warning << '\n';
-  }
-
-  if (launch_options.new_window && !settings_result.loaded) {
-    std::cerr << "Error: failed to load the New Window connection\n";
-    return 1;
-  }
-  if (!elder_terms::settings_theme_is_resolved(settings_result.store)) return 1;
-
-  const std::optional<elder_terms::TerminalConnectionProfile>
-      connection_profile =
-          elder_terms::terminal_connection_profile(settings_result.store);
-  if (!connection_profile.has_value()) {
-    std::cerr << "Error: configured connection type is not a terminal "
-                 "connection\n";
-    return 1;
-  }
-  (void)elder_terms::initialize_connection_desktop_session(
-      &settings_result.store, launch_options.config_path,
-      launch_options.startup_config_path, argv[0]);
-
-  cardio::dispatcher_group_glib dispatcher_group;
-  // Let GLib prioritize ready I/O alongside native events. Pumping GTK before
-  // every continuation repeatedly renders partially received output batches.
-  cardio::dispatcher_host_glib_auto dispatcher(dispatcher_group);
-
-  auto main_window = elder_terms::load_main_window(
-      elder_terms::terminal_ambiguous_width(settings_result.store));
+static bool track_session(ApplicationState *s) {
+  return elder_terms::track_terminal_dock_page(s->session_id, s->launcher, [s](auto timestamp, const auto &token) {
+    if (!s->tab || s->closing) return;
+    elder_terms::select_terminal_tab(s->tab);
+    elder_terms::present_tracked_window(s->window, timestamp, token);
+  });
+}
+static ApplicationState *create_session(const elder_terms::LaunchOptions &launch_options,
+    elder_terms::SettingsLoadResult settings_result, bool imported, std::span<const std::uint8_t> checkpoint) {
+  const auto connection_profile = elder_terms::terminal_connection_profile(settings_result.store);
+  if (!connection_profile) return nullptr;
+  auto owned = std::make_unique<ApplicationState>();
+  auto &app_state = *owned;
+  auto &main_window = app_state.owned_window;
+  main_window = elder_terms::load_main_window(
+      elder_terms::terminal_ambiguous_width(settings_result.store), checkpoint);
   if (!main_window.has_value()) {
-    return 1;
+    return nullptr;
   }
   elder_terms::set_main_window_activity_indicators_latched(
       &*main_window, launch_options.test.latch_activity_indicators);
   elder_terms::set_main_window_colors(
       &*main_window,
       elder_terms::general_color_settings(settings_result.store));
-  elder_terms::set_main_window_indicator_color(
-      &*main_window, elder_terms::general_indicator_color(settings_result.store),
-      elder_terms::general_indicator_off_color(settings_result.store));
+  elder_terms::apply_main_window_indicator_settings(&*main_window, settings_result.store);
   elder_terms::set_connection_window_icon(GTK_WINDOW(main_window->window),
       GTK_IMAGE(main_window->header_connection_icon),
       elder_terms::general_connection_icon(settings_result.store), 24);
   elder_terms::set_main_window_compact_mode(
       &*main_window, elder_terms::general_compact_mode(settings_result.store));
 
-  ApplicationState app_state;
+  sessions.push_back(std::move(owned));
+
+  app_state.startup_path = launch_options.startup_config_path;
+  app_state.owns_desktop_entry = !imported;
   app_state.main_window = &*main_window;
   app_state.runtime = main_window->runtime;
   app_state.active_profile = *connection_profile;
-  app_state.dispatcher_group = &dispatcher_group;
   app_state.settings_store = settings_result.store;
   if (main_window->compact_mode) {
     elder_terms::set_connection_window_icon(GTK_WINDOW(main_window->window),
@@ -2059,21 +2176,14 @@ int main(int argc, char **argv) {
       });
   apply_zmodem_auto_start(&app_state);
   install_transfer_menu(&app_state);
+  install_terminal_file_drop(&app_state);
   elder_terms::set_main_window_transfer_button_visible(&*main_window, true);
   update_application_terminal_presentation(&app_state);
   update_application_session_identity(&app_state);
 
-  g_signal_connect(main_window->window, "delete-event", G_CALLBACK(on_main_window_delete), &app_state);
-
-  g_signal_connect(
-    main_window->window, "destroy",
-    G_CALLBACK(on_main_window_destroy), &app_state);
   g_signal_connect(main_window->reconnect_button, "clicked",
                    G_CALLBACK(on_reconnect_clicked), &app_state);
-  g_signal_connect_after(
-    main_window->window, "focus-in-event",
-    G_CALLBACK(on_main_window_focus_in), &app_state);
-  g_signal_connect(app_state.window, "notify::sensitive",
+  app_state.sensitivity_handler = g_signal_connect(app_state.window, "notify::sensitive",
       G_CALLBACK(on_parent_sensitivity_changed), &app_state);
   g_signal_connect(
     main_window->settings_menu_item, "activate",
@@ -2083,7 +2193,9 @@ int main(int argc, char **argv) {
     G_CALLBACK(on_about_menu_item_activate), &app_state);
 
   bool session_started = false;
-  if (!launch_options.test.fixture) {
+  if (imported) {
+    session_started = true;
+  } else if (!launch_options.test.fixture) {
     app_state.connect_when_ready = true;
     session_started = true;
     set_application_connection_phase(&app_state, elder_terms::TerminalSessionConnectionPhase::connecting);
@@ -2098,10 +2210,65 @@ int main(int argc, char **argv) {
         elder_terms::TerminalSessionConnectionPhase::disconnected);
   }
 
-  gtk_widget_show_all(main_window->window);
-  gtk_window_present_with_time(GTK_WINDOW(main_window->window), GDK_CURRENT_TIME);
-  elder_terms::attach_tracked_window(main_window->window,
-      elder_terms::present_tracked_window);
+  app_state.tab = elder_terms::create_terminal_tab(&*main_window,
+      elder_terms::terminal_docking_enabled(app_state.settings_store), {
+      .host = [&app_state](GtkWidget *window, GtkWidget *content, bool selected) {
+        auto *page = app_state.main_window;
+        const bool moved = page->window != window;
+        if (moved) {
+          g_signal_handler_disconnect(app_state.window, app_state.sensitivity_handler);
+          app_state.sensitivity_handler = g_signal_connect(window, "notify::sensitive",
+              G_CALLBACK(on_parent_sensitivity_changed), &app_state);
+        }
+        page->window = window;
+        page->selected = selected;
+        app_state.window = window;
+        elder_terms::terminal_runtime_set_window(app_state.runtime, GTK_WINDOW(window), GTK_BOX(content), selected);
+        if (moved) elder_terms::attach_terminal_presentation(app_state.presentation);
+      },
+      .close = [&app_state] { on_main_window_delete(nullptr, nullptr, &app_state); },
+      .movable = [&app_state] { return !app_state.closing && !app_state.transferring &&
+          !elder_terms::has_modal_dialog(app_state.window); },
+      .transferable = [&app_state] { return can_transfer_terminal(&app_state) &&
+          !elder_terms::terminal_widget_has_selected_text(BOXRIG_GTK3_TERMINAL_WIDGET(app_state.main_window->terminal)); },
+      .undock_key = [&app_state](guint key, GdkModifierType modifiers) {
+        const auto binding = elder_terms::terminal_key_bindings(app_state.settings_store).undock;
+        return binding && elder_terms::key_binding_matches(*binding, key, modifiers);
+      },
+      .offer = offer_terminal_pages,
+      .receive = [&app_state](std::string token, std::function<void(bool)> done) {
+        receive_terminal_pages(&app_state, std::move(token), std::move(done));
+      },
+  });
+  auto *uuid = g_uuid_string_random();
+  app_state.session_id = uuid;
+  g_free(uuid);
+  if (!imported) {
+    if (const auto *bus = g_getenv("ELDER_TERMS_LAUNCHER_BUS")) app_state.launcher = bus;
+    gtk_widget_show_all(main_window->window);
+    gtk_window_present_with_time(GTK_WINDOW(main_window->window), GDK_CURRENT_TIME);
+    // A native tray may outlive its original page. Resolve legacy Present by ID as well.
+    const auto id = app_state.session_id;
+    const bool tracked = elder_terms::attach_tracked_window(main_window->window,
+        [id](GtkWidget *, auto timestamp, const auto &token) {
+          for (auto &s : sessions) if (s->session_id == id && s->tab && !s->closing) {
+            elder_terms::select_terminal_tab(s->tab);
+            elder_terms::present_tracked_window(s->window, timestamp, token);
+          }
+        });
+    if (!tracked) app_state.launcher.clear();
+    if (track_session(&app_state) && tracked)
+      elder_terms::announce_terminal_dock_page(id, g_getenv("ELDER_TERMS_LAUNCH_ID"), app_state.launcher);
+    if (connection_profile->kind == elder_terms::TerminalConnectionKind::ssh && elder_terms::terminal_dock_connection()) {
+      app_state.sftp_service = elder_terms::create_sftp_origin_service(elder_terms::terminal_dock_connection(),
+          id, [&app_state] {
+            on_sftp_menu_item_activate(nullptr, &app_state);
+            if (app_state.sftp_window) elder_terms::present_tracked_window(
+                elder_terms::file_transfer_window_widget(app_state.sftp_window), GDK_CURRENT_TIME, {});
+          });
+      app_state.sftp_origin = elder_terms::sftp_origin_service_bus_name(app_state.sftp_service);
+    }
+  }
   if (launch_options.test.show_transfer_progress) {
     elder_terms::set_main_window_transfer_progress_visible(
         &*main_window, true);
@@ -2124,9 +2291,14 @@ int main(int argc, char **argv) {
         // The background status exposes the error when Settings is opened.
         if (error.empty() && !apply_runtime_settings(&app_state, app_state.settings_store, std::move(image)))
           std::cerr << "Failed to apply startup background image\n";
-        update_settings_renderer_status(&app_state);
+        update_settings_background_status(&app_state);
       });
-  dispatcher.park();
+  return &app_state;
+}
+
+static void dispose_session(ApplicationState *state) {
+  auto &app_state = *state;
+  elder_terms::destroy_sftp_origin_service(app_state.sftp_service);
 
   if (app_state.sftp_cancel_source.has_value()) {
     (void)app_state.sftp_cancel_source->cancel();
@@ -2148,7 +2320,382 @@ int main(int argc, char **argv) {
   elder_terms::destroy_terminal_bell(app_state.bell_state);
   elder_terms::destroy_terminal_bell_player(app_state.bell_player);
   elder_terms::destroy_terminal_presentation(app_state.presentation);
-  elder_terms::release_main_window(&*main_window);
+  elder_terms::release_main_window(app_state.main_window);
 
+
+}
+
+static std::vector<cardio::promise<void>> docking_jobs;
+
+static ApplicationState *find_page(const std::string &id) {
+  for (auto &state : sessions) if (state->session_id == id && !state->closing && state->tab) return state.get();
+  return nullptr;
+}
+
+static bool can_transfer_terminal(const ApplicationState *s) {
+  return s && elder_terms::terminal_tab_allows_docking(s->tab) && !s->closing && !s->transferring &&
+      s->runtime && !s->transfer_active && !s->settings_dialog && !s->transfer_file_dialog &&
+      !elder_terms::has_modal_dialog(s->window) &&
+      elder_terms::terminal_runtime_connection_state(s->runtime).phase == elder_terms::TerminalConnectionPhase::connected;
+}
+
+static cardio::promise<void> wait_for_shell(elder_terms::TerminalLocalChildReaper *reaper) {
+  ++background_operations;
+  co_await elder_terms::terminal_local_child_reaper_wait(reaper);
+  elder_terms::destroy_terminal_local_child_reaper(reaper);
+  --background_operations;
+  stop_if_finished();
+}
+
+static cardio::promise<void> retain_dock_converter(std::shared_ptr<cardio::promise<void>> job) {
+  ++background_operations;
+  co_await *job;
+  --background_operations;
+  stop_if_finished();
+}
+
+static cardio::promise<void> commit_transport_page(ApplicationState *s) {
+  s->origin_active = true;
+  auto *origin = co_await elder_terms::terminal_connection_commit_transport_handoff(
+      elder_terms::terminal_runtime_connection(s->runtime));
+  s->transport_origin = origin;
+  s->transferring = false;
+  on_main_window_delete(nullptr, nullptr, s);
+  if (origin) {
+    co_await elder_terms::terminal_transport_origin_wait(origin);
+    s->transport_origin = nullptr;
+    elder_terms::destroy_terminal_transport_origin(origin);
+  }
+  s->origin_active = false;
+  maybe_shutdown_application(s);
+}
+
+static cardio::promise<elder_terms::DockPrepared> prepare_pages(std::vector<std::string> ids, unsigned active) {
+  elder_terms::DockPrepared result;
+  result.batch.active = active;
+  std::vector<ApplicationState *> pages;
+  for (auto &id : ids) {
+    auto *s = find_page(id);
+    if (!can_transfer_terminal(s)) co_return result;
+    if (elder_terms::terminal_widget_has_selected_text(BOXRIG_GTK3_TERMINAL_WIDGET(s->main_window->terminal))) {
+      elder_terms::set_main_window_status_text(s->main_window, _("Clear the text selection to move this terminal"));
+      co_return result;
+    }
+    pages.push_back(s);
+  }
+  for (auto *s : pages) {
+    s->transferring = true;
+    elder_terms::terminal_runtime_set_hyperlink_rules(s->runtime, false, {}, {});
+    elder_terms::set_main_window_terminal_interactive(s->main_window, false);
+  }
+  auto finish = [pages](bool commit) {
+    for (auto *s : pages) {
+      auto *connection = elder_terms::terminal_runtime_connection(s->runtime);
+      const bool local = s->active_profile.kind == elder_terms::TerminalConnectionKind::local_shell;
+      if (commit && !local) {
+        docking_jobs.emplace_back(commit_transport_page(s));
+        continue;
+      }
+      s->transferring = false;
+      if (commit) {
+        auto *reaper = elder_terms::terminal_connection_commit_local_handoff(connection);
+        if (reaper) docking_jobs.emplace_back(wait_for_shell(reaper));
+        on_main_window_delete(nullptr, nullptr, s);
+      } else {
+        if (local) elder_terms::terminal_connection_rollback_local_handoff(connection);
+        else elder_terms::terminal_connection_rollback_transport_handoff(connection);
+        apply_terminal_hyperlink_settings(s);
+        update_application_terminal_presentation(s);
+      }
+    }
+  };
+  try {
+    for (auto *s : pages) {
+      auto *connection = elder_terms::terminal_runtime_connection(s->runtime);
+      elder_terms::DockPageImage page{s->session_id, s->config_path.value_or(""), s->startup_path.value_or(""),
+          s->terminal_title, s->launcher, elder_terms::snapshot_connection_settings(s->settings_store), {}, s->sftp_origin, {}, false, -1, -1, {}, 0, 0, 0, {}};
+      if (!elder_terms::terminal_runtime_pause_input_for_handoff(s->runtime)) { finish(false); co_return result; }
+      auto keep_fd = [&](int fd) {
+        const int index = g_unix_fd_list_append(result.batch.descriptors.get(), fd, nullptr);
+        close(fd);
+        return index;
+      };
+      elder_terms::TerminalCodecHandoff codecs;
+      if (s->active_profile.kind != elder_terms::TerminalConnectionKind::local_shell) {
+        auto image = co_await elder_terms::terminal_connection_prepare_transport_handoff(connection);
+        if (!image) { finish(false); co_return result; }
+        page.descriptor = keep_fd(image->data_fd);
+        if (image->control_fd >= 0) {
+          page.control_descriptor = keep_fd(image->control_fd);
+          if (page.control_descriptor < 0) { finish(false); co_return result; }
+        } else {
+          const auto &serial = std::get<elder_terms::SerialConnectionSettings>(s->active_profile.settings);
+          page.serial = {serial.device, elder_terms::serial_device_match_mode_to_string(serial.device_match_mode),
+              serial.device_usb_serial.value_or(""), image->serial_carrier_observed};
+        }
+        page.encoding = std::move(image->encoding);
+        codecs = std::move(image->codecs);
+        page.checkpoint = std::move(image->checkpoint);
+        page.eof = image->input_finished;
+        page.capacity = image->queue_capacity;
+        page.chunk = image->io_chunk_size;
+      } else {
+        auto image = co_await elder_terms::terminal_connection_prepare_local_handoff(connection);
+        if (!image) { finish(false); co_return result; }
+        page.descriptor = keep_fd(image->master_fd);
+        page.encoding = std::move(image->encoding);
+        codecs = std::move(image->codecs);
+        page.checkpoint = std::move(image->checkpoint);
+        page.eof = image->input_finished;
+        page.capacity = image->queue_capacity;
+        page.chunk = image->io_chunk_size;
+        page.child = image->child;
+      }
+      for (auto &job : codecs.origins) docking_jobs.emplace_back(retain_dock_converter(std::move(job)));
+      const auto keep_codec = [&](const auto &endpoint) {
+        return endpoint ? g_unix_fd_list_append(result.batch.descriptors.get(),
+            elder_terms::terminal_codec_descriptor(endpoint), nullptr) : -1;
+      };
+      page.decoder_descriptor = keep_codec(codecs.endpoints.decoder);
+      page.encoder_descriptor = keep_codec(codecs.endpoints.encoder);
+      if (page.descriptor < 0 || (codecs.endpoints.decoder && page.decoder_descriptor < 0) ||
+          (codecs.endpoints.encoder && page.encoder_descriptor < 0)) { finish(false); co_return result; }
+      page.host_state = elder_terms::terminal_runtime_save_host_state(s->runtime);
+      if (!page.host_state) { finish(false); co_return result; }
+      page.log = co_await elder_terms::terminal_log_handoff_path(s->log_state);
+      result.batch.pages.push_back(std::move(page));
+    }
+    result.finish = finish;
+  } catch (...) {
+    finish(false);
+    throw;
+  }
+  co_return result;
+}
+
+static std::string offer_terminal_pages(const std::vector<elder_terms::TerminalTab *> &tabs, elder_terms::TerminalTab *active) {
+  std::vector<std::string> ids;
+  for (auto *tab : tabs) {
+    if (!elder_terms::terminal_tab_allows_docking(tab)) return {};
+    auto found = std::find_if(sessions.begin(), sessions.end(), [tab](const auto &s) { return s->tab == tab; });
+    if (found == sessions.end()) return {};
+    ids.push_back((*found)->session_id);
+  }
+  unsigned selected = std::find(tabs.begin(), tabs.end(), active) - tabs.begin();
+  return elder_terms::terminal_dock_offer([ids, selected] { return prepare_pages(ids, selected); });
+}
+
+struct StagedPage {
+  ApplicationState *state;
+  int fd, control_fd;
+  std::string encoding;
+  bool eof;
+  unsigned child, capacity, chunk;
+  std::shared_ptr<GVariant> host_state;
+  elder_terms::TerminalCodecEndpoints codecs;
+  bool serial_carrier_observed;
+};
+
+static elder_terms::DockDecision stage_pages(ApplicationState *destination, const elder_terms::DockBatch &batch) {
+  if (!elder_terms::terminal_tab_allows_docking(destination->tab)) return {};
+  std::vector<StagedPage> staged;
+  bool ready = true;
+  for (const auto &page : batch.pages) {
+    if (find_page(page.id)) { g_debug("Terminal already present"); break; }
+    if (page.capacity == 0 || page.capacity > 1024 * 1024 || page.chunk == 0 ||
+        page.encoding.empty()) {
+      g_debug("Invalid terminal resume parameters");
+      break;
+    }
+    elder_terms::LaunchOptions options;
+    if (!page.config.empty()) options.config_path = page.config;
+    if (!page.startup.empty()) options.startup_config_path = page.startup;
+    auto settings = elder_terms::restore_connection_settings({options.config_path, options.startup_config_path,
+        elder_terms::default_global_config_path()}, page.settings, 12.0);
+    if (!settings.loaded || !elder_terms::settings_theme_is_resolved(settings.store)) { for (auto &warning : settings.warnings) g_debug("%s", warning.c_str()); break; }
+    if (!elder_terms::terminal_docking_enabled(settings.store)) break;
+    std::optional<elder_terms::SerialConnectionSettings> active_serial;
+    if (page.control_descriptor < 0 && page.child == 0) {
+      const auto profile = elder_terms::terminal_connection_profile(settings.store);
+      const auto mode = elder_terms::parse_serial_device_match_mode(page.serial.match_mode);
+      if (!profile || profile->kind != elder_terms::TerminalConnectionKind::serial || !mode) break;
+      // Profile edits can select a different device for the next connection.
+      // Keep this open port and its recovery target associated with the original device.
+      active_serial = std::get<elder_terms::SerialConnectionSettings>(profile->settings);
+      active_serial->device = page.serial.device;
+      active_serial->device_match_mode = *mode;
+      active_serial->device_usb_serial = page.serial.usb_serial.empty() ? std::nullopt : std::optional(page.serial.usb_serial);
+    }
+    auto *s = create_session(options, std::move(settings), true, page.checkpoint);
+    if (!s) { g_debug("Cannot create checkpoint page"); break; }
+    if (active_serial) s->active_profile.settings = std::move(*active_serial);
+    s->session_id = page.id;
+    s->launcher = page.launcher;
+    s->sftp_origin = page.sftp_origin;
+    s->terminal_title = page.title;
+    elder_terms::terminal_log_resume_path(s->log_state, page.log);
+    update_application_session_identity(s);
+    const int fd = g_unix_fd_list_get(batch.descriptors.get(), page.descriptor, nullptr);
+    const auto control_fd = page.control_descriptor < 0 ? -1 :
+        g_unix_fd_list_get(batch.descriptors.get(), page.control_descriptor, nullptr);
+    const auto receive_codec = [&](int index) {
+      return elder_terms::adopt_terminal_codec_descriptor(index < 0 ? -1 :
+          g_unix_fd_list_get(batch.descriptors.get(), index, nullptr));
+    };
+    staged.push_back({s, fd, control_fd, page.encoding, page.eof, page.child, page.capacity, page.chunk,
+        page.host_state, {receive_codec(page.decoder_descriptor), receive_codec(page.encoder_descriptor)},
+        page.serial.carrier_observed});
+    const auto phase = elder_terms::terminal_connection_state(
+        elder_terms::terminal_runtime_connection(s->runtime)).phase;
+    ready = fd >= 0 && (page.control_descriptor < 0 || control_fd >= 0) &&
+        (page.decoder_descriptor < 0 || staged.back().codecs.decoder) &&
+        (page.encoder_descriptor < 0 || staged.back().codecs.encoder) &&
+        (phase == elder_terms::TerminalConnectionPhase::idle ||
+         phase == elder_terms::TerminalConnectionPhase::closed) &&
+        track_session(s);
+    if (!ready) break;
+  }
+  auto finish = [staged, active = batch.active, destination](bool commit) {
+    const auto close_page = [&staged](std::size_t index) {
+        const auto &page = staged[index];
+        auto *s = page.state;
+        if (page.fd >= 0) close(page.fd);
+        if (page.control_fd >= 0) close(page.control_fd);
+        on_main_window_delete(nullptr, nullptr, s);
+    };
+    if (!commit) {
+      for (std::size_t index = 0; index < staged.size(); ++index) close_page(index);
+      return;
+    }
+    elder_terms::finish_terminal_dock_resumes(staged.size(), active,
+        [&staged](std::size_t index) {
+          const auto &page = staged[index];
+          auto *s = page.state;
+          auto *connection = elder_terms::terminal_runtime_connection(s->runtime);
+          bool resumed;
+          if (page.control_fd >= 0) {
+            resumed = elder_terms::terminal_connection_resume_transport(connection, page.fd, page.control_fd,
+                page.eof, page.encoding, page.capacity, page.chunk, page.codecs);
+          } else if (page.child) {
+            resumed = elder_terms::terminal_connection_resume_local(connection, page.fd, page.eof, page.child,
+                page.encoding, page.capacity, page.chunk, page.codecs);
+          } else {
+            auto &request = s->transport.emplace(elder_terms::make_serial_transport_request(
+                std::get<elder_terms::SerialConnectionSettings>(s->active_profile.settings), page.encoding, session_callbacks(s)));
+            request.queue_capacity = page.capacity;
+            request.io_chunk_size = page.chunk;
+            resumed = elder_terms::terminal_runtime_resume_serial(s->runtime, {page.fd, page.serial_carrier_observed},
+                page.eof, request, page.codecs);
+          }
+          if (resumed) {
+            elder_terms::terminal_runtime_restore_host_state(s->runtime, s->terminal_title, page.host_state.get());
+            set_application_connection_phase(s, elder_terms::terminal_connection_state(connection).carrier_connected ?
+                elder_terms::TerminalSessionConnectionPhase::connected : elder_terms::TerminalSessionConnectionPhase::disconnected);
+          }
+          return resumed;
+        }, close_page,
+        [&staged, destination](const std::vector<std::size_t> &indices, std::size_t selected) {
+          std::vector<elder_terms::TerminalTab *> tabs;
+          tabs.reserve(indices.size());
+          for (const auto index : indices) tabs.push_back(staged[index].state->tab);
+          if (!destination->tab || !elder_terms::dock_terminal_tabs(tabs, staged[selected].state->tab, destination->tab))
+            return false;
+          elder_terms::focus_main_window_terminal_if_interactive(staged[selected].state->main_window);
+          return true;
+        },
+        [&staged](std::size_t index) {
+          auto *s = staged[index].state;
+          gtk_widget_show_all(s->window);
+          gtk_window_present_with_time(GTK_WINDOW(s->window), GDK_CURRENT_TIME);
+        });
+  };
+  if (ready && staged.size() == batch.pages.size()) return finish;
+  finish(false);
+  return {};
+}
+
+static cardio::promise<void> receive_pages_async(ApplicationState *destination, std::string token,
+    std::function<void(bool)> done) {
+  destination->transferring = true;
+  const bool accepted = co_await elder_terms::terminal_dock_receive(std::move(token),
+      [destination](const auto &batch) { return stage_pages(destination, batch); });
+  destination->transferring = false;
+  done(accepted);
+}
+
+static void receive_terminal_pages(ApplicationState *destination, std::string token, std::function<void(bool)> done) {
+  if (!destination || !elder_terms::terminal_tab_allows_docking(destination->tab) || destination->closing ||
+      destination->transferring || elder_terms::has_modal_dialog(destination->window)) { done(false); return; }
+  std::erase_if(docking_jobs, [](const auto &task) { return task.is_ready(); });
+  docking_jobs.emplace_back(receive_pages_async(destination, std::move(token), std::move(done)));
+}
+
+int main(int argc, char **argv) {
+  // Advertise terminal capabilities before GTK or Cardio can start threads.
+  if (setenv("COLORTERM", "truecolor", 1) != 0) {
+    std::perror("Error: failed to set COLORTERM");
+    return 1;
+  }
+
+  const elder_terms::ApplicationUiLanguage ui_language =
+      elder_terms::load_application_ui_language_preference(
+          elder_terms::default_global_config_path());
+  const elder_terms::LocalizationInitializationResult localization =
+      elder_terms::initialize_localization(ui_language);
+  for (const std::string &warning : localization.warnings) {
+    std::cerr << warning << '\n';
+  }
+  gtk_disable_setlocale();
+  auto launch_options =
+    elder_terms::parse_launch_options(&argc, argv);
+  if (!select_new_window_connection(&launch_options)) {
+    return 1;
+  }
+  elder_terms::initialize_terminal_gtk(&argc, &argv);
+  g_set_prgname(terminal_application_id);
+  (void)elder_terms::initialize_application_window_icon();
+
+  const double default_font_size_dip = 12.0;
+  const elder_terms::SettingsLoadOptions settings_load_options{
+      .config_path = launch_options.config_path,
+      .startup_config_path = launch_options.startup_config_path,
+      .global_config_path = elder_terms::default_global_config_path(),
+  };
+  auto settings_result =
+    elder_terms::load_settings(settings_load_options, default_font_size_dip);
+
+  for (const std::string &warning : settings_result.warnings) {
+    std::cerr << warning << '\n';
+  }
+
+  if (launch_options.new_window && !settings_result.loaded) {
+    std::cerr << "Error: failed to load the New Window connection\n";
+    return 1;
+  }
+  if (!elder_terms::settings_theme_is_resolved(settings_result.store)) return 1;
+
+  const std::optional<elder_terms::TerminalConnectionProfile>
+      connection_profile =
+          elder_terms::terminal_connection_profile(settings_result.store);
+  if (!connection_profile.has_value()) {
+    std::cerr << "Error: configured connection type is not a terminal "
+                 "connection\n";
+    return 1;
+  }
+  (void)elder_terms::initialize_connection_desktop_session(
+      &settings_result.store, launch_options.config_path,
+      launch_options.startup_config_path, argv[0]);
+
+  cardio::dispatcher_group_glib dispatcher_group;
+  // Let GLib prioritize ready I/O alongside native events. Pumping GTK before
+  // every continuation repeatedly renders partially received output batches.
+  cardio::dispatcher_host_glib_auto dispatcher(dispatcher_group);
+
+  process_dispatcher = &dispatcher_group;
+  elder_terms::initialize_terminal_dock_bus();
+  if (!create_session(launch_options, std::move(settings_result), false, {})) return 1;
+  dispatcher.park();
+  elder_terms::shutdown_terminal_dock_bus();
+  elder_terms::shutdown_connection_desktop_session();
   return 0;
 }

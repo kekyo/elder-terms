@@ -149,14 +149,17 @@ const makeArgs = [
         `BOXRIG_PREGENERATED_PKGCONFIG=${join(prepared, "generated/pkgconfig")}`,
       ]),
 ];
+const sdkConfig = join(prepared ?? build, "generated/include/boxrig/config.h");
 await run("make", [
   ...makeArgs,
   "shared-gtk3",
+  sdkConfig,
   join(build, "libboxrig-background-gtk3.a"),
   join(build, "libboxrig-background-wayland.a"),
   join(build, "generated/licenses/Wayland-protocols-NOTICES.md"),
 ]);
 const inputs = [
+  sdkConfig,
   join(build, "libboxrig-background-gtk3.a"),
   join(build, "libboxrig-background-wayland.a"),
   join(build, "generated/licenses/Wayland-protocols-NOTICES.md"),
@@ -186,7 +189,6 @@ const inputs = [
     "deps/libpng/LICENSE",
     "deps/zlib/LICENSE",
     "resources/unicode/18.0.0/LICENSE.txt",
-    "data/encoding/whatwg/LICENSE",
     "examples/gtk3/external_scrollbar.h",
     "packaging/linux/rules.mk",
   ].map((path) => join(upstream, path)),

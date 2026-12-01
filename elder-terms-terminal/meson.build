@@ -79,6 +79,14 @@ telnet_protocol_source = 'src/terminal-sessions/telnet-session/telnet-protocol.c
 elder_terms_sources = [
   'src/gtk-initialization.cpp',
   'src/main.cpp',
+  'src/terminal-tabs.cpp',
+  'src/terminal-tab-row.cpp',
+  'src/terminal-tab-caption.cpp',
+  'src/titlebar-dock.cpp',
+  'src/dock-feedback.c',
+  'src/terminal-dock-bus.cpp',
+  'src/sftp-origin-bus.cpp',
+  'src/tab-tearoff.c',
   'src/main-window.cpp',
   'src/terminal-background.cpp',
   'src/terminal-background-image.cpp',
@@ -92,6 +100,7 @@ elder_terms_sources = [
 elder_terms_terminal = executable(
   'elder-terms-terminal',
   elder_terms_sources,
+  include_directories: include_directories('../shared'),
   cpp_args: [
     '-I' + gestament_include_dir,
     '-I' + libxyzm_include_dir,
@@ -109,6 +118,9 @@ elder_terms_terminal = executable(
     libudev_dep,
     boxrig_runtime_dep,
     boxrig_background_dep,
+    dependency('x11'),
+    dependency('xext'),
+    dependency('xtst'),
   ],
   link_with: [
     libxyzm_async_static_library,
@@ -119,6 +131,16 @@ elder_terms_terminal = executable(
 )
 
 if get_option('build_tests')
+clipboard_write_helper = executable('clipboard-write-helper', 'tests/cpp/clipboard-write-helper.cpp',
+  dependencies: [gtk_dep])
+tab_tearoff_cursor_test = executable('tab-tearoff-cursor-test',
+  ['tests/cpp/tab-tearoff-cursor-test.c', 'src/tab-tearoff.c', 'src/dock-feedback.c'],
+  dependencies: [gtk_dep, dependency('x11'), dependency('xfixes')])
+test('tab-tearoff-cursor-test', find_program('xvfb-run'), args: ['-a', tab_tearoff_cursor_test],
+  env: ['G_DEBUG=fatal-criticals', 'GDK_BACKEND=x11'])
+sftp_origin_bus_test = executable('sftp-origin-bus-test',
+  ['tests/cpp/sftp-origin-bus-test.cpp', 'src/sftp-origin-bus.cpp'], dependencies: gio_dep)
+test('sftp-origin-bus-test', find_program('dbus-run-session'), args: ['--', sftp_origin_bus_test])
 titlebar_effect_state_test = executable('titlebar-effect-state-test',
   ['tests/cpp/titlebar-effect-state-test.cpp', '../shared/src/connection-runtime/titlebar-effect-state.cpp'], dependencies: elder_terms_dep)
 test('titlebar-effect-state-test', titlebar_effect_state_test)
@@ -129,10 +151,74 @@ test('titlebar-effects-gtk-test', find_program('xvfb-run'),
   args: ['-a', titlebar_effects_gtk_test], timeout: 30,
   env: ['G_DEBUG=fatal-criticals', 'NO_AT_BRIDGE=1'])
 if find_program('kwin_x11', required: false).found()
+  if find_program('xdotool', required: false).found()
+    test('terminal-tab-docking', find_program('bash'),
+      args: [meson.current_source_dir() / 'tests/terminal-docking.sh', elder_terms_terminal], timeout: 90, is_parallel: false)
+    if find_program('ffmpeg', required: false).found() and find_program('xmessage', required: false).found()
+      test('terminal-title-native-docking', find_program('bash'),
+        args: [meson.current_source_dir() / 'tests/terminal-title-native-docking.sh', elder_terms_terminal],
+        timeout: 90, is_parallel: false)
+    endif
+    if find_program('import', required: false).found() and find_program('xmessage', required: false).found()
+      test('terminal-tab-drag-feedback-x11', find_program('bash'),
+        args: [meson.current_source_dir() / 'tests/terminal-tab-feedback-x11.sh', elder_terms_terminal],
+        timeout: 90, is_parallel: false)
+    endif
+    test('terminal-tab-docking-blur', find_program('bash'),
+      args: [meson.current_source_dir() / 'tests/terminal-docking-blur.sh', elder_terms_terminal],
+      timeout: 90, is_parallel: false)
+    if find_program('xwd', required: false).found() and find_program('convert', required: false).found() and find_program('xev', required: false).found()
+      test('terminal-tab-docking-layout', find_program('bash'),
+        args: [meson.current_source_dir() / 'tests/terminal-docking-layout.sh', elder_terms_terminal,
+          meson.current_build_dir() / 'terminal-tab-docking-layout.mkv'],
+        timeout: 90, is_parallel: false)
+      test('terminal-tab-docking-layout-compact', find_program('bash'),
+        args: [meson.current_source_dir() / 'tests/terminal-docking-layout.sh', elder_terms_terminal,
+          meson.current_build_dir() / 'terminal-tab-docking-layout-compact.mkv'],
+        env: ['ELDER_TERMS_LAYOUT_COMPACT=1'], timeout: 90, is_parallel: false)
+      test('terminal-tab-docking-layout-narrow', find_program('bash'),
+        args: [meson.current_source_dir() / 'tests/terminal-docking-layout.sh', elder_terms_terminal,
+          meson.current_build_dir() / 'terminal-tab-docking-layout-narrow.mkv'],
+        env: ['ELDER_TERMS_LAYOUT_NARROW=1'], timeout: 90, is_parallel: false)
+    endif
+    test('terminal-tab-docking-colored-close', find_program('bash'),
+      args: [meson.current_source_dir() / 'tests/terminal-docking-group.sh', elder_terms_terminal],
+      env: ['ELDER_TERMS_GROUP_COLOR_CLOSE=1'], timeout: 90, is_parallel: false)
+    stream_docking_test = meson.current_source_dir() / 'tests/terminal-docking-stream.sh'
+    test('terminal-tab-docking-local', find_program('bash'),
+      args: [stream_docking_test, elder_terms_terminal, 'local'],
+      depends: clipboard_write_helper, timeout: 90, is_parallel: false)
+    test('terminal-tab-docking-stateful-encoding', find_program('bash'),
+      args: [stream_docking_test, elder_terms_terminal, 'local', 'ISO-2022-JP'],
+      depends: clipboard_write_helper, timeout: 90, is_parallel: false)
+    if find_program('socat', required: false).found()
+      foreach kind : ['telnet', 'serial']
+        test('terminal-tab-docking-' + kind, find_program('bash'),
+          args: [stream_docking_test, elder_terms_terminal, kind],
+          depends: clipboard_write_helper, timeout: 90, is_parallel: false)
+      endforeach
+    endif
+    if find_program('/usr/sbin/sshd', required: false).found() and find_program('socat', required: false).found() and find_program('/usr/lib/openssh/sftp-server', required: false).found()
+      test('terminal-tab-docking-ssh', find_program('node'),
+        args: [meson.current_source_dir() / 'tests/terminal-docking-ssh.mts', elder_terms_terminal],
+        timeout: 120, is_parallel: false)
+    endif
+  endif
   test('titlebar-effects-window-manager-test', find_program('xvfb-run'),
     args: ['-a', 'dbus-run-session', '--', 'bash',
       meson.current_source_dir() / 'tests/titlebar-window-manager.sh', titlebar_effects_gtk_test],
     timeout: 45, env: ['G_DEBUG=fatal-criticals', 'NO_AT_BRIDGE=1'])
+endif
+if find_program('weston', required: false).found() and find_program('xdotool', required: false).found() and find_program('import', required: false).found()
+  test('terminal-grid-drag-wayland', find_program('xvfb-run'),
+    args: ['-a', '-s', '-screen 0 1600x1000x24', 'dbus-run-session', '--', 'node',
+      meson.current_source_dir() / 'tests/terminal-grid-wayland.mts', elder_terms_terminal],
+    timeout: 90, is_parallel: false)
+  foreach mode : ['regular', 'compact']
+    test('terminal-tab-docking-wayland-' + mode, find_program('node'),
+      args: [meson.current_source_dir() / 'tests/terminal-docking-wayland.mjs', elder_terms_terminal, mode],
+      timeout: 90, is_parallel: false)
+  endforeach
 endif
 executable('titlebar-effects-demo',
   ['tests/cpp/titlebar-effects-demo.cpp'],
@@ -177,10 +263,8 @@ executable('terminal-color-vision-demo',
 
 terminal_renderer_status_test = executable('terminal-renderer-status-test',
   ['tests/cpp/terminal-renderer-status-test.cpp', 'src/terminal-renderer-status.cpp'],
-  dependencies: [elder_terms_dep, boxrig_deps['boxrig-gtk3']])
-test('terminal-renderer-status-test', find_program('xvfb-run'),
-  args: ['-a', terminal_renderer_status_test], timeout: 120,
-  env: ['NO_AT_BRIDGE=1', 'G_DEBUG=fatal-criticals'])
+  dependencies: boxrig_deps['boxrig-gtk3'])
+test('terminal-renderer-status-test', terminal_renderer_status_test)
 
 executable('appearance-backdrop', 'tests/cpp/appearance-backdrop.cpp', dependencies: [gtk_dep])
 
@@ -249,6 +333,17 @@ terminal_titlebar_test = executable('terminal-titlebar-test',
   link_args: ['-Wl,--wrap=main'])
 test('terminal-titlebar-test', find_program('xvfb-run'), args: ['-a', terminal_titlebar_test],
   timeout: 30, env: ['G_DEBUG=fatal-criticals', 'GDK_GL=disable', 'NO_AT_BRIDGE=1'])
+tab_titlebars_test = executable('terminal-tab-titlebars-test',
+  'tests/cpp/terminal-tab-titlebars-test.cpp',
+  objects: elder_terms_terminal.extract_all_objects(recursive: false),
+  dependencies: [file_transfer_dep, elder_terms_dep, canberra_dep, boxrig_runtime_dep, boxrig_background_dep, dependency('x11')],
+  link_with: libxyzm_async_static_library, link_args: ['-Wl,--wrap=main'])
+tab_titlebars_args = ['-a', tab_titlebars_test]
+if find_program('ffmpeg', required: false).found()
+  tab_titlebars_args += [meson.current_build_dir() / 'terminal-tab-titlebars.mkv']
+endif
+test('terminal-tab-titlebars-test', find_program('xvfb-run'), args: tab_titlebars_args,
+  timeout: 45, env: ['G_DEBUG=fatal-criticals', 'GDK_GL=disable', 'NO_AT_BRIDGE=1', 'GTK_THEME=Adwaita'])
 cell_width_test = executable('terminal-cell-width-test',
   'tests/cpp/terminal-cell-width-test.cpp',
   objects: elder_terms_terminal.extract_all_objects(recursive: false),
@@ -305,6 +400,7 @@ boxrig_serial_transport_test = executable('boxrig-serial-transport-test',
   link_args: ['-Wl,--wrap=ioctl', '-Wl,--wrap=tcsetattr'])
 test('boxrig-serial-settings-test', boxrig_serial_transport_test, timeout: 30)
 test('boxrig-serial-signals-test', boxrig_serial_transport_test, args: ['signals'], timeout: 30)
+test('boxrig-serial-handoff-settings-test', boxrig_serial_transport_test, args: ['handoff'], timeout: 30)
 
 boxrig_macros_test = executable('boxrig-macros-test',
   ['tests/cpp/boxrig-macros-test.cpp', 'src/terminal-received-macros.cpp'],
@@ -420,12 +516,6 @@ test('boxrig-png-isolation-test', boxrig_png_isolation_test)
 executable(
   'clipboard-read-helper',
   'tests/cpp/clipboard-read-helper.cpp',
-  dependencies: [gtk_dep],
-)
-
-executable(
-  'clipboard-write-helper',
-  'tests/cpp/clipboard-write-helper.cpp',
   dependencies: [gtk_dep],
 )
 
@@ -786,3 +876,15 @@ configure_file(
   output: 'green-off.png',
   copy: true,
 )
+
+if get_option('build_tests') and find_program('xvfb-run', required: false).found() and find_program('xdotool', required: false).found()
+  test('terminal-tab-group-docking', find_program('bash'),
+    args: [meson.current_source_dir() / 'tests/terminal-docking-group.sh', elder_terms_terminal],
+    timeout: 90, is_parallel: false)
+endif
+
+if get_option('build_tests')
+  terminal_dock_resume_test = executable('terminal-dock-resume-test',
+    'tests/cpp/terminal-dock-resume-test.cpp')
+  test('terminal-dock-resume-test', terminal_dock_resume_test)
+endif

@@ -201,6 +201,8 @@ struct TerminalKeyBindings {
   std::optional<KeyBinding> zoom_out;
   /** BREAK binding, or no value when the action is disabled. */
   std::optional<KeyBinding> send_break;
+  /** Detaches the selected terminal, or no value when disabled. */
+  std::optional<KeyBinding> undock;
 };
 
 /**
@@ -233,6 +235,23 @@ ELDER_TERMS_API SettingKey terminal_height_setting_key();
  */
 ELDER_TERMS_API SettingKey terminal_scrollback_lines_setting_key();
 
+/** @returns Key for allowing the terminal window to dock and accept other terminals. */
+ELDER_TERMS_API SettingKey terminal_docking_enabled_setting_key();
+/** @param store Layered settings. @returns Whether this terminal permits docking. */
+ELDER_TERMS_API bool terminal_docking_enabled(const SettingsStore &store);
+
+/** @returns Key for the storage format of offscreen terminal rows. */
+ELDER_TERMS_API SettingKey terminal_scrollback_compression_setting_key();
+
+/** Storage format of retained terminal history. */
+enum class TerminalScrollbackCompression {
+  none,    /**< Store uncompressed terminal cells. */
+  packed,  /**< Pack text and attributes per row (the default). */
+  deflate, /**< Compress blocks of packed rows with DEFLATE level 1. */
+};
+/** @param store Layered settings. @returns Effective scrollback storage format. */
+ELDER_TERMS_API TerminalScrollbackCompression terminal_scrollback_compression(const SettingsStore &store);
+
 /**
  * Returns the setting key for [terminal] block_copy_trim_trailing_spaces.
  *
@@ -247,6 +266,26 @@ ELDER_TERMS_API SettingKey terminal_block_copy_trim_trailing_spaces_setting_key(
  * @returns Setting key for terminal character size in DIP.
  */
 ELDER_TERMS_API SettingKey terminal_font_size_dip_setting_key();
+
+/** Built-in inset between each terminal edge and the grid, in logical pixels. */
+inline constexpr int default_terminal_padding_dip = 2;
+/** Largest symmetric inset accepted by the terminal widget, in logical pixels. */
+inline constexpr int maximum_terminal_padding_dip = G_MAXINT / 2;
+/** @returns Key for the uniform terminal inset in logical pixels. */
+ELDER_TERMS_API SettingKey terminal_padding_dip_setting_key();
+/** @param store Layered settings. @returns Inset on each edge in logical pixels. */
+ELDER_TERMS_API unsigned int terminal_padding_dip(const SettingsStore &store);
+
+/** Vertical placement of rows within the terminal's padded area. */
+enum class TerminalGridVerticalAlignment {
+  automatic, /**< Align to the top while output fits. On overflow, show the last row at the bottom and any preceding history at the top. */
+  top,       /**< Show complete rows from the top and leave unused height below them. */
+};
+
+/** @returns Key for the vertical position of the terminal grid. */
+ELDER_TERMS_API SettingKey terminal_grid_vertical_alignment_setting_key();
+/** @param store Layered settings. @returns Effective grid alignment, automatic by default. */
+ELDER_TERMS_API TerminalGridVerticalAlignment terminal_grid_vertical_alignment(const SettingsStore &store);
 
 /** Size retained by keyboard and Ctrl+wheel font zoom operations. */
 enum class TerminalFontZoomMode {
@@ -350,6 +389,9 @@ ELDER_TERMS_API SettingKey terminal_zoom_out_key_setting_key();
  * @returns Setting key for the terminal BREAK binding.
  */
 ELDER_TERMS_API SettingKey terminal_send_break_key_setting_key();
+
+/** Returns the setting key for the terminal undock shortcut. */
+ELDER_TERMS_API SettingKey terminal_undock_key_setting_key();
 
 /**
  * Returns the setting key for [terminal] encoding.
@@ -490,6 +532,9 @@ terminal_zoom_out_key(const SettingsStore &store);
  */
 ELDER_TERMS_API std::string
 terminal_send_break_key(const SettingsStore &store);
+
+/** Returns the configured shortcut to detach the selected tab. */
+ELDER_TERMS_API std::string terminal_undock_key(const SettingsStore &store);
 
 /**
  * Extracts parsed terminal keyboard bindings from a store.

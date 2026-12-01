@@ -67,6 +67,7 @@ auto_close=false
 compact_mode=true
 show_border=true
 border_width=4
+show_indicators=true
 indicator_color=#3584E4
 indicator_off_color=#808080
 receive_effect=strong
@@ -81,6 +82,7 @@ visual_bell=disabled
 | `compact_mode` | `true`でコンパクトモード。組み込み既定値は`false` |
 | `show_border` | `true`でボーダーを表示。組み込み既定値は`false` |
 | `border_width` | 1〜1000ピクセル。組み込み既定値は4 |
+| `show_indicators` | `true`で接続・通信・シリアル信号のランプを表示。既定値は`true` |
 | `indicator_color`、`indicator_off_color` | `#RRGGBB`形式の色、または`default`。`default`はそれぞれ元の緑色、灰色 |
 | `receive_effect`、`visual_bell` | `disabled`、`weak`、`medium`、`strong`。組み込み既定値は`medium` |
 
@@ -104,7 +106,9 @@ block_copy_trim_trailing_spaces=false
 | `accessibility_enabled` | `true`で端末本文を読み上げソフトへ公開。組み込み既定値は`false` |
 | `return_code` | `auto`、`cr`、`lf`、`crlf` |
 | `send_break_key` | BREAK送信のキーの組み合わせ。空欄で無効 |
-| `scrollback_lines` | 1000〜100000行。組み込み既定値は10000 |
+| `scrollback_lines` | 履歴に残す行数。1000〜100000行で指定でき、既定値は100000行 |
+| `scrollback_compression` | 履歴バッファの管理方式。`none`は非圧縮、`packed`は独自圧縮（既定）、`deflate`はDEFLATE（レベル1）。変更は保存済みの履歴にも適用 |
+| `docking_enabled` | `true`で端末のドッキングを許可（既定）。`false`にすると、そのウインドウをドッキングの移動元と移動先の両方から除外 |
 | `bell_sound` | `default`でデスクトップのビープ音。カスタム音はOgg VorbisまたはWAV（PCM）の絶対パス |
 | `block_copy_trim_trailing_spaces` | `false`でブロックコピーの行末空白を保持。組み込み既定値は`true` |
 
@@ -116,6 +120,8 @@ block_copy_trim_trailing_spaces=false
 [terminal]
 font_size_dip=14.5
 font_zoom_mode=preserve-window
+padding_dip=4
+grid_vertical_alignment=auto
 ambiguous_width=wide
 font_families=DejaVu Sans Mono;Noto Sans Mono CJK JP;Monospace;
 ```
@@ -133,6 +139,14 @@ font_families=DejaVu Sans Mono;Noto Sans Mono CJK JP;Monospace;
 モードの適用だけでは現在の文字サイズやウインドウサイズは変わらず、適用後のズーム操作から有効になります。
 文字サイズ・行数・桁数の直接指定や手動リサイズは、この設定によらず使用できます。
 最大化や全画面などでウインドウサイズが制限される場合は、どちらのモードでも実際の表示領域に行・桁数を合わせます。
+
+「端末の外観」の「端末のパディング」で、端末の四辺から文字セルまでの余白を指定できます。既定値は2論理ピクセル（DIP）です。
+
+通常のウインドウでは、枠をドラッグすると幅と高さがセル刻みで変わります。「ウインドウサイズを維持」でズームした後も、次のドラッグは新しいセルサイズに合わせた刻み幅です。たとえば表示倍率が2倍で1行の高さが奇数ピクセルなら、縦には2行ずつ動きます。最大化や全画面表示、画面端へのスナップでは、デスクトップが割り当てた寸法を使います。[boxrigのGTK3のサイズ指定](https://github.com/kekyo/boxrig/blob/0.19.0/include/boxrig/gtk3/terminal_widget.h#L263-L275)
+
+「セルの縦位置」の既定値は「自動」（`auto`）です。出力が収まる間は上に揃い、収まらなくなると最終行が下端に揃います。たとえば24行の出力に対し、表示領域が24行分より1ピクセル低いと、先頭行は上の1ピクセルだけが隠れます。「上寄せ」（`top`）で見えるのは完全な23行で、下端は余白です。どちらも接続先に伝える高さは23行です。横方向も列全体が収まるところまで表示し、右端に余白を残します。
+
+Ubuntu 24.04のGTK3パッケージ`3.24.41-4ubuntu1.3`とWeston 13.0.0を組み合わせたWayland環境では、枠をドラッグしてマウスボタンを離すと、途中の大きさに戻ることがあります。[boxrigの端末ガイド](https://github.com/kekyo/boxrig/blob/0.19.0/docs/ja/boxrig_term.md#フォントと表示を変える)
 
 `ambiguous_width`は`narrow`で1列、`wide`で2列、`font`でフォント依存になります。組み込み既定値は`narrow`です。
 幅の決め方を変更した後は、保存して端末を開き直してください。
@@ -233,7 +247,10 @@ carrier_detect=ignore
 ```ini
 [transfer]
 text_send_follow_return_code=true
+text_send_bytes_per_second=2048
 ```
+
+`text_send_bytes_per_second`は、文字コード変換後の1秒あたりの送信バイト数です。テキストファイル送信とペーストの既定値は2,048 B/sです。接続や継承元で速度を指定すると、その値を使います。
 
 `true`ではテキスト送信・ペースト・マクロ送信の改行を`return_code`に合わせます。`auto`の場合はCRです。
 `false`では元のCR・LF・CRLFを保持します。組み込み既定値は`true`です。

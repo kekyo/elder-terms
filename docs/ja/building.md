@@ -11,12 +11,12 @@ WebDAVにはHTTP/HTTPSと非同期DNSを有効にしたlibcurl 7.88.1以降、�
 FTPクライアントには、FTPと非同期DNSを有効にした[libcurl](https://curl.se/libcurl/) 7.88.1以降が必要です。FTPSには[TLSを有効にしたlibcurl](https://curl.se/libcurl/c/libcurl-tutorial.html)が必要です。Debian／Ubuntuの配布パッケージはOpenSSL版libcurlを使用し、既定の信頼ストアのために `ca-certificates` に依存します。ソースからビルドする場合はOpenSSLのヘッダーとライブラリも必要です。証明書確認ではlibcurlと同じバージョンのOpenSSLが必要で、接続前にアプリケーションが確認します。
 
 UbuntuまたはDebianでビルドする場合は、C++20対応コンパイラ、Meson、Ninja、gettextと、使用するライブラリの開発パッケージをインストールします。
-描画にはGTK3 3.24以降、Pango 1.50以降、Cairo 1.18以降、IBus 1.5.29以降、Wayland client 1.22以降が必要です。[boxrigのビルド要件](https://github.com/kekyo/boxrig/blob/0.15.0/docs/ja/building.md)も参照してください。
+描画にはGTK3 3.24以降、Pango 1.50以降、Cairo 1.18以降、IBus 1.5.29以降、Wayland client 1.22以降が必要です。[boxrigのビルド要件](https://github.com/kekyo/boxrig/blob/0.19.0/docs/ja/building.md)も参照してください。
 
 ```bash
 sudo apt update
 sudo apt install build-essential git meson ninja-build pkg-config gettext imagemagick libgdk-pixbuf2.0-bin librsvg2-common \
-  libglib2.0-dev libgtk-3-dev libgdk-pixbuf-2.0-dev libcanberra-dev libx11-dev libxfixes-dev \
+  libglib2.0-dev libgtk-3-dev libgdk-pixbuf-2.0-dev libcanberra-dev libx11-dev libxext-dev libxtst-dev libxfixes-dev \
   libxkbcommon-dev liburing-dev libudev-dev libsystemd-dev libssh-dev libnfs-dev libcurl4-openssl-dev \
   libcairo2-dev libpango1.0-dev libfontconfig1-dev libepoxy-dev libibus-1.0-dev \
   libwayland-dev libgl-dev libegl-dev libssl-dev libxml2-dev libtasn1-6-dev libtasn1-bin doxygen patch ca-certificates xz-utils xdg-utils
@@ -48,7 +48,7 @@ cd elder-terms
 git submodule update --init --recursive
 ```
 
-boxrigは同梱サブモジュールの0.15.0を使い、ヘッダーと共有ライブラリーを同じソースから構築します。この一式をSDKと呼び、報告するバージョンの取得にはバージョン管理ツールのscrew-upを使う構成です。
+boxrigは同梱サブモジュールの0.19.0を使い、ヘッダーと共有ライブラリーを同じソースから構築します。この一式をSDKと呼び、報告するバージョンの取得にはバージョン管理ツールのscrew-upを使う構成です。
 配布ビルド用の生成済みツールには、そのバージョン情報も含まれます。これを使うターゲット側のSDK構築では、npmやGitによるバージョンの再計算は不要です。
 
 npm依存パッケージを取得して、全ワークスペースをビルドします。
@@ -70,6 +70,7 @@ npm run build
 npm run dev
 ```
 
+ドラッグアンドドロップの試験には、GNOME Files（`nautilus`）、`gjs`、`xdotool`を使用します。
 テストは次のコマンドで実行してください。UIテストを含むため、完了まで時間がかかります。
 
 ```bash
