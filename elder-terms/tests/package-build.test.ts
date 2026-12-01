@@ -209,7 +209,6 @@ Description: GTK terminal for serial, TELNET, local shell, SSH, SFTP, and FTP co
     'libpng-LICENSE',
     'zlib-LICENSE',
     'Unicode-LICENSE.txt',
-    'WHATWG-Encoding-LICENSE',
     'Wayland-protocols-NOTICES.md',
   ]) {
     textFiles.set(
@@ -1342,7 +1341,6 @@ exit 1
         'libpng-LICENSE',
         'zlib-LICENSE',
         'Unicode-LICENSE.txt',
-        'WHATWG-Encoding-LICENSE',
         'Wayland-protocols-NOTICES.md',
       ].map((name) => `usr/share/doc/elder-terms/licenses/boxrig/${name}`),
       'usr/share/doc/elder-terms/licenses/jemalloc/COPYING',

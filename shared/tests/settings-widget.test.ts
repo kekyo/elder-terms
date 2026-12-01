@@ -2371,11 +2371,18 @@ describe.concurrent('shared settings widget', () => {
               'entry'
             );
             const alignmentNames = await comboOptionNames(app, alignId);
-            expect(alignmentNames.slice(1)).toEqual(['Top', 'Bottom']);
+            expect(alignmentNames.slice(1)).toEqual(['Auto', 'Top', 'Bottom']);
             expect(alignmentNames[0]).toContain(
-              mode === 'global' ? 'Bottom' : 'Top'
+              mode === 'global' ? 'Auto' : 'Top'
             );
-            await align.selectChildAt(2);
+            await align.selectChildAt(1);
+            await save.click();
+            await waitForResult(async () =>
+              expect(await readFile(path, 'utf8')).toContain(
+                'grid_vertical_alignment=auto'
+              )
+            );
+            await align.selectChildAt(3);
             await padding.setText('4');
             for (const [index, value] of [
               [2, 'preserve-window'],

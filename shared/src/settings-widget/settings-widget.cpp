@@ -3529,10 +3529,11 @@ static void sync_widgets_from_draft(SettingsWidgetState *state, bool preserve_in
   }
   if (state->terminal_grid_alignment_combo) {
     const auto key = terminal_grid_vertical_alignment_setting_key();
-    const auto fallback = std::get<std::string>(setting_fallback_value(state->draft_store, key, std::string("bottom")));
+    const auto fallback = std::get<std::string>(setting_fallback_value(state->draft_store, key, std::string("auto")));
+    std::vector<ComboOption> options;
+    for (const auto *mode : {"auto", "top", "bottom"}) options.push_back({mode, setting_choice_label(key, mode)});
     populate_inheritable_combo(state->terminal_grid_alignment_combo, state->draft_store, key,
-        setting_choice_label(key, fallback), {{"top", setting_choice_label(key, "top")}, {"bottom", setting_choice_label(key, "bottom")}},
-        setting_string_value_or_default(state->draft_store, key, "bottom"));
+        setting_choice_label(key, fallback), options, setting_string_value_or_default(state->draft_store, key, "auto"));
   }
   if (state->terminal_scrollback_compression_combo) {
     const auto key = terminal_scrollback_compression_setting_key();

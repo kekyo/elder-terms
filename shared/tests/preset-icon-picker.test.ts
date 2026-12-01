@@ -11,6 +11,61 @@ import { expect, it } from 'vitest';
 import { waitForResult } from 'gestament/testing';
 import { expectElementKind, runSharedGtkTest } from './test-helpers.ts';
 
+it('keeps the icon panels beside the scrollbar when filtering and scrolling', async (context) => {
+  await runSharedGtkTest(context, [], async ({ app, directory }) => {
+    await expectElementKind(
+      await app.getById('settings_general_icon_choose'),
+      'button'
+    ).click();
+    const search = expectElementKind(
+      await app.getById('settings_general_icon_search'),
+      'entry'
+    );
+    const glyphs = expectElementKind(
+      await app.getById('settings_general_icon_grid_glyphs_poly'),
+      'container'
+    );
+    const scrollbar = expectElementKind(
+      await app.getById('settings_general_icon_scrollbar'),
+      'scrollbar'
+    );
+    const allGlyphs = await glyphs.getChildCount();
+    await search.setText('globe');
+    await waitForResult(async () => {
+      const matches = await glyphs.getChildCount();
+      expect(matches).toBeGreaterThan(0);
+      expect(matches).toBeLessThan(allGlyphs);
+    });
+    const track = (await scrollbar.capture()).bounds;
+    const panel = (await glyphs.capture()).bounds;
+    expect(panel.x + panel.width).toBeLessThanOrEqual(track.x);
+    const popup = await app.getById('settings_general_icon_picker');
+    await writeFile(
+      join(directory, 'globe.png'),
+      (await popup.capture()).image
+    );
+
+    await search.setText('');
+    await waitForResult(async () =>
+      expect(await glyphs.getChildCount()).toBe(allGlyphs)
+    );
+    const x = track.x + Math.floor(track.width / 2);
+    await app.input.moveMouseTo(x, track.y + 5);
+    await app.input.setMouseButton('left', true);
+    await app.input.moveMouseTo(x, track.y + track.height - 2);
+    await app.input.setMouseButton('left', false);
+    await waitForResult(async () =>
+      expect(await scrollbar.value()).toBeGreaterThan(0)
+    );
+    const heading = await app.getById('settings_general_icon_current_group');
+    await waitForResult(async () =>
+      expect((await heading.info()).states).toContain('showing')
+    );
+    const sticky = (await heading.capture()).bounds;
+    expect(sticky.x + sticky.width).toBeLessThanOrEqual(track.x);
+  });
+});
+
 it('searches all groups and selects black and white icons independently', async (context) => {
   const temporary = await mkdtemp(join(tmpdir(), 'elder-icon-search-'));
   const configuration = join(temporary, 'connection.ini');
