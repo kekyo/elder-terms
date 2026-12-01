@@ -204,6 +204,10 @@ if find_program('kwin_x11', required: false).found()
     timeout: 45, env: ['G_DEBUG=fatal-criticals', 'NO_AT_BRIDGE=1'])
 endif
 if find_program('weston', required: false).found() and find_program('xdotool', required: false).found() and find_program('import', required: false).found()
+  test('terminal-grid-drag-wayland', find_program('xvfb-run'),
+    args: ['-a', '-s', '-screen 0 1600x1000x24', 'dbus-run-session', '--', 'node',
+      meson.current_source_dir() / 'tests/terminal-grid-wayland.mts', elder_terms_terminal],
+    timeout: 90, is_parallel: false)
   foreach mode : ['regular', 'compact']
     test('terminal-tab-docking-wayland-' + mode, find_program('node'),
       args: [meson.current_source_dir() / 'tests/terminal-docking-wayland.mjs', elder_terms_terminal, mode],

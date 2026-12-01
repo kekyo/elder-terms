@@ -12,6 +12,7 @@
 namespace elder_terms {
 
 static constexpr const char *border_edge_key = "connection-resize-edge";
+static constexpr const char *prepare_resize_key = "connection-prepare-resize";
 static constexpr const char *resize_border_css =
     // GTK uses decoration margins for invisible resize grips. Keep the theme's
     // painted outline and shadow, but receive drags on the visible frame.
@@ -115,6 +116,14 @@ static std::optional<GdkWindowEdge> header_edge(GtkWidget *window, GtkWidget *bo
   return allowed_edge(header, edge, corner);
 }
 
+static void prepare_resize(GtkWidget *window) {
+  auto *border = g_object_get_data(G_OBJECT(window), "connection-start-border");
+  if (border) {
+    auto *prepare = static_cast<std::function<void()> *>(g_object_get_data(G_OBJECT(border), prepare_resize_key));
+    if (prepare) (*prepare)();
+  }
+}
+
 bool begin_window_header_resize(GtkWidget *window, GdkEventButton *button) {
   if (button->type != GDK_BUTTON_PRESS || button->button != GDK_BUTTON_PRIMARY) return false;
   auto *border = GTK_WIDGET(g_object_get_data(G_OBJECT(window), "connection-start-border"));
@@ -124,6 +133,7 @@ bool begin_window_header_resize(GtkWidget *window, GdkEventButton *button) {
   gdk_window_get_origin(native, &x, &y);
   const auto edge = header_edge(window, border, button->x_root - x, button->y_root - y);
   if (!edge) return false;
+  prepare_resize(window);
   gdk_window_begin_resize_drag_for_device(native, *edge, gdk_event_get_device(reinterpret_cast<GdkEvent *>(button)),
       button->button, static_cast<int>(button->x_root), static_cast<int>(button->y_root), button->time);
   return true;
@@ -132,6 +142,11 @@ bool begin_window_header_resize(GtkWidget *window, GdkEventButton *button) {
 static void install_header_resize(GtkWidget *window) {
   // GtkWindow offers WM events here before dispatching its own titlebar move gesture.
   g_signal_connect(window, "event", G_CALLBACK(+[](GtkWidget *widget, GdkEvent *event, gpointer) -> gboolean {
+    // GTK owns the input-only resize handles in the decoration margins when
+    // a page hides its colored borders. GTK processes this press next.
+    if (event->type == GDK_BUTTON_PRESS && event->button.button == GDK_BUTTON_PRIMARY &&
+        gtk_get_event_widget(event) == widget && gdk_window_is_input_only(event->any.window))
+      prepare_resize(widget);
     return event->type == GDK_BUTTON_PRESS && begin_window_header_resize(widget, &event->button);
   }), nullptr);
   auto *motion = gtk_event_controller_motion_new(window);
@@ -163,7 +178,10 @@ static void update_resize_margin(GtkWidget *border, GParamSpec *, gpointer) {
 }
 
 void install_window_resize_borders(GtkWindow *window, GtkWidget *start,
-                                   GtkWidget *end, GtkWidget *bottom) {
+                                   GtkWidget *end, GtkWidget *bottom, std::function<void()> prepare) {
+  if (prepare)
+    g_object_set_data_full(G_OBJECT(start), prepare_resize_key, new std::function<void()>(std::move(prepare)),
+        +[](gpointer data) { delete static_cast<std::function<void()> *>(data); });
   if (g_object_get_data(G_OBJECT(window), "connection-start-border") == start) return;
   g_object_set_data_full(G_OBJECT(window), "connection-start-border", g_object_ref(start), g_object_unref);
   g_object_set_data_full(G_OBJECT(window), "connection-bottom-widget", g_object_ref(bottom), g_object_unref);
@@ -196,7 +214,9 @@ void install_window_resize_borders(GtkWindow *window, GtkWidget *start,
       if (event->type != GDK_BUTTON_PRESS || event->button != GDK_BUTTON_PRIMARY) return FALSE;
       const auto edge = resize_edge(widget, event->x, event->y);
       if (!edge) return FALSE;
-      gtk_window_begin_resize_drag(GTK_WINDOW(gtk_widget_get_toplevel(widget)), *edge,
+      auto *window = gtk_widget_get_toplevel(widget);
+      prepare_resize(window);
+      gtk_window_begin_resize_drag(GTK_WINDOW(window), *edge,
           event->button, static_cast<int>(event->x_root), static_cast<int>(event->y_root), event->time);
       return TRUE;
     }), nullptr);

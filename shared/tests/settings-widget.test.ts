@@ -2371,7 +2371,7 @@ describe.concurrent('shared settings widget', () => {
               'entry'
             );
             const alignmentNames = await comboOptionNames(app, alignId);
-            expect(alignmentNames.slice(1)).toEqual(['Auto', 'Top', 'Bottom']);
+            expect(alignmentNames.slice(1)).toEqual(['Auto', 'Top']);
             expect(alignmentNames[0]).toContain(
               mode === 'global' ? 'Auto' : 'Top'
             );
@@ -2382,7 +2382,7 @@ describe.concurrent('shared settings widget', () => {
                 'grid_vertical_alignment=auto'
               )
             );
-            await align.selectChildAt(3);
+            await align.selectChildAt(2);
             await padding.setText('4');
             for (const [index, value] of [
               [2, 'preserve-window'],
@@ -2398,7 +2398,7 @@ describe.concurrent('shared settings widget', () => {
             }
             const stored = await readFile(path, 'utf8');
             expect(stored).toContain('padding_dip=4');
-            expect(stored).toContain('grid_vertical_alignment=bottom');
+            expect(stored).toContain('grid_vertical_alignment=top');
             await combo.selectChildAt(0);
             await align.selectChildAt(0);
             await padding.setText('');

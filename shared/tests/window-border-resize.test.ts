@@ -128,6 +128,24 @@ for (const application of ['terminal', 'file-transfer']) {
           );
           await window.moveTo(180 * scale, 100 * scale);
           await window.activate();
+          let horizontalDrag = 24;
+          let verticalDrag = 24;
+          if (application === 'terminal') {
+            const state = expectElementKind(
+              await app.getById('fixture_terminal_state_label'),
+              'label'
+            );
+            const metrics = await waitForResult(async () => {
+              const cell = /cell=(\d+)x(\d+)/.exec(await state.text());
+              if (!cell || !Number(cell[1]) || !Number(cell[2]))
+                throw new Error('Waiting for cell metrics');
+              return cell;
+            });
+            // GTK uses whole logical pixels. At scale 2, a cell with an odd
+            // physical height needs a two-row step before a drag can move.
+            horizontalDrag = Math.max(horizontalDrag, Number(metrics[1]));
+            verticalDrag = Math.max(verticalDrag, Number(metrics[2]));
+          }
           const prefix = application === 'terminal' ? '' : 'file_transfer_';
           if (composited) {
             const probe = join(directory, 'x11-resize-events');
@@ -207,7 +225,10 @@ for (const application of ['terminal', 'file-transfer']) {
                 );
                 let motion = 0;
                 await waitForResult(async () => {
-                  const delta = (24 + (motion++ % 2)) * scale;
+                  const delta =
+                    ((vertical ? verticalDrag : horizontalDrag) +
+                      (motion++ % 2)) *
+                    scale;
                   await app.input.moveMouseTo(
                     x + horizontal * delta,
                     y + vertical * delta
@@ -305,7 +326,8 @@ for (const application of ['terminal', 'file-transfer']) {
               await evidence.log('Border drag', { side, offset, bounds, x, y });
               await app.input.moveMouseTo(x, y);
               await app.input.setMouseButton('left', true);
-              const distance = (offset % 2 === 0 ? 24 : -24) * scale;
+              const step = vertical ? horizontalDrag : verticalDrag;
+              const distance = (offset % 2 === 0 ? step : -step) * scale;
               await app.input.moveMouseTo(
                 x + (vertical ? distance : 0),
                 y + (vertical ? 0 : distance)
@@ -356,7 +378,8 @@ for (const application of ['terminal', 'file-transfer']) {
               try {
                 let motion = 0;
                 await waitForResult(async () => {
-                  const distance = 24 + (motion++ % 2);
+                  const distance =
+                    Math.max(horizontalDrag, verticalDrag) + (motion++ % 2);
                   await app.input.moveMouseTo(
                     x + (side === 'start' ? -distance : distance),
                     y + distance

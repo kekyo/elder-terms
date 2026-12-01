@@ -276,11 +276,10 @@ ELDER_TERMS_API SettingKey terminal_padding_dip_setting_key();
 /** @param store Layered settings. @returns Inset on each edge in logical pixels. */
 ELDER_TERMS_API unsigned int terminal_padding_dip(const SettingsStore &store);
 
-/** Vertical placement of whole rows within the terminal's padded area. */
+/** Vertical placement of rows within the terminal's padded area. */
 enum class TerminalGridVerticalAlignment {
-  automatic, /**< Align to the top while the output fits, then to the bottom on overflow. */
-  top,       /**< Leave unused height below the grid. */
-  bottom,    /**< Leave unused height above the grid. */
+  automatic, /**< Align to the top while output fits. On overflow, show the last row at the bottom and any preceding history at the top. */
+  top,       /**< Show complete rows from the top and leave unused height below them. */
 };
 
 /** @returns Key for the vertical position of the terminal grid. */

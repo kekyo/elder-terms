@@ -336,6 +336,15 @@ extern "C" int __wrap_main(int argc, char **argv) {
     assert(pixel(row, x, height / 2) == idle_red);
   }
   assert(pixel(selected, 4, height / 2) == blue);
+  // Cross directly between the close buttons, without passing over either caption.
+  const int close_x = gtk_widget_get_allocated_width(row) - 12;
+  point_at(selected, close_x, height / 2);
+  assert(pixel(selected, 15, 5) != blue);
+  point_at(row, close_x, height / 2);
+  assert(pixel(selected, 15, 5) == blue);
+  assert(pixel(row, 15, 3) == 0x732a28);
+  point_at(second->root_box, 250, 150);
+  assert(pixel(row, 15, 3) == idle_red);
   select_terminal_tab(a);
   paint(row);
   assert(pixel(row, 15, 3) == selected_red);

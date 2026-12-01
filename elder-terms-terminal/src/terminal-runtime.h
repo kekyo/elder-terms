@@ -64,6 +64,10 @@ TerminalRuntime *create_terminal_runtime(GtkWindow *window, GtkBox *content, Gtk
 
 /** Binds size and window-state notifications to the current tray. */
 void terminal_runtime_set_window(TerminalRuntime *runtime, GtkWindow *window, GtkBox *content, bool selected);
+/** Restores the selected terminal's cell increments when a native frame drag begins.
+ * @param runtime The terminal providing the window's active grid.
+ */
+void terminal_runtime_prepare_resize(TerminalRuntime *runtime);
 
 /** Borrows the communication owner for a negotiated handoff on its dispatcher. */
 TerminalConnection *terminal_runtime_connection(TerminalRuntime *runtime);

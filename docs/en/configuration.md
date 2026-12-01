@@ -141,10 +141,12 @@ You can still edit the text size, rows, or columns directly and resize the windo
 When the window size is constrained, such as when maximized or full screen, both modes fit the row and column counts to the actual display area.
 
 In Terminal Appearance, Terminal padding sets the inset between each edge and the cells. It defaults to 2 device-independent pixels (DIPs).
-Vertical grid alignment defaults to Auto (`auto`). Rows align to the top while the output fits and to the bottom when a newline or wrapped line causes overflow. Resizing the window recalculates the alignment.
-Choose `top` or `bottom` to keep the grid at one edge. Any space smaller than a row stays below a top-aligned grid or above a bottom-aligned grid. Extra width stays on the right.
 
-For example, an inset of 4 DIP and 7 DIP of excess height give an 11 DIP top margin and a 4 DIP bottom margin with bottom alignment. Both zoom modes use this placement, including in maximized and tiled windows.
+Drag the edge of a normal window to resize it in whole-cell steps. After a zoom that keeps the window size, the next drag uses the new cell size. For example, at 2× display scale, a row with an odd height in physical pixels gives a two-row vertical step. Maximized, full-screen, and tiled windows use the size assigned by the desktop. [boxrig GTK3 window sizing](https://github.com/kekyo/boxrig/blob/0.19.0/include/boxrig/gtk3/terminal_widget.h#L263-L275)
+
+Vertical grid alignment defaults to Auto (`auto`). Output starts at the top while it fits. On overflow, the last row aligns with the bottom edge. For example, if the terminal contains 24 rows of output and the available height is one pixel short of 24 rows, only the top pixel of the first row is clipped. Top (`top`) shows 23 complete rows from the top and leaves space below them. Both modes report 23 rows to the connection. Only complete columns are visible, with any extra width left on the right.
+
+On Ubuntu 24.04 with GTK3 package `3.24.41-4ubuntu1.3` and Weston 13.0.0, a Wayland window can return to an earlier drag size when you release the mouse button. [boxrig terminal guide](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/boxrig_term.md#change-fonts-and-appearance)
 
 For `ambiguous_width`, `narrow` means one column, `wide` means two, and `font` means font dependent. The built-in default is `narrow`.
 Save and reopen the terminal after changing the width policy.

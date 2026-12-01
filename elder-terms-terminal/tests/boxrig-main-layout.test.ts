@@ -50,7 +50,7 @@ process.stdout.write('\\x1b[?25l\\x1b[2J\\x1b[H\\x1b[38;2;255;0;255mZOOM-STABLE'
           );
           await writeFile(
             configPath,
-            `[general]\nauto_close=false\n[terminal]\nwidth=80\nheight=18\nfont_size_dip=14.5\nfont_zoom_mode=${mode}\npadding_dip=${padding}\ngrid_vertical_alignment=bottom\nscrollback_lines=1234\n[local]\ncommand_line=${process.execPath} ${peerPath} ${sizesPath} ${inputPath}\n`,
+            `[general]\nauto_close=false\n[terminal]\nwidth=80\nheight=18\nfont_size_dip=14.5\nfont_zoom_mode=${mode}\npadding_dip=${padding}\nscrollback_lines=1234\n[local]\ncommand_line=${process.execPath} ${peerPath} ${sizesPath} ${inputPath}\n`,
             'utf8'
           );
           await runGtkTest(
@@ -356,7 +356,7 @@ for (const backend of ['cairo', 'opengl']) {
           const placement =
             mode === 'preserve-window'
               ? ''
-              : 'padding_dip=4\ngrid_vertical_alignment=bottom\n';
+              : 'padding_dip=4\ngrid_vertical_alignment=top\n';
           await writeFile(
             peer,
             `import { appendFileSync } from 'node:fs';
@@ -439,9 +439,12 @@ process.stdout.write('\\x1b[?25l\\x1b[?1000h\\x1b[?1006h' + marker('213;45;41'))
                   expect(rgb(left, y - 1)).not.toEqual(color);
                   return { x: left + 1, y };
                 });
-              await gridOrigin(mode === 'preserve-grid', [213, 45, 41]);
+              await gridOrigin(false, [213, 45, 41]);
               await app.input.pressKey('f');
-              const top = await gridOrigin(true, [41, 45, 213]);
+              const top = await gridOrigin(
+                mode === 'preserve-window',
+                [41, 45, 213]
+              );
               for (const y of [top.y - 1, top.y + 1]) {
                 // Keep the two presses outside the GTK double-click distance.
                 await app.input.moveMouseTo(y < top.y ? top.x + 110 : top.x, y);

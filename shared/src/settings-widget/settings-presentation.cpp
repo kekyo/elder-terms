@@ -278,7 +278,6 @@ static constexpr std::array setting_choices{
     SettingChoiceEntry{"terminal", "cursor_shape", "block", N_("Full box")},
     SettingChoiceEntry{"terminal", "grid_vertical_alignment", "auto", N_("Auto")},
     SettingChoiceEntry{"terminal", "grid_vertical_alignment", "top", N_("Top")},
-    SettingChoiceEntry{"terminal", "grid_vertical_alignment", "bottom", N_("Bottom")},
     SettingChoiceEntry{"terminal", "scrollback_compression", "none", N_("Uncompressed")},
     SettingChoiceEntry{"terminal", "scrollback_compression", "packed", N_("Custom compression")},
     SettingChoiceEntry{"terminal", "scrollback_compression", "deflate", N_("DEFLATE (level 1)")},

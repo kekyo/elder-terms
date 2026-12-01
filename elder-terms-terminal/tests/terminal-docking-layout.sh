@@ -26,7 +26,8 @@ wait_until() {
 }
 for tab in First Second; do
   color='#A51D2D'
-  if [[ $tab == Second ]]; then color='#2D6AA5'; fi
+  font=12
+  if [[ $tab == Second ]]; then color='#2D6AA5'; font=14; fi
   compact=false
   if [[ ${ELDER_TERMS_LAYOUT_COMPACT:-} == 1 ]]; then compact=true; fi
   cat >"$scratch/$tab.ini" <<CONFIG
@@ -43,6 +44,7 @@ command_line=/bin/sh
 [terminal]
 width=60
 height=20
+font_size_dip=$font
 CONFIG
   "$binary" -c "$scratch/$tab.ini" >"$scratch/$tab.log" 2>&1 & pids+=($!)
 done
@@ -51,6 +53,14 @@ wait_until window First
 wait_until window Second
 first=$(window First)
 second=$(window Second)
+increments() { xprop -id "$1" WM_NORMAL_HINTS | sed -n 's/^.*resize increment: //p'; }
+distinct_grids() {
+  first_grid=$(increments "$first")
+  second_grid=$(increments "$second")
+  [[ -n $first_grid && -n $second_grid && $first_grid != "$second_grid" ]]
+}
+wait_until distinct_grids
+uses_grid() { [[ $(increments "$1") == "$2" ]]; }
 xdotool windowmove --sync "$first" 40 100 windowmove --sync "$second" 980 100
 content_origin() {
   local x y left right top bottom
@@ -95,7 +105,9 @@ wait_until is_pixel 260 250 'srgb(250,250,250)'
 if [[ $initial_terminal == 'srgb(250,250,250)' ]]; then exit 1; fi
 xdotool mousemove "$((fx+50))" "$((fy+69))" click 1
 wait_until is_pixel 7 250 'srgb(165,29,45)'
+wait_until uses_grid "$first" "$first_grid"
 xdotool mousemove "$((fx+50))" "$((fy+107))" click 1
+wait_until uses_grid "$first" "$second_grid"
 # Count the uninterrupted dark terminal canvas at a row without shell text.
 terminal_span() {
   xwd -silent -id "$1" | convert xwd:- -crop 0x1+0+250 +repage -depth 8 rgb:- |
@@ -111,6 +123,8 @@ split() {
   detached=$(window Second) && [[ -n $detached && $detached != "$first" ]]
 }
 wait_until split
+wait_until uses_grid "$first" "$first_grid"
+wait_until uses_grid "$detached" "$second_grid"
 wait_until is_not_pixel 50 250 'srgb(250,250,250)'
 wait_until is_pixel 7 250 'srgb(165,29,45)'
 after_span=$(terminal_span "$detached")

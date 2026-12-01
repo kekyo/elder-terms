@@ -254,8 +254,7 @@ bool apply_terminal_presentation(TerminalPresentation *presentation, const Setti
   auto *widget = terminal_runtime_widget(window->runtime);
   const auto display = terminal_display_settings(settings);
   const auto alignment = terminal_grid_vertical_alignment(settings);
-  const auto grid_alignment = alignment == TerminalGridVerticalAlignment::top ? BOXRIG_UI_GRID_TOP :
-      alignment == TerminalGridVerticalAlignment::bottom ? BOXRIG_UI_GRID_BOTTOM : BOXRIG_UI_GRID_AUTO;
+  const auto grid_alignment = alignment == TerminalGridVerticalAlignment::top ? BOXRIG_UI_GRID_TOP : BOXRIG_UI_GRID_AUTO;
   if (boxrig_gtk3_terminal_widget_set_grid_padding(widget, terminal_padding_dip(settings)) != BOXRIG_UI_OK ||
       boxrig_gtk3_terminal_widget_set_grid_alignment(widget, grid_alignment) != BOXRIG_UI_OK) return false;
   const auto vision = terminal_color_vision_settings(settings);

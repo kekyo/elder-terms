@@ -1257,9 +1257,6 @@ static void test_terminal_font_zoom_mode() {
       elder_terms::terminal_padding_dip(store) == 0 &&
       elder_terms::terminal_grid_vertical_alignment(store) == TerminalGridVerticalAlignment::top,
       "explicit zero padding and top alignment must override the defaults");
-  expect_true(set_explicit_setting_value(&store, align, std::string("bottom")) &&
-      elder_terms::terminal_grid_vertical_alignment(store) == TerminalGridVerticalAlignment::bottom,
-      "explicit bottom alignment must override the default");
   expect_true(set_explicit_setting_value(&store, align, std::string("auto")) &&
       elder_terms::terminal_grid_vertical_alignment(store) == TerminalGridVerticalAlignment::automatic,
       "automatic alignment must be selectable explicitly");
