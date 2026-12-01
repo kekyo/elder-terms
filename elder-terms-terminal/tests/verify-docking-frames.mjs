@@ -1,6 +1,7 @@
 // elder-terms: A terminal application, inspired by personal computing in the 1990s.
 // Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
 // Under MIT.
+// https://github.com/kekyo/elder-terms/
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -23,7 +24,10 @@ for (let frame = 0; frame < pixels.length / stride; ++frame) {
     if (solid(64 + 20, i)) bottom = i;
   }
   if (!initial) {
-    assert.ok(right > 8 && bottom > 8 && right < 63 && bottom < 63, 'window edges in the first frame');
+    assert.ok(
+      right > 8 && bottom > 8 && right < 63 && bottom < 63,
+      'window edges in the first frame'
+    );
     initial = [right, bottom];
   }
   assert.deepEqual([right, bottom], initial, 'window edges in frame ' + frame);
