@@ -193,13 +193,15 @@ You can group running local, SSH, Telnet, and serial terminals in the same windo
 
 On supported X11 desktops, drag a window by its title text, empty title bar, or connection icon. Release it inside another terminal window to add its tabs there. Releasing it elsewhere leaves the window at its new position. On Wayland and other desktops, drag the connection icon onto the other terminal.
 
-Click a row on the left to display its terminal on the right and give it keyboard focus. The list initially spans 220 logical pixels, and you can drag the splitter between the list and terminal to adjust its width.
+Click a row on the left to display its terminal on the right and give it keyboard focus. The list starts at 220 logical pixels wide when space permits. Drag the splitter between the list and terminal to adjust its width.
+
+The receiving window keeps its size and position when you dock terminals, switch tabs, or change the width of the list. Each terminal fits its rows and columns to the available space using its own font. Its “Vertical grid alignment” setting determines how rows appear when the height falls between cell boundaries. Only complete columns are visible. Dragging the window frame resizes it in steps of the selected terminal's cell size.
 
 “Allow terminal docking” on the Terminal tab is enabled by default. Turning it off prevents the window from joining other terminals or accepting them. If a window already has several tabs, turning it off for any tab applies this restriction to the whole window.
 
-Drag a row onto another terminal window to move just that session. Press `Ctrl+Shift+U` to detach the selected session. You can change this shortcut in the terminal settings. Dropping a row on the desktop also detaches it. On Wayland, use the shortcut when other terminal windows are open.
+Drag a row onto another terminal window to move just that session. Press `Ctrl+Shift+U` to detach the selected session. The terminal keeps the display area it had in the tab. You can change this shortcut in the terminal settings. Dropping a row on the desktop also detaches it. On Wayland, use the shortcut when other terminal windows are open.
 
-Hover over a row and click its close button to end that session. The list disappears when one session remains. Closing the window ends all the sessions it contains.
+Hover over a tab title or its close button to see a tooltip in that tab's colors. Click the close button to end that session. When one session remains, the list disappears and the terminal expands into the space it occupied. Closing the window ends all the sessions it contains.
 
 Each terminal keeps its running shell, network connection, or open serial port, along with its character encoding, including CP932. Clear any text selection and let file transfers running inside the terminal finish before moving it. A separate SFTP window stays connected during the move.
 
