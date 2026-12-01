@@ -6,6 +6,7 @@
 // elder-terms: A terminal application, inspired by personal computing in the 1990s.
 // Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
 // Under MIT.
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -35,6 +36,18 @@ const binary = resolve(process.argv[3]);
 const compact = process.argv[4] === 'compact';
 await withWaylandHarness(null, async (h) => {
   const processes = [];
+  let hostProtocol = '';
+  const windowGeometries = () => {
+    const surface = hostProtocol.match(
+      /(xdg_surface[@#]\d+)\.get_toplevel\(/
+    )?.[1];
+    return hostProtocol
+      .split('\n')
+      .filter(
+        (line) => surface && line.includes(surface + '.set_window_geometry(')
+      )
+      .map((line) => line.slice(line.indexOf('set_window_geometry(')).trim());
+  };
   const file = (name) => join(h.directory, name);
   const colors = {
     Alpha: [20, 109, 163],
@@ -72,15 +85,19 @@ await withWaylandHarness(null, async (h) => {
     await chmod(file(name + '.sh'), 0o700);
     await writeFile(
       file(name + '.ini'),
-      `[general]\nname=${name}\ntype=local\nbackground=#${rgb}\ncompact_mode=${compact}\n[local]\ncommand_line=${file(name + '.sh')}\n[terminal]\nwidth=44\nheight=12\n`
+      `[general]\nname=${name}\ntype=local\nbackground=#${rgb}\ncompact_mode=${compact}\n[local]\ncommand_line=${file(name + '.sh')}\n[terminal]\nwidth=${name === 'Alpha' ? 52 : 44}\nheight=${name === 'Alpha' ? 15 : 12}\nfont_size_dip=${name === 'Beta' ? 18 : 12}\n`
     );
     const child = spawn(binary, ['-c', file(name + '.ini')], {
       env: {
         ...h.env,
+        ...(name === 'Alpha' && { WAYLAND_DEBUG: 'client' }),
         XDG_CONFIG_HOME: file('config'),
         XDG_DATA_HOME: file('data'),
       },
-      stdio: 'ignore',
+      stdio: ['ignore', 'ignore', name === 'Alpha' ? 'pipe' : 'ignore'],
+    });
+    child.stderr?.on('data', (bytes) => {
+      hostProtocol += bytes.toString();
     });
     processes.push(child);
     return await ready(name);
@@ -104,13 +121,17 @@ await withWaylandHarness(null, async (h) => {
   };
   try {
     await mkdir(file('config'));
-    await start('Alpha');
-    let b = await start('Beta');
     const headerOffset = compact ? 16 : 24;
+    const alpha = await start('Alpha');
+    await h.drag(
+      { x: alpha.left + 110, y: alpha.top - headerOffset },
+      { x: 180, y: 110 }
+    );
+    let b = await start('Beta');
     const startingPosition = { left: b.left, top: b.top };
     await h.drag(
       { x: b.left + 110, y: b.top - headerOffset },
-      { x: b.left + 290, y: b.top + 64 }
+      { x: b.left < 700 ? 860 : 740, y: b.top < 200 ? 300 : 200 }
     );
     await h.waitUntil(async () => {
       const moved = await locate('Beta');
@@ -136,6 +157,8 @@ await withWaylandHarness(null, async (h) => {
     }, 'title whitespace moved the Wayland terminal window');
     b = await ready('Beta');
     const a = await ready('Alpha');
+    const initialGeometries = windowGeometries();
+    assert.ok(initialGeometries.length, 'Wayland geometry before docking');
     const inside = { x: a.left + 12, y: a.bottom - 8 };
     await h.drag(
       { x: b.left + 14, y: b.top - headerOffset },
@@ -157,6 +180,22 @@ await withWaylandHarness(null, async (h) => {
     await h.point(docked.left + 20, docked.top + 20);
     await h.run('xdotool', ['click', '1']);
     await input('Beta', 'docked');
+    for (const name of ['Alpha', 'Beta', 'Alpha', 'Beta']) {
+      await h.point(
+        docked.left - 100,
+        docked.top + (name === 'Alpha' ? 18 : 56)
+      );
+      await h.run('xdotool', ['click', '1']);
+      await ready(name);
+      await input(name, 'selected');
+    }
+    for (const geometry of windowGeometries().slice(initialGeometries.length)) {
+      assert.equal(
+        geometry,
+        initialGeometries.at(-1),
+        'host geometry during docking and tab switches'
+      );
+    }
     // The two rows occupy the sidebar directly to the left of the terminal.
     const from = { x: docked.left - 100, y: docked.top + 56 };
     const onRow = { x: from.x + 30, y: from.y };

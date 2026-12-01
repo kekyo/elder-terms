@@ -4,6 +4,7 @@
 
 #include "terminal-tabs.h"
 #include "terminal-tab-row.h"
+#include "terminal-runtime.h"
 #include "terminal-dock-bus.h"
 #include "titlebar-dock.h"
 #include "tab-tearoff.h"
@@ -37,6 +38,13 @@ struct TerminalTab {
 };
 static std::vector<TerminalTray *> trays;
 static bool external_peers = false;
+
+static void preserve_tray_size(TerminalTray *tray) {
+  // A window manager can round the host to the old grid as soon as a page
+  // or the sidebar changes, even between GTK allocations.
+  if (tray->active && tray->active->page->runtime)
+    terminal_runtime_defer_resize_hints(tray->active->page->runtime);
+}
 
 static bool allows_docking(const TerminalTray *tray) {
   return tray && !tray->tabs.empty() &&
@@ -182,12 +190,14 @@ static void refresh(TerminalTray *tray) {
 }
 void select_terminal_tab(TerminalTab *tab) {
   if (!tab || !tab->tray) return;
+  if (tab->tray->active != tab) preserve_tray_size(tab->tray);
   tab->tray->active = tab;
   refresh(tab->tray);
 }
 
 static void remove_page(TerminalTab *tab) {
   auto *tray = tab->tray;
+  preserve_tray_size(tray);
   if (tray->framed == tab) restore_frame(tray);
   const auto pos = std::find(tray->tabs.begin(), tray->tabs.end(), tab);
   const auto next = tray->tabs.erase(pos);
@@ -210,6 +220,7 @@ static void add_page(TerminalTray *tray, TerminalTab *tab) {
 
 static void move_pages(const std::vector<TerminalTab *> &pages, TerminalTab *active, TerminalTray *target) {
   std::vector<TerminalTray *> sources;
+  preserve_tray_size(target);
   for (auto *tab : pages) {
     if (std::find(sources.begin(), sources.end(), tab->tray) == sources.end()) sources.push_back(tab->tray);
     remove_page(tab);
@@ -306,9 +317,20 @@ static TerminalTray *make_tray(GtkWidget *window) {
   tray->splitter = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
   gtk_paned_set_position(GTK_PANED(tray->splitter), 220);
   gtk_paned_set_wide_handle(GTK_PANED(tray->splitter), TRUE);
+  g_signal_connect(tray->splitter, "event", G_CALLBACK(+[](GtkWidget *splitter, GdkEvent *event,
+      gpointer data) -> gboolean {
+    if ((event->type == GDK_BUTTON_PRESS || event->type == GDK_TOUCH_BEGIN) &&
+        gdk_event_get_window(event) == gtk_paned_get_handle_window(GTK_PANED(splitter)))
+      preserve_tray_size(static_cast<TerminalTray *>(data));
+    return FALSE;
+  }), tray);
+  g_signal_connect(tray->splitter, "move-handle", G_CALLBACK(+[](GtkPaned *, GtkScrollType,
+      gpointer data) -> gboolean {
+    preserve_tray_size(static_cast<TerminalTray *>(data));
+    return FALSE;
+  }), tray);
   tray->sidebar = gtk_scrolled_window_new(nullptr, nullptr);
   gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(tray->sidebar), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-  gtk_widget_set_size_request(tray->sidebar, 180, -1);
   gtk_widget_set_no_show_all(tray->sidebar, TRUE);
   tray->list = gtk_list_box_new();
   auto *list_style = gtk_widget_get_style_context(tray->list);
