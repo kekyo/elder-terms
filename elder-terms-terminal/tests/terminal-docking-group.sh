@@ -108,6 +108,7 @@ for row in 0 1 2 3; do
   send_to "$tab"
 done
 # Gamma remains selected while the Beta row is closed.
+group_bounds=$(xdotool getwindowgeometry --shell "$delta")
 close_row 2
 wait_until shell_gone Beta
 wait_until selected Gamma
@@ -121,6 +122,7 @@ wait_until shell_gone Delta
 wait_until selected Gamma
 send_to Gamma
 # A single remaining terminal has no tab list and closes with its window.
+[[ $(xdotool getwindowgeometry --shell "$delta") == "$group_bounds" ]]
 xdotool windowactivate --sync "$delta"
 width=$(xwininfo -id "$delta" | awk '/Width:/{print $2}')
 xdotool mousemove --window "$delta" "$((width-25))" 27 click 1

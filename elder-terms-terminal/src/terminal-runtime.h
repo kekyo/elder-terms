@@ -64,6 +64,14 @@ TerminalRuntime *create_terminal_runtime(GtkWindow *window, GtkBox *content, Gtk
 
 /** Binds size and window-state notifications to the current tray. */
 void terminal_runtime_set_window(TerminalRuntime *runtime, GtkWindow *window, GtkBox *content, bool selected);
+
+/**
+ * Releases the cell-size hints until the next manual frame drag.
+ * @param runtime The terminal whose viewport or host is about to change.
+ * @return The boxrig status from releasing the native hints.
+ */
+boxrig_ui_status terminal_runtime_defer_resize_hints(TerminalRuntime *runtime);
+
 /** Restores the selected terminal's cell increments when a native frame drag begins.
  * @param runtime The terminal providing the window's active grid.
  */

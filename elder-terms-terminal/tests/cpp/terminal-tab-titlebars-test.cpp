@@ -12,13 +12,15 @@
 
 using namespace elder_terms;
 
-static GtkWidget *descendant(GtkWidget *widget, GType type) {
-  if (G_TYPE_CHECK_INSTANCE_TYPE(widget, type)) return widget;
+static GtkWidget *descendant(GtkWidget *widget, GType type, const char *visible_text = nullptr) {
+  if (G_TYPE_CHECK_INSTANCE_TYPE(widget, type) && (!visible_text ||
+      (gtk_widget_get_mapped(widget) && g_strcmp0(gtk_label_get_text(GTK_LABEL(widget)), visible_text) == 0)))
+    return widget;
   if (!GTK_IS_CONTAINER(widget)) return nullptr;
   auto *children = gtk_container_get_children(GTK_CONTAINER(widget));
   GtkWidget *found = nullptr;
   for (auto *child = children; child && !found; child = child->next)
-    found = descendant(GTK_WIDGET(child->data), type);
+    found = descendant(GTK_WIDGET(child->data), type, visible_text);
   g_list_free(children);
   return found;
 }
@@ -58,6 +60,35 @@ static unsigned pixel(GtkWidget *widget, int x, int y) {
   const unsigned color = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
   g_object_unref(image);
   return color;
+}
+
+static GtkWidget *shown_tooltip(GtkWidget *widget, int x, const char *title) {
+  point_at(widget, x, gtk_widget_get_allocated_height(widget) / 2);
+  GtkWidget *label = nullptr;
+  const auto deadline = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
+  while (!label && g_get_monotonic_time() < deadline) {
+    paint(widget);
+    auto *windows = gtk_window_list_toplevels();
+    for (auto *it = windows; it && !label; it = it->next)
+      if (gtk_window_get_type_hint(GTK_WINDOW(it->data)) == GDK_WINDOW_TYPE_HINT_TOOLTIP)
+        label = descendant(GTK_WIDGET(it->data), GTK_TYPE_LABEL, title);
+    g_list_free(windows);
+  }
+  if (!label) std::fprintf(stderr, "Tooltip did not show '%s'\n", title);
+  assert(label);
+  paint(label);
+  return label;
+}
+
+static void check_tab_tooltip(GtkWidget *row, int x, const char *title) {
+  auto *label = shown_tooltip(row, x, title);
+  const auto background = pixel(row, 15, 3);
+  assert(pixel(label, 0, 0) == background);
+  assert(pixel(label, -3, gtk_widget_get_allocated_height(label) / 2) == background);
+  GdkRGBA ink{}, row_ink{};
+  gtk_style_context_get_color(gtk_widget_get_style_context(row), gtk_widget_get_state_flags(row), &row_ink);
+  gtk_style_context_get_color(gtk_widget_get_style_context(label), gtk_widget_get_state_flags(label), &ink);
+  assert(gdk_rgba_equal(&ink, &row_ink));
 }
 
 static void check_sidebar_padding(GtkWidget *list, GtkWidget *row) {
@@ -300,7 +331,7 @@ extern "C" int __wrap_main(int argc, char **argv) {
   auto second = load_main_window(TerminalAmbiguousWidth::narrow);
   assert(first && second);
   set_main_window_colors(&*first, {RgbColor{0x7a, 0x22, 0x22}, {}});
-  set_main_window_colors(&*second, {RgbColor{0x22, 0x44, 0x8a}, {}});
+  set_main_window_colors(&*second, {RgbColor{0x22, 0x44, 0x8a}, RgbColor{0x2a, 0x12, 0x48}});
   auto *a = tab_for(*first, "First");
   auto *b = tab_for(*second, "Second");
   assert(dock_terminal_tabs({b}, b, a));
@@ -338,6 +369,15 @@ extern "C" int __wrap_main(int argc, char **argv) {
   assert(pixel(selected, 4, height / 2) == blue);
   // Cross directly between the close buttons, without passing over either caption.
   const int close_x = gtk_widget_get_allocated_width(row) - 12;
+  auto *menu = second->application_menu_button;
+  auto *menu_tip = gtk_widget_get_tooltip_text(menu);
+  const int center = gtk_widget_get_allocated_width(menu) / 2;
+  const auto menu_color = pixel(shown_tooltip(menu, center, menu_tip), 0, 0);
+  check_tab_tooltip(row, 65, "Current session title");
+  check_tab_tooltip(selected, 65, gtk_label_get_text(GTK_LABEL(second->header_title_label)));
+  check_tab_tooltip(row, close_x, g_dgettext("elder-terms", "Close"));
+  assert(pixel(shown_tooltip(menu, center, menu_tip), 0, 0) == menu_color);
+  g_free(menu_tip);
   point_at(selected, close_x, height / 2);
   assert(pixel(selected, 15, 5) != blue);
   point_at(row, close_x, height / 2);
@@ -382,6 +422,8 @@ extern "C" int __wrap_main(int argc, char **argv) {
   set_main_window_colors(&*first, {});
   paint(row);
   assert(pixel(row, 15, 3) == 0xd4d4d4);
+  check_tab_tooltip(row, 65, boundary.c_str());
+  point_at(second->root_box, 250, 150);
   gtk_style_context_remove_provider(gtk_widget_get_style_context(first->header_bar), GTK_STYLE_PROVIDER(theme));
   g_object_unref(theme);
   set_main_window_colors(&*first, {RgbColor{0x7a, 0x22, 0x22}, {}});

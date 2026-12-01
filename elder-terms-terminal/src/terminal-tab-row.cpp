@@ -14,9 +14,11 @@ namespace elder_terms {
 
 struct TabPalette {
   MainWindow &page;
+  GtkWidget *close;
+  GtkWidget *tooltip_label = GTK_WIDGET(g_object_ref_sink(gtk_label_new(nullptr)));
   GtkCssProvider *provider = gtk_css_provider_new();
   int last_color = -1;
-  ~TabPalette() { g_object_unref(provider); }
+  ~TabPalette() { g_object_unref(tooltip_label); g_object_unref(provider); }
 };
 
 static int packed(RgbColor color) {
@@ -36,7 +38,8 @@ static void update_palette(GtkWidget *row) {
   auto *css = g_strdup_printf(
       "row.terminal-tab { background-color:#%06x; color:#%06x; }"
       "row.terminal-tab:selected { background-color:#%06x; color:#%06x; }"
-      "row.terminal-tab.pointer-hover { background-color:#%06x; color:#%06x; }",
+      "row.terminal-tab.pointer-hover, tooltip.background, tooltip.background * "
+      "{ background-color:#%06x; color:#%06x; }",
       packed(idle), packed(contrasting_foreground(idle)),
       packed(selected), packed(contrasting_foreground(selected)),
       packed(hover), packed(contrasting_foreground(hover)));
@@ -60,6 +63,37 @@ static void set_tab_hover(GtkWidget *button, bool hovered) {
   gtk_widget_get_preferred_width(button, nullptr, &width);
   auto *pick = gtk_bin_get_child(GTK_BIN(line));
   gtk_widget_set_margin_end(gtk_bin_get_child(GTK_BIN(pick)), hovered ? width : 0);
+}
+
+static void bind_tab_tooltips(GtkWidget *pick, TabPalette *palette) {
+  auto *label = palette->tooltip_label;
+  gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
+  gtk_label_set_max_width_chars(GTK_LABEL(label), 70);
+  // GTK reuses its tooltip window. Scope the row palette to the time this
+  // label is inside it, so ordinary tooltips retain their own theme.
+  g_signal_connect_object(label, "hierarchy-changed", G_CALLBACK(+[](
+      GtkWidget *content, GtkWidget *previous, GtkCssProvider *palette) {
+    if (previous) remove_widget_tree_background_provider(previous, palette);
+    auto *popup = gtk_widget_get_toplevel(content);
+    if (GTK_IS_WINDOW(popup))
+      add_widget_tree_background_provider_at_priority(popup, palette, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 3);
+  }), palette->provider, static_cast<GConnectFlags>(0));
+  const auto query = +[](GtkWidget *button, int x, int y, gboolean keyboard, GtkTooltip *tooltip, gpointer data) -> gboolean {
+    auto &tab = *static_cast<TabPalette *>(data);
+    // GTK can query the full-width title button beneath the Close overlay.
+    int cx, cy;
+    if (!keyboard && gtk_widget_translate_coordinates(button, tab.close, x, y, &cx, &cy) &&
+        cx >= 0 && cx < gtk_widget_get_allocated_width(tab.close) &&
+        cy >= 0 && cy < gtk_widget_get_allocated_height(tab.close))
+      button = tab.close;
+    auto *text = gtk_widget_get_tooltip_text(button);
+    gtk_label_set_text(GTK_LABEL(tab.tooltip_label), text);
+    g_free(text);
+    gtk_tooltip_set_custom(tooltip, tab.tooltip_label);
+    return TRUE;
+  };
+  g_signal_connect(pick, "query-tooltip", G_CALLBACK(query), palette);
+  g_signal_connect(palette->close, "query-tooltip", G_CALLBACK(query), palette);
 }
 
 TerminalTabRow create_terminal_tab_row(MainWindow &page) {
@@ -94,7 +128,8 @@ TerminalTabRow create_terminal_tab_row(MainWindow &page) {
   g_signal_connect(motion, "leave", G_CALLBACK(+[](GtkEventControllerMotion *, gpointer data) {
     set_tab_hover(GTK_WIDGET(data), false);
   }), close);
-  auto *palette = new TabPalette{page};
+  auto *palette = new TabPalette{page, close};
+  bind_tab_tooltips(pick, palette);
   g_object_set_data_full(G_OBJECT(row), "tab-palette", palette,
       +[](gpointer data) { delete static_cast<TabPalette *>(data); });
   gtk_style_context_add_provider(gtk_widget_get_style_context(row), GTK_STYLE_PROVIDER(palette->provider),
