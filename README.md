@@ -1095,10 +1095,11 @@ Application settings retain edits across tabs, and "Save" covers all editing tab
 
 ## Checking the Running Version
 
-![Version in the About dialog](./images/about-dialog.png)
+![About page in the launcher](./images/about-dialog.png)
 
-Open the application menu in either the launcher or a terminal window and
-select "About elder-terms". The "About" page shows the version of elder-terms currently running.
+Select "About elder-terms" from the application menu. In a terminal window,
+the dialog shows the running terminal's version and rendering environment (for example, OpenGL / X11).
+In the launcher, the "About" page in Application Settings shows the launcher's version.
 
 ---
 

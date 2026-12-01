@@ -290,75 +290,88 @@ const clickWidget = async (
 };
 
 describe.concurrent('elder-terms-terminal main window', () => {
-  it('opens runtime settings from the first application menu item and requests the launcher-owned About page', async (context) => {
-    await withTemporaryDirectory(async (directory) => {
-      const launcher = join(directory, 'elder-terms-launcher');
-      const capture = join(directory, 'application-dialog-requests.txt');
-      await writeFile(
-        launcher,
-        '#!/bin/sh\nset -eu\nprintf \'%s\\n\' "$@" >>"$ELDER_TERMS_APPLICATION_REQUEST_CAPTURE"\n'
-      );
-      await chmod(launcher, 0o755);
+  it('opens runtime settings and shows the terminal build version in its own About dialog', async (context) => {
+    const metainfo = await readFile(
+      new URL(
+        '../../.build/elder-terms/net.kekyo.elder-terms.metainfo.xml',
+        import.meta.url
+      ),
+      'utf8'
+    );
+    const release = metainfo.match(/<release version="([^"]+)"/u);
+    expect(release).toBeTruthy();
+    await runGtkTest(
+      context,
+      ['--test-fixture'],
+      async (app) => {
+        await expect(app.getById('settings_button')).rejects.toThrow();
+        await expect(
+          app.getById('application_settings_menu_item')
+        ).rejects.toThrow();
 
-      await runGtkTest(
-        context,
-        ['--test-fixture'],
-        async (app) => {
-          await expect(app.getById('settings_button')).rejects.toThrow();
-          await expect(
-            app.getById('application_settings_menu_item')
-          ).rejects.toThrow();
+        const menu = expectElementKind(
+          await app.getById('application_menu_button'),
+          'toggleButton'
+        );
+        await clickWidget(app, menu);
+        const settingsItem = expectElementKind(
+          await app.getById('settings_menu_item'),
+          'menuItem'
+        );
+        const aboutItem = expectElementKind(
+          await app.getById('about_menu_item'),
+          'menuItem'
+        );
+        const settingsInfo = await settingsItem.info();
+        const aboutInfo = await aboutItem.info();
+        expect(settingsInfo.name).toBe('Settings');
+        expect(settingsInfo.states).toContain('showing');
+        expect(aboutInfo.name).toBe('About elder-terms');
+        expect(aboutInfo.states).toContain('showing');
+        expect((await settingsItem.capture()).bounds.y).toBeLessThan(
+          (await aboutItem.capture()).bounds.y
+        );
 
-          const menu = expectElementKind(
-            await app.getById('application_menu_button'),
-            'toggleButton'
+        await settingsItem.click();
+        await waitForResult(async () => {
+          expectElementKind(await app.getById('settings_dialog'), 'window');
+          expectElementKind(
+            await app.getById('settings_widget_root'),
+            'container'
           );
-          await clickWidget(app, menu);
-          const settingsItem = expectElementKind(
-            await app.getById('settings_menu_item'),
-            'menuItem'
-          );
-          const aboutItem = expectElementKind(
-            await app.getById('about_menu_item'),
-            'menuItem'
-          );
-          const settingsInfo = await settingsItem.info();
-          const aboutInfo = await aboutItem.info();
-          expect(settingsInfo.name).toBe('Settings');
-          expect(settingsInfo.states).toContain('showing');
-          expect(aboutInfo.name).toBe('About elder-terms');
-          expect(aboutInfo.states).toContain('showing');
-          expect((await settingsItem.capture()).bounds.y).toBeLessThan(
-            (await aboutItem.capture()).bounds.y
-          );
+        });
+        await expectElementKind(
+          await app.getById('settings_cancel_button'),
+          'button'
+        ).click();
 
-          await settingsItem.click();
-          await waitForResult(async () => {
-            expectElementKind(await app.getById('settings_dialog'), 'window');
-            expectElementKind(
-              await app.getById('settings_widget_root'),
-              'container'
-            );
-          });
-          await expectElementKind(
-            await app.getById('settings_cancel_button'),
-            'button'
-          ).click();
-
+        for (let opening = 0; opening < 2; opening++) {
+          await waitForResult(async () =>
+            expect(await app.getWindowCount()).toBe(1)
+          );
           await clickWidget(app, menu);
           await aboutItem.click();
-          await waitForResult(async () => {
-            expect(await readFile(capture, 'utf8')).toBe('--about\n');
-          });
-        },
-        {
-          env: {
-            ELDER_TERMS_APPLICATION_REQUEST_CAPTURE: capture,
-            ELDER_TERMS_LAUNCHER_PATH: launcher,
-          },
+          const dialog = expectElementKind(
+            await app.getById('terminal_about_dialog'),
+            'window'
+          );
+          expect((await dialog.info()).name).toBe('About elder-terms');
+          const version = expectElementKind(
+            await app.getById('terminal_about_version'),
+            'label'
+          );
+          expect(await version.text()).toBe(`Version ${release![1]}`);
+          await expectElementKind(
+            await app.getById('terminal_about_close'),
+            'button'
+          ).click();
         }
-      );
-    });
+        await waitForResult(async () =>
+          expect(await app.getWindowCount()).toBe(1)
+        );
+      },
+      { env: { ELDER_TERMS_LAUNCHER_PATH: '/nonexistent/elder-terms' } }
+    );
   });
 
   it('publishes a runtime icon and desktop identity for its main window', async (context) => {
