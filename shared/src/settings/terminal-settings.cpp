@@ -114,8 +114,8 @@ static bool validate_terminal_padding(const SettingValue &value, std::string *re
 
 static bool validate_grid_alignment(const SettingValue &value, std::string *reason) {
   const auto *mode = std::get_if<std::string>(&value);
-  if (mode && (*mode == "auto" || *mode == "top" || *mode == "bottom")) return true;
-  *reason = "must be auto, top, or bottom";
+  if (mode && (*mode == "auto" || *mode == "top")) return true;
+  *reason = "must be auto or top";
   return false;
 }
 
@@ -394,7 +394,6 @@ SettingKey terminal_grid_vertical_alignment_setting_key() { return terminal_key(
 TerminalGridVerticalAlignment terminal_grid_vertical_alignment(const SettingsStore &store) {
   const auto mode = setting_string_value_or_default(store, terminal_grid_vertical_alignment_setting_key(), "auto");
   if (mode == "top") return TerminalGridVerticalAlignment::top;
-  if (mode == "bottom") return TerminalGridVerticalAlignment::bottom;
   return TerminalGridVerticalAlignment::automatic;
 }
 

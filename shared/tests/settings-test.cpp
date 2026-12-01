@@ -1257,9 +1257,8 @@ static void test_terminal_font_zoom_mode() {
       elder_terms::terminal_padding_dip(store) == 0 &&
       elder_terms::terminal_grid_vertical_alignment(store) == TerminalGridVerticalAlignment::top,
       "explicit zero padding and top alignment must override the defaults");
-  expect_true(set_explicit_setting_value(&store, align, std::string("bottom")) &&
-      elder_terms::terminal_grid_vertical_alignment(store) == TerminalGridVerticalAlignment::bottom,
-      "explicit bottom alignment must override the default");
+  expect_true(!set_explicit_setting_value(&store, align, std::string("bottom")),
+      "fixed bottom alignment must be rejected");
   expect_true(set_explicit_setting_value(&store, align, std::string("auto")) &&
       elder_terms::terminal_grid_vertical_alignment(store) == TerminalGridVerticalAlignment::automatic,
       "automatic alignment must be selectable explicitly");
@@ -1271,6 +1270,13 @@ static void test_terminal_font_zoom_mode() {
   write_config(theme, "[theme.grid]\nname=Grid\n[theme.grid.terminal]\nfont_zoom_mode=preserve-grid\n");
   const SettingsLoadOptions options{.config_path = path, .startup_config_path = std::nullopt,
       .global_config_path = global, .theme_config_path = theme};
+  write_config(path, "[terminal]\ngrid_vertical_alignment=bottom\n");
+  expect_true(elder_terms::terminal_grid_vertical_alignment(load_settings(options, 12).store) ==
+      TerminalGridVerticalAlignment::automatic, "removed alignment falls back to the built-in setting");
+  write_config(global, "[terminal]\nfont_zoom_mode=preserve-window\ngrid_vertical_alignment=top\n");
+  expect_true(elder_terms::terminal_grid_vertical_alignment(load_settings(options, 12).store) ==
+      TerminalGridVerticalAlignment::top, "removed alignment inherits the global setting");
+  write_config(path, "");
   auto loaded = load_settings(options, 12);
   expect_true(mode(loaded.store) == "preserve-window" &&
                   setting_value_source(loaded.store, key) == SettingValueSource::global,

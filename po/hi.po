@@ -2678,9 +2678,6 @@ msgstr "ग्रिड का लंबवत संरेखण"
 msgid "Top"
 msgstr "ऊपर"
 
-msgid "Bottom"
-msgstr "नीचे"
-
 msgid "Drag to dock all tabs in another terminal window"
 msgstr "सभी टैब दूसरी टर्मिनल विंडो में जोड़ने के लिए खींचें"
 
