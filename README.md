@@ -1146,3 +1146,88 @@ Bundled connection artwork and emoji names are covered by their respective
 licenses. See [artwork sources and licenses](./docs/ja/connection-icon-artwork.md).
 Distribution packages include the licenses and notices under
 `/usr/share/doc/elder-terms/licenses/connection-icons/`.
+
+---
+
+## History
+
+- 1.15.0
+  - Running local, SSH, TELNET, and serial terminals can share a tabbed window. Drag a tab to another terminal window or press `Ctrl+Shift+U` to detach it. Each session keeps its connection and character encoding. [Grouping running terminals](#grouping-running-terminals)
+  - Each tab uses its session's title and colors and can show notifications for incoming data and terminal bells. The receiving window keeps its size and position when you dock a terminal or switch tabs. Docking can be disabled per connection.
+  - Drag files and folders between the local and remote panes to transfer them. You can also drop files from your desktop file manager onto the remote pane or drag remote items back to the file manager.
+  - Dropping a file onto a terminal opens a menu for sending it as text or, on SSH, TELNET, and serial connections, via X/Y/ZMODEM. The default rate for sending text files and pasting text doubled to 2,048 bytes per second.
+  - Raised the default scrollback from 10,000 to 100,000 lines. History uses packed storage by default, with options for uncompressed storage or DEFLATE level 1.
+  - Updated to boxrig 0.19.0. Normal terminal windows resize in whole-cell steps and have configurable grid padding. The default Auto alignment keeps the last row at the bottom when output overflows. Top alignment shows only complete rows. [Grid alignment and window sizing](./docs/en/configuration.md#fonts-and-character-width)
+  - Activity indicators can be hidden per connection in terminal and file transfer windows.
+  - The terminal's About dialog now shows its build version and rendering environment, such as OpenGL on X11.
+- 1.14.0
+  - Local terminals can set `TERM` per connection. Shells and commands started in a local terminal receive `COLORTERM=truecolor` to advertise 24-bit color.
+  - Terminal text now follows the stored cell order, keeping selections and clickable links aligned with the characters on screen. Filled block characters meet at cell edges.
+  - Fixed display of Kitty images sent in separately padded chunks. [Kitty graphics fix in boxrig](https://github.com/kekyo/boxrig/commit/5cfae272913d621fba38f986a615b11eed78a646)
+  - Added name search to the connection icon picker. You can browse the Emoji, Material, and new Glyphs Poly presets in one list.
+  - File transfers use the current destination folder when nothing is selected. Remote folders show an activity indicator while loading.
+- 1.13.0
+  - Added read-only browsing of HTTP and HTTPS sites. Follow links, save a page's HTML source, or download files recursively from a selected page.
+  - Added NFS v2, v3, and v4.0 file transfers, including connections through an SSH gateway. Older file servers can also be reached over SMB1 via a direct IPv4 connection.
+  - Each file transfer window now has a job list for queuing transfers, tracking progress, cancelling jobs, and retrying failed transfers. Connection failure notices offer a Reconnect button.
+  - Added named themes so connections can share settings while keeping their own overrides.
+  - Font zoom can preserve either the window size or the number of rows and columns.
+  - Added title-bar effects for incoming data, title changes, and the terminal bell.
+  - Links detected in terminal text and hyperlinks supplied by applications (OSC 8) can now have separate styles.
+- 1.12.0
+  - Added recognition of absolute paths and paths starting with `~/` in terminal text. An optional link style dims a path until the local file or directory is found.
+  - Made text selection more responsive in long scrollback histories.
+  - Added AppStream metadata to distribution packages for Linux software catalogs.
+- 1.11.0
+  - Added SMB2/3 share browsing, uploads, and downloads, with experimental support for connections through an SSH gateway.
+  - Extended IP Scan to check the standard WebDAV, FTPS, and SMB ports.
+  - The system tray menu lists open terminal and file transfer windows. Selecting a window brings it to the front.
+  - Extended manual reconnection to local and serial terminals and to SFTP windows opened from an SSH terminal.
+  - Added a context menu action to copy a link target and reduced input lag in terminals with many links.
+- 1.10.0
+  - Added a choice of one column, two columns, or font-dependent width for ambiguous-width characters such as `①`. The default is one column.
+  - Rectangular copies trim trailing spaces by default, with an option to keep them.
+  - Fixed lost scrollback in applications that scroll above a fixed footer. [Scrollback fix in boxrig](https://github.com/kekyo/boxrig/commit/8d7a116241d7cb2ca7e143b278c1b033b6814f25)
+- 1.9.0
+  - Switched from VTE to boxrig for terminal display, with OpenGL rendering and a Cairo fallback. The command to start a terminal changed from `elder-terms-vte` to `elder-terms-terminal`.
+  - Added cursor shapes, background images and transparency, and display filters for contrast, reversed colors, and color vision differences.
+  - Linear and rectangular selections can extend into scrollback to copy text beyond the visible screen.
+  - Link rules and received-text macros now use boxrig's regular expression syntax. [Rule syntax and arguments](./docs/en/terminal-links.md#regular-expressions-and-command-arguments)
+  - Added per-connection icons and a system tray menu for launching saved connections.
+  - Dropped Debian bookworm packages with the move to boxrig. [Build requirements](./docs/en/building.md)
+- 1.8.0
+  - Added SSH gateway support for SSH, SFTP, TELNET, WebDAV, and passive FTP and FTPS connections.
+  - Reduced the height of the terminal title bar in compact mode.
+- 1.7.0
+  - Moved the desktop “New Window” connection selector to the launcher's application settings.
+  - Improved text contrast on custom backgrounds and centered titles in terminal and file transfer windows.
+- 1.6.0
+  - Added a per-connection compact mode that hides the status bar and places activity indicators beside the title in terminals and file browsers.
+  - Restored the system tray icon when the desktop panel starts late or restarts.
+- 1.5.0
+  - The desktop “New Window” action can open a saved terminal connection.
+  - Changes to launcher and connection hotkeys take effect when saved.
+  - Added an anonymous login button to the FTP username prompt.
+- 1.4.0
+  - Added `etctl` to open the launcher or a saved connection from a desktop shortcut. The launcher can set up hotkeys automatically on Sway and labwc.
+  - Added activity indicators to file transfer windows and restored the option to reconnect after a disconnection.
+- 1.3.0
+  - Added WebDAV file transfers and support for explicit and implicit FTPS. TLS connections verify the server certificate.
+  - SSH and TELNET sessions can reconnect in the same terminal window and retain their scrollback.
+  - IP Scan can resolve local hostnames using mDNS and LLMNR.
+  - The launcher can open a saved connection profile in the default text editor.
+  - Added an ordered list of fallback fonts and configurable colors for active and idle indicators.
+- 1.2.0
+  - Added active and passive FTP transfers to the two-pane file browser. FTP and SFTP gained rename and delete actions, and SFTP can calculate remote file hashes over SSH.
+  - Added IP Scan to find SSH/SFTP, TELNET, and FTP services on local IPv4 networks.
+  - Extended link rules to recognize URLs in visible terminal text and made link actions configurable per connection.
+  - The SSH host key prompt displays each key as a pattern of characters (random art) for visual comparison.
+- 1.1.0
+  - Added settings for the local startup command, terminal border width, and custom WAV or Ogg Vorbis bell sounds.
+  - Added an About dialog showing the running version, accessible from both the launcher and terminal windows.
+- 1.0.0
+  - Added a launcher action to duplicate saved connections and fixed tray-only autostart so the launcher stays hidden at login.
+  - Preserved modifiers on special keys such as Ctrl+Enter when an application requests enhanced keyboard input.
+- 0.1.0
+  - Initial Linux release with a connection launcher for local shells, SSH, TELNET, and serial terminals.
+  - Included a two-pane SFTP browser, X/Y/ZMODEM transfers over SSH, TELNET, and serial connections, session logging, and macros triggered by received text.
