@@ -92,7 +92,7 @@ Alternatively:
 npm run dev
 ```
 
-The drag-and-drop tests use GNOME Files (`nautilus`), `gjs` and `xdotool`. Run the suite with the following command. The UI tests can take some time.
+The drag-and-drop tests use GNOME Files (`nautilus`), `gjs` and `xdotool`. The scrollbar pointer test requires `xsetroot` from the `x11-xserver-utils` package. Run the suite with the following command. The UI tests can take some time.
 
 ```bash
 npm run test

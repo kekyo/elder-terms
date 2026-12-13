@@ -164,7 +164,12 @@ static void update_link_cursor(TerminalRuntime *runtime, const boxrig_ui_hit_tes
     runtime->link_hover = active;
     if (auto *window = gtk_widget_get_window(GTK_WIDGET(runtime->widget))) {
       auto *cursor = gdk_cursor_new_from_name(gdk_window_get_display(window), active ? "pointer" : "text");
-      gdk_window_set_cursor(window, cursor);
+      // The drawing window is shared with the scrollbar. Only the terminal's
+      // registered input windows should use its text and link cursors.
+      auto *input_windows = gdk_window_get_children_with_user_data(window, runtime->widget);
+      for (auto *item = input_windows; item; item = item->next)
+        gdk_window_set_cursor(GDK_WINDOW(item->data), cursor);
+      g_list_free(input_windows);
       if (cursor) g_object_unref(cursor);
     }
     request_frame(runtime);

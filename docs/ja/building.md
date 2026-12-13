@@ -71,6 +71,7 @@ npm run dev
 ```
 
 ドラッグアンドドロップの試験には、GNOME Files（`nautilus`）、`gjs`、`xdotool`を使用します。
+スクロールバーのポインタを確認する試験には、`x11-xserver-utils`パッケージの`xsetroot`が必要です。
 テストは次のコマンドで実行してください。UIテストを含むため、完了まで時間がかかります。
 
 ```bash
