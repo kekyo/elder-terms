@@ -277,8 +277,8 @@ static void test_default_settings() {
   const TerminalDisplaySettings display = terminal_display_settings(store);
   expect_true(display.width == 80, "default terminal width should be 80");
   expect_true(display.height == 24, "default terminal height should be 24");
-  expect_true(display.scrollback_lines == 100000,
-              "default terminal scrollback should retain 100000 lines");
+  expect_true(display.scrollback_lines == 1000000,
+              "default terminal scrollback should retain 1000000 lines");
   expect_true(display.font_size_dip == default_font_size_dip,
               "default terminal font_size_dip should be retained");
   const TerminalFontFamilies fonts = terminal_font_families(store);
@@ -603,9 +603,9 @@ static void test_terminal_scrollback_lines_range_and_round_trip() {
               "minimum terminal scrollback should not emit warnings");
 
   const SettingsLoadResult maximum =
-      load_terminal_scrollback_lines("scrollback-maximum", "100000");
+      load_terminal_scrollback_lines("scrollback-maximum", "1000000");
   expect_true(terminal_display_settings(maximum.store).scrollback_lines ==
-                  100000,
+                  1000000,
               "maximum terminal scrollback should be accepted");
   expect_true(maximum.warnings.empty(),
               "maximum terminal scrollback should not emit warnings");
@@ -614,7 +614,7 @@ static void test_terminal_scrollback_lines_range_and_round_trip() {
       load_terminal_scrollback_lines("scrollback-below-minimum", "999");
   expect_true(
       terminal_display_settings(below_minimum.store).scrollback_lines ==
-          100000,
+          1000000,
       "terminal scrollback below the minimum should use the default");
   expect_true(warnings_contain(
                   below_minimum.warnings,
@@ -622,10 +622,10 @@ static void test_terminal_scrollback_lines_range_and_round_trip() {
               "terminal scrollback below the minimum should emit a warning");
 
   const SettingsLoadResult above_maximum =
-      load_terminal_scrollback_lines("scrollback-above-maximum", "100001");
+      load_terminal_scrollback_lines("scrollback-above-maximum", "1000001");
   expect_true(
       terminal_display_settings(above_maximum.store).scrollback_lines ==
-          100000,
+          1000000,
       "terminal scrollback above the maximum should use the default");
   expect_true(warnings_contain(
                   above_maximum.warnings,

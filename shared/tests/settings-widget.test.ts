@@ -2034,7 +2034,7 @@ describe.concurrent('shared settings widget', () => {
           await waitForEntryPlaceholder(
             app,
             'settings_terminal_scrollback_lines_entry',
-            '100000 (built-in default)'
+            '1000000 (built-in default)'
           );
           await waitForEntryPlaceholder(
             app,
@@ -6881,7 +6881,7 @@ describe.concurrent('shared settings widget', () => {
     }
   });
 
-  it('accepts only terminal scrollback sizes from 1000 through 100000', async (context) => {
+  it('accepts only terminal scrollback sizes from 1000 through 1000000', async (context) => {
     await runSharedGtkTest(
       context,
       ['--page=terminal', '--save'],
@@ -6897,34 +6897,34 @@ describe.concurrent('shared settings widget', () => {
         await waitForEntryPlaceholder(
           app,
           'settings_terminal_scrollback_lines_entry',
-          '100000 (built-in default)'
+          '1000000 (built-in default)'
         );
         await scrollbackLines.setText('999');
         await waitForEntryIconTooltip(
           app,
           'settings_terminal_scrollback_lines_entry',
-          'Value must be between 1000 and 100000'
+          'Value must be between 1000 and 1000000'
         );
         await expectInsensitive(apply);
         await expectInsensitive(save);
 
-        await scrollbackLines.setText('100001');
+        await scrollbackLines.setText('1000001');
         await waitForEntryIconTooltip(
           app,
           'settings_terminal_scrollback_lines_entry',
-          'Value must be between 1000 and 100000'
+          'Value must be between 1000 and 1000000'
         );
         await expectInsensitive(apply);
         await expectInsensitive(save);
 
-        await scrollbackLines.setText('100000');
+        await scrollbackLines.setText('1000000');
         await waitForResult(async () => {
           await expectSensitive(apply);
           await expectSensitive(save);
         });
         await expectElementKind(apply, 'button').click();
         expect((await waitForAppliedStore(app)).scrollback_lines).toBe(
-          '100000'
+          '1000000'
         );
       }
     );

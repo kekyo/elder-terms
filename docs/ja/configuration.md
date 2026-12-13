@@ -106,7 +106,7 @@ block_copy_trim_trailing_spaces=false
 | `accessibility_enabled` | `true`で端末本文を読み上げソフトへ公開。組み込み既定値は`false` |
 | `return_code` | `auto`、`cr`、`lf`、`crlf` |
 | `send_break_key` | BREAK送信のキーの組み合わせ。空欄で無効 |
-| `scrollback_lines` | 履歴に残す行数。1000〜100000行で指定でき、既定値は100000行 |
+| `scrollback_lines` | 履歴に残す行数。1,000〜1,000,000行の範囲で指定し、既定値は100万行 |
 | `scrollback_compression` | 履歴バッファの管理方式。`none`は非圧縮、`packed`は独自圧縮（既定）、`deflate`はDEFLATE（レベル1）。変更は保存済みの履歴にも適用 |
 | `docking_enabled` | `true`で端末のドッキングを許可（既定）。`false`にすると、そのウインドウをドッキングの移動元と移動先の両方から除外 |
 | `bell_sound` | `default`でデスクトップのビープ音。カスタム音はOgg VorbisまたはWAV（PCM）の絶対パス |

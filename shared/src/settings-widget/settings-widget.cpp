@@ -85,8 +85,6 @@ static constexpr char general_color_custom[] = "custom";
 static constexpr char inherit_choice[] = "inherit";
 static constexpr char boolean_enabled[] = "enabled";
 static constexpr char boolean_disabled[] = "disabled";
-static constexpr gint64 minimum_terminal_scrollback_lines = 1000;
-static constexpr gint64 maximum_terminal_scrollback_lines = 100000;
 static constexpr gint64 minimum_general_border_width = 1;
 static constexpr gint64 maximum_general_border_width = 1000;
 

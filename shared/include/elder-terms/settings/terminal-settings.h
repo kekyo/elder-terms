@@ -18,6 +18,11 @@
 
 namespace elder_terms {
 
+/** Minimum configurable number of normal-screen history lines. */
+inline constexpr gint64 minimum_terminal_scrollback_lines = 1000;
+/** Maximum configurable number of normal-screen history lines. */
+inline constexpr gint64 maximum_terminal_scrollback_lines = 1000000;
+
 /** Independent titlebar notifications, with medium default strength. */
 struct TerminalTitlebarEffectsSettings {
   /** Flash the titlebar background on BEL, independently of audio playback. */

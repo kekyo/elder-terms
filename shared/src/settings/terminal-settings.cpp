@@ -18,9 +18,7 @@ namespace elder_terms {
 
 static constexpr glong default_terminal_width = 80;
 static constexpr glong default_terminal_height = 24;
-static constexpr glong default_terminal_scrollback_lines = 100000;
-static constexpr gint64 minimum_terminal_scrollback_lines = 1000;
-static constexpr gint64 maximum_terminal_scrollback_lines = 100000;
+static constexpr glong default_terminal_scrollback_lines = maximum_terminal_scrollback_lines;
 static constexpr char terminal_section[] = "terminal";
 static constexpr char terminal_width_key[] = "width";
 static constexpr char terminal_height_key[] = "height";
@@ -140,7 +138,9 @@ static bool validate_scrollback_lines(const SettingValue &value,
   const auto *integer = std::get_if<gint64>(&value);
   if (integer == nullptr || *integer < minimum_terminal_scrollback_lines ||
       *integer > maximum_terminal_scrollback_lines) {
-    *reason = "must be an integer between 1000 and 100000";
+    *reason = "must be an integer between " +
+              std::to_string(minimum_terminal_scrollback_lines) + " and " +
+              std::to_string(maximum_terminal_scrollback_lines);
     return false;
   }
   return true;
