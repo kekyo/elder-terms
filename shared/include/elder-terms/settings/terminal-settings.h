@@ -197,7 +197,7 @@ struct TerminalBellSettings {
 };
 
 /**
- * Keyboard bindings for terminal display actions.
+ * Keyboard bindings for terminal and tab actions.
  */
 struct TerminalKeyBindings {
   /** Zoom-in binding, or no value when the action is disabled. */
@@ -208,6 +208,14 @@ struct TerminalKeyBindings {
   std::optional<KeyBinding> send_break;
   /** Detaches the selected terminal, or no value when disabled. */
   std::optional<KeyBinding> undock;
+  /** Moves the selected tab up one row, or no value when disabled. */
+  std::optional<KeyBinding> move_tab_up;
+  /** Moves the selected tab down one row, or no value when disabled. */
+  std::optional<KeyBinding> move_tab_down;
+  /** Selects the previous terminal, or no value when disabled. */
+  std::optional<KeyBinding> previous_tab;
+  /** Selects the next terminal, or no value when disabled. */
+  std::optional<KeyBinding> next_tab;
 };
 
 /**
@@ -545,7 +553,7 @@ ELDER_TERMS_API std::string terminal_undock_key(const SettingsStore &store);
  * Extracts parsed terminal keyboard bindings from a store.
  *
  * @param store Source settings store containing validated values.
- * @returns Parsed zoom-in and zoom-out bindings.
+ * @returns Parsed terminal and tab bindings.
  */
 ELDER_TERMS_API TerminalKeyBindings
 terminal_key_bindings(const SettingsStore &store);

@@ -195,6 +195,15 @@ On supported X11 desktops, drag a window by its title text, empty title bar, or 
 
 Click a row on the left to display its terminal on the right and give it keyboard focus. The list starts at 220 logical pixels wide when space permits. Drag the splitter between the list and terminal to adjust its width.
 
+When the tab list is visible, use these shortcuts to switch terminals or reorder tabs. You can change the shortcuts for each connection on the Terminal tab.
+
+| Action | Up | Down |
+| --- | --- | --- |
+| Switch to the previous or next terminal | `Ctrl+Page Up` | `Ctrl+Page Down` |
+| Move the selected tab one position | `Ctrl+Shift+Page Up` | `Ctrl+Shift+Page Down` |
+
+Switching wraps between the first and last tabs. Moving a tab stops at either end of the list and keeps that tab selected.
+
 The receiving window keeps its size and position when you dock terminals, switch tabs, or change the width of the list. Each terminal fits its rows and columns to the available space using its own font. Its “Vertical grid alignment” setting determines how rows appear when the height falls between cell boundaries. Only complete columns are visible. Dragging the window frame resizes it in steps of the selected terminal's cell size.
 
 “Allow terminal docking” on the Terminal tab is enabled by default. Turning it off prevents the window from joining other terminals or accepting them. If a window already has several tabs, turning it off for any tab applies this restriction to the whole window.

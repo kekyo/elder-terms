@@ -3426,6 +3426,18 @@ msgstr "上寄せ"
 msgid "Undock terminal shortcut"
 msgstr "端末を分離するショートカット"
 
+msgid "Move tab up shortcut"
+msgstr "タブを上に移動するショートカット"
+
+msgid "Move tab down shortcut"
+msgstr "タブを下に移動するショートカット"
+
+msgid "Previous tab shortcut"
+msgstr "前のタブに切り替えるショートカット"
+
+msgid "Next tab shortcut"
+msgstr "次のタブに切り替えるショートカット"
+
 msgid "Clear the text selection to move this terminal"
 msgstr "文字の選択を解除すると、この端末を移せます"
 

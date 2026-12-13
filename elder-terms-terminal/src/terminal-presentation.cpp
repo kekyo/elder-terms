@@ -27,7 +27,6 @@ struct TerminalPresentation {
   TestOptions options;
   std::function<void(TerminalDisplaySettings)> changed;
   std::function<void()> send_break;
-  TerminalKeyBindings bindings;
   std::optional<TerminalDisplaySettings> published;
   std::size_t fixture_rows = 0;
   std::size_t fixture_columns = 0;
@@ -171,12 +170,13 @@ static boxrig_input_key_route route_key(const boxrig_key_event *event, void *con
   const auto matches = [&](const std::optional<KeyBinding> &binding) {
     return binding && key_binding_matches(*binding, key_value(*event), static_cast<GdkModifierType>(modifiers));
   };
-  if (matches(presentation->bindings.send_break)) {
+  const auto &bindings = presentation->window->key_bindings;
+  if (matches(bindings.send_break)) {
     if (event->action == BOXRIG_KEY_PRESS && presentation->send_break) presentation->send_break();
     return BOXRIG_INPUT_KEY_ROUTE_APPLICATION;
   }
-  const bool increase = matches(presentation->bindings.zoom_in);
-  if (!increase && !matches(presentation->bindings.zoom_out)) return BOXRIG_INPUT_KEY_ROUTE_TERMINAL;
+  const bool increase = matches(bindings.zoom_in);
+  if (!increase && !matches(bindings.zoom_out)) return BOXRIG_INPUT_KEY_ROUTE_TERMINAL;
   if (event->action != BOXRIG_KEY_RELEASE) {
     // Native key delivery occurs inside frame(), where font mutation is BUSY.
     // Preserve event order and hand the steps to boxrig after dispatch. Its
@@ -193,7 +193,7 @@ static boxrig_input_key_route route_key(const boxrig_key_event *event, void *con
 
 TerminalPresentation *create_terminal_presentation(MainWindow *window, TestOptions options,
     std::function<void(TerminalDisplaySettings)> changed, std::function<void()> send_break) {
-  auto *presentation = new TerminalPresentation{window, options, std::move(changed), std::move(send_break), {}, {}, 0, 0,
+  auto *presentation = new TerminalPresentation{window, options, std::move(changed), std::move(send_break), {}, 0, 0,
       options.maximize_window, {}, 0, {}};
   presentation->background = create_terminal_background(window);
   g_signal_connect_after(window->root_box, "size-allocate", G_CALLBACK(+[](GtkWidget *, GtkAllocation *, gpointer context) {
@@ -314,7 +314,7 @@ bool apply_terminal_presentation(TerminalPresentation *presentation, const Setti
       BOXRIG_SCROLLBACK_COMPRESSION_PACKED;
   if (boxrig_terminal_set_scrollback_compression(core, format) != BOXRIG_STATUS_OK) return false;
   if (boxrig_terminal_set_scrollback_capacity(core, display.scrollback_lines) != BOXRIG_STATUS_OK) return false;
-  presentation->bindings = terminal_key_bindings(settings);
+  window->key_bindings = terminal_key_bindings(settings);
   presentation->font_zoom_mode = terminal_font_zoom_mode(settings);
   const bool border = general_show_border(settings);
   const auto width = general_border_width(settings);

@@ -180,6 +180,17 @@ await withWaylandHarness(null, async (h) => {
     await h.point(docked.left + 20, docked.top + 20);
     await h.run('xdotool', ['click', '1']);
     await input('Beta', 'docked');
+    await h.run('xdotool', ['key', 'ctrl+Page_Up']);
+    await ready('Alpha');
+    await input('Alpha', 'previous');
+    await h.run('xdotool', ['key', 'ctrl+Page_Down']);
+    await ready('Beta');
+    await h.run('xdotool', ['key', 'ctrl+shift+Page_Up']);
+    await input('Beta', 'moved');
+    await h.point(docked.left - 100, docked.top + 56);
+    await h.run('xdotool', ['click', '1']);
+    await ready('Alpha');
+    await h.run('xdotool', ['key', 'ctrl+shift+Page_Up']);
     for (const name of ['Alpha', 'Beta', 'Alpha', 'Beta']) {
       await h.point(
         docked.left - 100,

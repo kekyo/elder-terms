@@ -9,7 +9,7 @@
 
 #include <algorithm>
 #include <tuple>
-#include <array>
+#include <deque>
 #include <cerrno>
 #include <cctype>
 #include <cmath>
@@ -43,6 +43,7 @@
 #include "terminal-color-preview.h"
 #include "settings-presentation.h"
 #include "settings-validation.h"
+#include "../settings/terminal-shortcuts.h"
 
 #define GETTEXT_PACKAGE "elder-terms"
 #include <glib/gi18n-lib.h>
@@ -113,6 +114,13 @@ struct FtpTlsControl {
   GtkWidget *entry = nullptr;
   GtkWidget *browse = nullptr;
   bool valid = true;
+};
+
+struct TerminalShortcutEditor {
+  SettingsWidgetState *owner;
+  TerminalShortcut shortcut;
+  KeyBindingInputWidgetState *input = nullptr;
+  GtkWidget *reset = nullptr;
 };
 
 struct SettingsWidgetState {
@@ -206,14 +214,8 @@ struct SettingsWidgetState {
   bool terminal_font_size_dip_valid = true;
   bool terminal_encoding_valid = true;
   bool terminal_bell_sound_valid = true;
-  KeyBindingInputWidgetState *terminal_zoom_in_key_input = nullptr;
-  KeyBindingInputWidgetState *terminal_zoom_out_key_input = nullptr;
-  KeyBindingInputWidgetState *terminal_send_break_key_input = nullptr;
-  KeyBindingInputWidgetState *terminal_undock_key_input = nullptr;
-  GtkWidget *terminal_zoom_in_key_reset_button = nullptr;
-  GtkWidget *terminal_zoom_out_key_reset_button = nullptr;
-  GtkWidget *terminal_send_break_key_reset_button = nullptr;
-  GtkWidget *terminal_undock_key_reset_button = nullptr;
+  // The GTK callbacks retain the addresses of these editors.
+  std::deque<TerminalShortcutEditor> terminal_shortcut_editors;
   GtkWidget *macro_list = nullptr;
   GtkWidget *macro_editor = nullptr;
   GtkWidget *macro_id_entry = nullptr;
@@ -1489,59 +1491,10 @@ static void update_terminal_return_code_from_widget(
                              SettingValue{choice});
 }
 
-static bool terminal_key_binding_inputs_conflict(
-    SettingsWidgetState *state) {
-  const auto binding_text = [state](KeyBindingInputWidgetState *input,
-                                    const SettingKey &key,
-                                    const std::string &effective) {
-    return setting_has_explicit_value(state->draft_store, key)
-               ? key_binding_input_widget_text(input)
-               : effective;
-  };
-  const std::array<KeyBindingParseResult, 4> bindings = {
-      parse_key_binding(binding_text(
-          state->terminal_zoom_in_key_input,
-          terminal_zoom_in_key_setting_key(),
-          terminal_zoom_in_key(state->draft_store))),
-      parse_key_binding(binding_text(
-          state->terminal_zoom_out_key_input,
-          terminal_zoom_out_key_setting_key(),
-          terminal_zoom_out_key(state->draft_store))),
-      parse_key_binding(binding_text(
-          state->terminal_send_break_key_input,
-          terminal_send_break_key_setting_key(),
-          terminal_send_break_key(state->draft_store))),
-      parse_key_binding(binding_text(
-          state->terminal_undock_key_input,
-          terminal_undock_key_setting_key(),
-          terminal_undock_key(state->draft_store))),
-  };
-  for (std::size_t left = 0; left < bindings.size(); ++left) {
-    if (!bindings[left].error.empty() ||
-        !bindings[left].binding.has_value()) {
-      continue;
-    }
-    for (std::size_t right = left + 1; right < bindings.size(); ++right) {
-      if (bindings[right].error.empty() &&
-          bindings[right].binding.has_value() &&
-          key_bindings_equal(*bindings[left].binding,
-                             *bindings[right].binding)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-static bool terminal_key_binding_inputs_valid(
-    const SettingsWidgetState *state) {
-  return key_binding_input_widget_is_valid(
-             state->terminal_zoom_in_key_input) &&
-         key_binding_input_widget_is_valid(
-             state->terminal_zoom_out_key_input) &&
-         key_binding_input_widget_is_valid(
-             state->terminal_send_break_key_input) &&
-         key_binding_input_widget_is_valid(state->terminal_undock_key_input);
+static bool terminal_key_binding_inputs_valid(const SettingsWidgetState *state) {
+  return std::ranges::all_of(state->terminal_shortcut_editors, [](const auto &editor) {
+    return key_binding_input_widget_is_valid(editor.input);
+  });
 }
 
 static bool connection_hotkey_input_valid(
@@ -1661,67 +1614,12 @@ static void update_terminal_key_binding_validation(
     SettingsWidgetState *state) {
   constexpr char conflict_error[] =
       "Terminal actions must use different key bindings";
-  const bool conflict = terminal_key_binding_inputs_conflict(state);
-  set_key_binding_input_widget_external_error(
-      state->terminal_zoom_in_key_input,
-      conflict ? conflict_error : std::string());
-  set_key_binding_input_widget_external_error(
-      state->terminal_zoom_out_key_input,
-      conflict ? conflict_error : std::string());
-  set_key_binding_input_widget_external_error(
-      state->terminal_send_break_key_input,
-      conflict ? conflict_error : std::string());
-  set_key_binding_input_widget_external_error(
-      state->terminal_undock_key_input,
-      conflict ? conflict_error : std::string());
+  const bool conflict = terminal_key_bindings_conflict(state->draft_store);
+  for (const auto &editor : state->terminal_shortcut_editors) {
+    set_key_binding_input_widget_external_error(
+        editor.input, conflict ? conflict_error : std::string());
+  }
   update_action_sensitivity(state);
-}
-
-static void update_terminal_zoom_in_key_from_widget(
-    SettingsWidgetState *state) {
-  if (!key_binding_input_widget_is_valid(
-          state->terminal_zoom_in_key_input)) {
-    return;
-  }
-  set_explicit_setting_value(
-      &state->draft_store, terminal_zoom_in_key_setting_key(),
-      SettingValue{
-          key_binding_input_widget_text(state->terminal_zoom_in_key_input)});
-}
-
-static void update_terminal_zoom_out_key_from_widget(
-    SettingsWidgetState *state) {
-  if (!key_binding_input_widget_is_valid(
-          state->terminal_zoom_out_key_input)) {
-    return;
-  }
-  set_explicit_setting_value(
-      &state->draft_store, terminal_zoom_out_key_setting_key(),
-      SettingValue{
-          key_binding_input_widget_text(state->terminal_zoom_out_key_input)});
-}
-
-static void update_terminal_send_break_key_from_widget(
-    SettingsWidgetState *state) {
-  if (!key_binding_input_widget_is_valid(
-          state->terminal_send_break_key_input)) {
-    return;
-  }
-  set_explicit_setting_value(
-      &state->draft_store, terminal_send_break_key_setting_key(),
-      SettingValue{key_binding_input_widget_text(
-          state->terminal_send_break_key_input)});
-}
-static void update_terminal_undock_key_from_widget(
-    SettingsWidgetState *state) {
-  if (!key_binding_input_widget_is_valid(
-          state->terminal_undock_key_input)) {
-    return;
-  }
-  set_explicit_setting_value(
-      &state->draft_store, terminal_undock_key_setting_key(),
-      SettingValue{key_binding_input_widget_text(
-          state->terminal_undock_key_input)});
 }
 
 static void update_local_command_line_from_widget(
@@ -3194,6 +3092,13 @@ static void sync_key_binding_reset_button(
   gtk_widget_set_tooltip_text(button, label.c_str());
 }
 
+static void sync_terminal_shortcut(const TerminalShortcutEditor &editor) {
+  auto *state = editor.owner;
+  const auto key = editor.shortcut.key();
+  sync_key_binding_widget(state, editor.input, key, editor.shortcut.text(state->draft_store));
+  sync_key_binding_reset_button(state, editor.reset, key);
+}
+
 static void sync_terminal_type_entries(SettingsWidgetState *state) {
   const bool previous_synchronizing = state->synchronizing;
   state->synchronizing = true;
@@ -3686,41 +3591,8 @@ static void sync_widgets_from_draft(SettingsWidgetState *state, bool preserve_in
     set_entry_validation(state->local_command_line_entry, true, {});
   }
   sync_terminal_type_entries(state);
-  if (state->terminal_zoom_in_key_input != nullptr) {
-    sync_key_binding_widget(
-        state, state->terminal_zoom_in_key_input,
-        terminal_zoom_in_key_setting_key(),
-        terminal_zoom_in_key(state->draft_store));
-    sync_key_binding_reset_button(
-        state, state->terminal_zoom_in_key_reset_button,
-        terminal_zoom_in_key_setting_key());
-  }
-  if (state->terminal_zoom_out_key_input != nullptr) {
-    sync_key_binding_widget(
-        state, state->terminal_zoom_out_key_input,
-        terminal_zoom_out_key_setting_key(),
-        terminal_zoom_out_key(state->draft_store));
-    sync_key_binding_reset_button(
-        state, state->terminal_zoom_out_key_reset_button,
-        terminal_zoom_out_key_setting_key());
-  }
-  if (state->terminal_send_break_key_input != nullptr) {
-    sync_key_binding_widget(
-        state, state->terminal_send_break_key_input,
-        terminal_send_break_key_setting_key(),
-        terminal_send_break_key(state->draft_store));
-    sync_key_binding_reset_button(
-        state, state->terminal_send_break_key_reset_button,
-        terminal_send_break_key_setting_key());
-  }
-  if (state->terminal_undock_key_input != nullptr) {
-    sync_key_binding_widget(
-        state, state->terminal_undock_key_input,
-        terminal_undock_key_setting_key(),
-        terminal_undock_key(state->draft_store));
-    sync_key_binding_reset_button(
-        state, state->terminal_undock_key_reset_button,
-        terminal_undock_key_setting_key());
+  for (const auto &editor : state->terminal_shortcut_editors) {
+    sync_terminal_shortcut(editor);
   }
   if (state->telnet_address_entry != nullptr) {
     sync_inheritable_entry(state->telnet_address_entry, state->draft_store,
@@ -4645,163 +4517,53 @@ static void on_terminal_return_code_changed(GtkComboBox *, gpointer data) {
   notify_changed(state);
 }
 
-enum class TerminalKeyBindingField {
-  zoom_in,
-  zoom_out,
-  send_break,
-
-  undock,
-};
-
-static KeyBindingInputWidgetState *terminal_key_binding_input(
-    SettingsWidgetState *state, TerminalKeyBindingField field) {
-  switch (field) {
-  case TerminalKeyBindingField::zoom_in:
-    return state->terminal_zoom_in_key_input;
-  case TerminalKeyBindingField::zoom_out:
-    return state->terminal_zoom_out_key_input;
-  case TerminalKeyBindingField::send_break:
-    return state->terminal_send_break_key_input;
-  case TerminalKeyBindingField::undock:
-    return state->terminal_undock_key_input;
+static void on_terminal_key_binding_changed(const TerminalShortcutEditor &editor) {
+  auto *state = editor.owner;
+  if (state->synchronizing) return;
+  if (key_binding_input_widget_is_valid(editor.input)) {
+    const auto key = editor.shortcut.key();
+    const auto text = key_binding_input_widget_text(editor.input);
+    set_explicit_setting_value(&state->draft_store, key, SettingValue{text});
+    set_key_binding_input_widget_empty_clear_enabled(editor.input, false);
+    gtk_entry_set_placeholder_text(
+        GTK_ENTRY(key_binding_input_widget_root(editor.input)),
+        settings_ui_text(text.empty() ? SettingsUiText::disabled
+                                      : SettingsUiText::press_key_combination));
+    sync_key_binding_reset_button(state, editor.reset, key);
   }
-  return nullptr;
-}
-
-static GtkWidget *terminal_key_binding_reset_button(
-    SettingsWidgetState *state, TerminalKeyBindingField field) {
-  switch (field) {
-  case TerminalKeyBindingField::zoom_in:
-    return state->terminal_zoom_in_key_reset_button;
-  case TerminalKeyBindingField::zoom_out:
-    return state->terminal_zoom_out_key_reset_button;
-  case TerminalKeyBindingField::send_break:
-    return state->terminal_send_break_key_reset_button;
-  case TerminalKeyBindingField::undock:
-    return state->terminal_undock_key_reset_button;
-  }
-  return nullptr;
-}
-
-static SettingKey terminal_key_binding_setting_key(
-    TerminalKeyBindingField field) {
-  switch (field) {
-  case TerminalKeyBindingField::zoom_in:
-    return terminal_zoom_in_key_setting_key();
-  case TerminalKeyBindingField::zoom_out:
-    return terminal_zoom_out_key_setting_key();
-  case TerminalKeyBindingField::send_break:
-    return terminal_send_break_key_setting_key();
-  case TerminalKeyBindingField::undock:
-    return terminal_undock_key_setting_key();
-  }
-  return {};
-}
-
-static std::string terminal_key_binding_effective_text(
-    const SettingsWidgetState *state, TerminalKeyBindingField field) {
-  switch (field) {
-  case TerminalKeyBindingField::zoom_in:
-    return terminal_zoom_in_key(state->draft_store);
-  case TerminalKeyBindingField::zoom_out:
-    return terminal_zoom_out_key(state->draft_store);
-  case TerminalKeyBindingField::send_break:
-    return terminal_send_break_key(state->draft_store);
-  case TerminalKeyBindingField::undock:
-    return terminal_undock_key(state->draft_store);
-  }
-  return {};
-}
-
-static void update_terminal_key_binding_from_widget(
-    SettingsWidgetState *state, TerminalKeyBindingField field) {
-  switch (field) {
-  case TerminalKeyBindingField::zoom_in:
-    update_terminal_zoom_in_key_from_widget(state);
-    return;
-  case TerminalKeyBindingField::zoom_out:
-    update_terminal_zoom_out_key_from_widget(state);
-    return;
-  case TerminalKeyBindingField::send_break:
-    update_terminal_send_break_key_from_widget(state);
-    return;
-  case TerminalKeyBindingField::undock:
-    update_terminal_undock_key_from_widget(state);
-    return;
-  }
-}
-
-static void on_terminal_key_binding_changed(
-    SettingsWidgetState *state, TerminalKeyBindingField field) {
-  if (state->synchronizing) {
-    return;
-  }
-  KeyBindingInputWidgetState *input =
-      terminal_key_binding_input(state, field);
-  if (!key_binding_input_widget_is_valid(input)) {
-    update_terminal_key_binding_validation(state);
-    notify_changed(state);
-    return;
-  }
-  update_terminal_key_binding_from_widget(state, field);
-  const SettingKey key = terminal_key_binding_setting_key(field);
-  const std::string effective =
-      terminal_key_binding_effective_text(state, field);
-  set_key_binding_input_widget_empty_clear_enabled(input, false);
-  gtk_entry_set_placeholder_text(
-      GTK_ENTRY(key_binding_input_widget_root(input)),
-      effective.empty()
-          ? settings_ui_text(SettingsUiText::disabled)
-          : settings_ui_text(SettingsUiText::press_key_combination));
-  GtkWidget *reset_button = terminal_key_binding_reset_button(state, field);
-  sync_key_binding_reset_button(state, reset_button, key);
   update_terminal_key_binding_validation(state);
   notify_changed(state);
 }
 
-static void reset_terminal_key_binding(SettingsWidgetState *state,
-                                       TerminalKeyBindingField field) {
-  const SettingKey key = terminal_key_binding_setting_key(field);
-  KeyBindingInputWidgetState *input =
-      terminal_key_binding_input(state, field);
-  GtkWidget *button = terminal_key_binding_reset_button(state, field);
-  clear_explicit_setting_value(&state->draft_store, key);
-  const std::string effective =
-      terminal_key_binding_effective_text(state, field);
+static void reset_terminal_key_binding(GtkButton *, gpointer data) {
+  const auto &editor = *static_cast<TerminalShortcutEditor *>(data);
+  auto *state = editor.owner;
+  clear_explicit_setting_value(&state->draft_store, editor.shortcut.key());
   const bool previous_synchronizing = state->synchronizing;
   state->synchronizing = true;
-  sync_key_binding_widget(state, input, key, effective);
-  sync_key_binding_reset_button(state, button, key);
+  sync_terminal_shortcut(editor);
   state->synchronizing = previous_synchronizing;
   update_terminal_key_binding_validation(state);
   notify_changed(state);
 }
 
-static void on_terminal_zoom_in_key_reset_clicked(GtkButton *,
-                                                  gpointer data) {
-  reset_terminal_key_binding(
-      static_cast<SettingsWidgetState *>(data),
-      TerminalKeyBindingField::zoom_in);
-}
-
-static void on_terminal_zoom_out_key_reset_clicked(GtkButton *,
-                                                   gpointer data) {
-  reset_terminal_key_binding(
-      static_cast<SettingsWidgetState *>(data),
-      TerminalKeyBindingField::zoom_out);
-}
-
-static void on_terminal_send_break_key_reset_clicked(GtkButton *,
-                                                     gpointer data) {
-  reset_terminal_key_binding(
-      static_cast<SettingsWidgetState *>(data),
-      TerminalKeyBindingField::send_break);
-}
-static void on_terminal_undock_key_reset_clicked(GtkButton *,
-                                                     gpointer data) {
-  reset_terminal_key_binding(
-      static_cast<SettingsWidgetState *>(data),
-      TerminalKeyBindingField::undock);
+static void attach_terminal_shortcut(SettingsWidgetState *state, GtkWidget *page,
+                                     int row, TerminalShortcut shortcut) {
+  auto &editor = state->terminal_shortcut_editors.emplace_back(state, shortcut);
+  const std::string prefix = std::string("terminal_") + shortcut.name;
+  editor.input = create_key_binding_input_widget({
+      .text = "",
+      .accessible_id = widget_id(state, (prefix + "_entry").c_str()),
+      .changed = [&editor]() { on_terminal_key_binding_changed(editor); },
+  });
+  editor.reset = gtk_button_new_with_label(settings_ui_text(SettingsUiText::reset));
+  assign_accessible_id(editor.reset,
+                       widget_id(state, (prefix + "_reset_button").c_str()).c_str());
+  g_signal_connect(editor.reset, "clicked", G_CALLBACK(reset_terminal_key_binding), &editor);
+  auto *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_box_pack_start(GTK_BOX(box), key_binding_input_widget_root(editor.input), TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(box), editor.reset, FALSE, FALSE, 0);
+  attach_row(page, row, shortcut.key(), box);
 }
 
 static void on_local_command_line_changed(GtkEditable *, gpointer data) {
@@ -5636,121 +5398,10 @@ create_terminal_pages(SettingsWidgetState *state) {
                      0);
   attach_row(page, 8, terminal_bell_sound_setting_key(), bell_sound_row);
 
-  const std::string zoom_in_id =
-      widget_id(state, "terminal_zoom_in_key_entry");
-  state->terminal_zoom_in_key_input = create_key_binding_input_widget({
-      .text = "",
-      .accessible_id = zoom_in_id,
-      .changed = [state]() {
-        on_terminal_key_binding_changed(state,
-                                        TerminalKeyBindingField::zoom_in);
-      },
-  });
-  GtkWidget *zoom_in_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-  gtk_box_pack_start(
-      GTK_BOX(zoom_in_row),
-      key_binding_input_widget_root(state->terminal_zoom_in_key_input),
-      TRUE, TRUE, 0);
-  state->terminal_zoom_in_key_reset_button =
-      gtk_button_new_with_label(settings_ui_text(SettingsUiText::reset));
-  const std::string zoom_in_reset_id =
-      widget_id(state, "terminal_zoom_in_key_reset_button");
-  assign_accessible_id(state->terminal_zoom_in_key_reset_button,
-                       zoom_in_reset_id.c_str());
-  g_signal_connect(state->terminal_zoom_in_key_reset_button, "clicked",
-                   G_CALLBACK(on_terminal_zoom_in_key_reset_clicked), state);
-  gtk_box_pack_start(GTK_BOX(zoom_in_row),
-                     state->terminal_zoom_in_key_reset_button, FALSE, FALSE,
-                     0);
-  attach_row(page, 9, terminal_zoom_in_key_setting_key(), zoom_in_row);
+  attach_terminal_shortcut(state, page, 9, zoom_in_shortcut);
+  attach_terminal_shortcut(state, page, 10, zoom_out_shortcut);
+  attach_terminal_shortcut(state, page, 11, send_break_shortcut);
 
-  const std::string zoom_out_id =
-      widget_id(state, "terminal_zoom_out_key_entry");
-  state->terminal_zoom_out_key_input = create_key_binding_input_widget({
-      .text = "",
-      .accessible_id = zoom_out_id,
-      .changed = [state]() {
-        on_terminal_key_binding_changed(state,
-                                        TerminalKeyBindingField::zoom_out);
-      },
-  });
-  GtkWidget *zoom_out_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-  gtk_box_pack_start(
-      GTK_BOX(zoom_out_row),
-      key_binding_input_widget_root(state->terminal_zoom_out_key_input),
-      TRUE, TRUE, 0);
-  state->terminal_zoom_out_key_reset_button =
-      gtk_button_new_with_label(settings_ui_text(SettingsUiText::reset));
-  const std::string zoom_out_reset_id =
-      widget_id(state, "terminal_zoom_out_key_reset_button");
-  assign_accessible_id(state->terminal_zoom_out_key_reset_button,
-                       zoom_out_reset_id.c_str());
-  g_signal_connect(state->terminal_zoom_out_key_reset_button, "clicked",
-                   G_CALLBACK(on_terminal_zoom_out_key_reset_clicked), state);
-  gtk_box_pack_start(GTK_BOX(zoom_out_row),
-                     state->terminal_zoom_out_key_reset_button, FALSE, FALSE,
-                     0);
-  attach_row(page, 10, terminal_zoom_out_key_setting_key(), zoom_out_row);
-
-  const std::string send_break_id =
-      widget_id(state, "terminal_send_break_key_entry");
-  state->terminal_send_break_key_input = create_key_binding_input_widget({
-      .text = "",
-      .accessible_id = send_break_id,
-      .changed = [state]() {
-        on_terminal_key_binding_changed(
-            state, TerminalKeyBindingField::send_break);
-      },
-  });
-  GtkWidget *send_break_row =
-      gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-  gtk_box_pack_start(
-      GTK_BOX(send_break_row),
-      key_binding_input_widget_root(state->terminal_send_break_key_input),
-      TRUE, TRUE, 0);
-  state->terminal_send_break_key_reset_button =
-      gtk_button_new_with_label(settings_ui_text(SettingsUiText::reset));
-  const std::string send_break_reset_id =
-      widget_id(state, "terminal_send_break_key_reset_button");
-  assign_accessible_id(state->terminal_send_break_key_reset_button,
-                       send_break_reset_id.c_str());
-  g_signal_connect(state->terminal_send_break_key_reset_button, "clicked",
-                   G_CALLBACK(on_terminal_send_break_key_reset_clicked),
-                   state);
-  gtk_box_pack_start(GTK_BOX(send_break_row),
-                     state->terminal_send_break_key_reset_button, FALSE,
-                     FALSE, 0);
-  attach_row(page, 11, terminal_send_break_key_setting_key(),
-             send_break_row);
-
-  const std::string undock_id =
-      widget_id(state, "terminal_undock_key_entry");
-  state->terminal_undock_key_input = create_key_binding_input_widget({
-      .text = "",
-      .accessible_id = undock_id,
-      .changed = [state]() {
-        on_terminal_key_binding_changed(
-            state, TerminalKeyBindingField::undock);
-      },
-  });
-  GtkWidget *undock_row =
-      gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-  gtk_box_pack_start(
-      GTK_BOX(undock_row),
-      key_binding_input_widget_root(state->terminal_undock_key_input),
-      TRUE, TRUE, 0);
-  state->terminal_undock_key_reset_button =
-      gtk_button_new_with_label(settings_ui_text(SettingsUiText::reset));
-  const std::string undock_reset_id =
-      widget_id(state, "terminal_undock_key_reset_button");
-  assign_accessible_id(state->terminal_undock_key_reset_button,
-                       undock_reset_id.c_str());
-  g_signal_connect(state->terminal_undock_key_reset_button, "clicked",
-                   G_CALLBACK(on_terminal_undock_key_reset_clicked),
-                   state);
-  gtk_box_pack_start(GTK_BOX(undock_row),
-                     state->terminal_undock_key_reset_button, FALSE,
-                     FALSE, 0);
   state->terminal_docking_enabled_combo = create_combo_box(widget_id(state, "terminal_docking_enabled_combo").c_str());
   g_signal_connect(state->terminal_docking_enabled_combo, "changed", G_CALLBACK(+[](GtkComboBox *combo, gpointer data) {
     auto *state = static_cast<SettingsWidgetState *>(data);
@@ -5762,8 +5413,11 @@ create_terminal_pages(SettingsWidgetState *state) {
     notify_changed(state);
   }), state);
   attach_row(page, 15, terminal_docking_enabled_setting_key(), state->terminal_docking_enabled_combo);
-  attach_row(page, 16, terminal_undock_key_setting_key(),
-             undock_row);
+  attach_terminal_shortcut(state, page, 16, undock_shortcut);
+  attach_terminal_shortcut(state, page, 17, move_tab_up_shortcut);
+  attach_terminal_shortcut(state, page, 18, move_tab_down_shortcut);
+  attach_terminal_shortcut(state, page, 19, previous_tab_shortcut);
+  attach_terminal_shortcut(state, page, 20, next_tab_shortcut);
 
   auto *font_panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
   auto *font_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -7523,10 +7177,9 @@ void destroy_settings_widget(SettingsWidgetState *state) {
     gtk_widget_destroy(state->terminal_bell_sound_dialog);
   }
   if (state->ftp_ca_dialog) gtk_widget_destroy(state->ftp_ca_dialog);
-  destroy_key_binding_input_widget(state->terminal_zoom_in_key_input);
-  destroy_key_binding_input_widget(state->terminal_zoom_out_key_input);
-  destroy_key_binding_input_widget(state->terminal_send_break_key_input);
-  destroy_key_binding_input_widget(state->terminal_undock_key_input);
+  for (const auto &editor : state->terminal_shortcut_editors) {
+    destroy_key_binding_input_widget(editor.input);
+  }
   destroy_key_binding_input_widget(
       state->general_open_connection_input);
   destroy_hyperlink_settings_editor(state->hyperlink_editor);

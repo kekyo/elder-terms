@@ -4313,6 +4313,21 @@ static void test_rebase_preserves_draft_overrides_and_dirty_state() {
 }
 
 static void test_key_binding_conflicts_are_resolved_per_layer() {
+  const auto tab_path = temporary_config_path("conflicting-tab-bindings");
+  write_config(tab_path,
+               "[terminal]\n"
+               "move_tab_down_key=ctrl+Page_Up\n"
+               "next_tab_key=\n");
+  const auto conflicting_tab = load_settings(
+      SettingsLoadOptions{.config_path = tab_path, .startup_config_path = std::nullopt}, 1.0);
+  remove_config(tab_path);
+  expect_true(warnings_contain(conflicting_tab.warnings, "conflicting terminal key bindings"),
+              "a move shortcut must not conflict with the inherited previous tab shortcut");
+  expect_true(elder_terms::setting_string_value_or_default(
+                  conflicting_tab.store, elder_terms::make_setting_key("terminal", "next_tab_key"), "") ==
+                  "ctrl+Page_Down",
+              "a conflict should restore all inherited tab shortcuts");
+
   const std::filesystem::path invalid_global_path =
       temporary_config_path("conflicting-global-bindings");
   write_config(invalid_global_path,

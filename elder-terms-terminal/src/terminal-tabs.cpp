@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <memory>
+#include <set>
 #include <gdk/gdkx.h>
 #define GETTEXT_PACKAGE "elder-terms"
 #include <glib/gi18n-lib.h>
@@ -27,6 +28,8 @@ struct TerminalTray {
   bool native_title_drag = false;
   TerminalTab *framed = nullptr;
   guint16 undock_keycode = 0;
+  std::set<guint16> tab_keys_down;
+  bool reveal_after_reorder = false;
 };
 struct TerminalTab {
   MainWindow *page;
@@ -164,6 +167,12 @@ void set_terminal_tab_external_peers(bool available) {
   update_drags();
 }
 
+static void update_tab_rows(TerminalTray *tray) {
+  for (auto *tab : tray->tabs)
+    gtk_widget_set_margin_top(tab->row, tab == tray->tabs.front() ? 0 : 2);
+  gtk_list_box_select_row(GTK_LIST_BOX(tray->list), GTK_LIST_BOX_ROW(tray->active->row));
+}
+
 static void refresh(TerminalTray *tray) {
   if (tray->tabs.empty()) {
     std::erase(trays, tray);
@@ -177,14 +186,13 @@ static void refresh(TerminalTray *tray) {
   if (tray->tabs.size() > 1) frame_page(tray, active);
   else restore_frame(tray);
   for (auto *tab : tray->tabs) {
-    gtk_widget_set_margin_top(tab->row, tab == tray->tabs.front() ? 0 : 2);
     tab->actions.host(tray->window, tray->body, tab == active);
   }
   gtk_stack_set_visible_child(GTK_STACK(tray->headers), active->page->header_bar);
   gtk_stack_set_visible_child(GTK_STACK(tray->pages), active->page->root_box);
   install_window_resize_borders(GTK_WINDOW(tray->window), active->page->frame_start_border,
       active->page->frame_end_border, active->page->frame_bottom_border);
-  gtk_list_box_select_row(GTK_LIST_BOX(tray->list), GTK_LIST_BOX_ROW(active->row));
+  update_tab_rows(tray);
   gtk_window_set_title(GTK_WINDOW(tray->window), gtk_label_get_text(GTK_LABEL(active->page->header_title_label)));
   focus_main_window_terminal_if_interactive(active->page);
 }
@@ -193,6 +201,55 @@ void select_terminal_tab(TerminalTab *tab) {
   if (tab->tray->active != tab) preserve_tray_size(tab->tray);
   tab->tray->active = tab;
   refresh(tab->tray);
+}
+
+static void reveal_active_row(TerminalTray *tray) {
+  GtkAllocation row;
+  gtk_widget_get_allocation(tray->active->row, &row);
+  auto *scroll = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(tray->sidebar));
+  gtk_adjustment_clamp_page(scroll, row.y, row.y + row.height);
+}
+
+static void move_active_tab(TerminalTray *tray, int position, int target) {
+  if (target < 0 || target >= static_cast<int>(tray->tabs.size())) return;
+  std::swap(tray->tabs[position], tray->tabs[target]);
+  // Each tab owns its row. Reinsert only the row, keeping the live terminal
+  // and its header in their stacks with the same focus and connection.
+  auto *row = tray->active->row;
+  unparent(row);
+  gtk_list_box_insert(GTK_LIST_BOX(tray->list), row, target);
+  update_tab_rows(tray);
+  tray->reveal_after_reorder = true;
+}
+
+static gboolean on_tab_key_press(GtkWidget *, GdkEventKey *event, gpointer data) {
+  auto *tray = static_cast<TerminalTray *>(data);
+  const int count = static_cast<int>(tray->tabs.size());
+  if (count < 2) return FALSE;
+  const auto &bindings = tray->active->page->key_bindings;
+  const auto modifiers = static_cast<GdkModifierType>(event->state & gtk_accelerator_get_default_mod_mask());
+  const auto matches = [&](const std::optional<KeyBinding> &binding) {
+    return binding && key_binding_matches(*binding, event->keyval, modifiers);
+  };
+  if (matches(bindings.undock)) {
+    tray->undock_keycode = event->hardware_keycode;
+    return TRUE;
+  }
+  const int position = gtk_list_box_row_get_index(GTK_LIST_BOX_ROW(tray->active->row));
+  if (matches(bindings.move_tab_up)) {
+    move_active_tab(tray, position, position - 1);
+  } else if (matches(bindings.move_tab_down)) {
+    move_active_tab(tray, position, position + 1);
+  } else if (matches(bindings.previous_tab) || matches(bindings.next_tab)) {
+    const int step = matches(bindings.previous_tab) ? -1 : 1;
+    select_terminal_tab(tray->tabs[(position + step + count) % count]);
+    reveal_active_row(tray);
+  } else {
+    return FALSE;
+  }
+  // The release can arrive on a different terminal with different bindings.
+  tray->tab_keys_down.insert(event->hardware_keycode);
+  return TRUE;
 }
 
 static void remove_page(TerminalTab *tab) {
@@ -333,6 +390,12 @@ static TerminalTray *make_tray(GtkWidget *window) {
   gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(tray->sidebar), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   gtk_widget_set_no_show_all(tray->sidebar, TRUE);
   tray->list = gtk_list_box_new();
+  g_signal_connect_after(tray->list, "size-allocate", G_CALLBACK(+[](GtkWidget *, GtkAllocation *, gpointer data) {
+    auto *tray = static_cast<TerminalTray *>(data);
+    if (!tray->reveal_after_reorder) return;
+    tray->reveal_after_reorder = false;
+    reveal_active_row(tray);
+  }), tray);
   auto *list_style = gtk_widget_get_style_context(tray->list);
   gtk_style_context_add_class(list_style, GTK_STYLE_CLASS_SIDEBAR);
   gtk_style_context_add_class(list_style, "terminal-tab-list");
@@ -389,21 +452,18 @@ static TerminalTray *make_tray(GtkWidget *window) {
     if (tab) focus_main_window_terminal_if_interactive(tab->page);
     return FALSE;
   }), tray);
-  g_signal_connect(window, "key-press-event", G_CALLBACK(+[](GtkWidget *, GdkEventKey *event, gpointer data) -> gboolean {
-    auto *tray = static_cast<TerminalTray *>(data);
-    if (tray->tabs.size() < 2 || !tray->active->actions.undock_key(event->keyval,
-        static_cast<GdkModifierType>(event->state & gtk_accelerator_get_default_mod_mask()))) return FALSE;
-    tray->undock_keycode = event->hardware_keycode;
-    return TRUE;
-  }), tray);
+  g_signal_connect(window, "key-press-event", G_CALLBACK(on_tab_key_press), tray);
   g_signal_connect(window, "key-release-event", G_CALLBACK(+[](GtkWidget *, GdkEventKey *event, gpointer data) -> gboolean {
     auto *tray = static_cast<TerminalTray *>(data);
+    if (tray->tab_keys_down.erase(event->hardware_keycode)) return TRUE;
     if (!tray->undock_keycode || event->hardware_keycode != tray->undock_keycode) return FALSE;
     tray->undock_keycode = 0;
     return undock_terminal_tab(tray->active);
   }), tray);
   g_signal_connect(window, "focus-out-event", G_CALLBACK(+[](GtkWidget *, GdkEventFocus *, gpointer data) -> gboolean {
-    static_cast<TerminalTray *>(data)->undock_keycode = 0;
+    auto *tray = static_cast<TerminalTray *>(data);
+    tray->undock_keycode = 0;
+    tray->tab_keys_down.clear();
     return FALSE;
   }), tray);
   trays.push_back(tray);
