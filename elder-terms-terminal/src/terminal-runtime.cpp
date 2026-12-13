@@ -1260,7 +1260,7 @@ TerminalRuntime *create_terminal_runtime(GtkWindow *window, GtkBox *content, Gtk
       ? BOXRIG_AMBIGUOUS_WIDTH_FONT : ambiguous_width == TerminalAmbiguousWidth::wide
       ? BOXRIG_AMBIGUOUS_WIDTH_WIDE : BOXRIG_AMBIGUOUS_WIDTH_NARROW;
   const auto status = checkpoint.empty() ? boxrig_terminal_create(&config, &runtime->terminal) :
-      boxrig_terminal_import_checkpoint(checkpoint.data(), checkpoint.size(), 64U * 1024 * 1024, &runtime->terminal);
+      boxrig_terminal_import_checkpoint(checkpoint.data(), checkpoint.size(), terminal_checkpoint_limit, &runtime->terminal);
   if (status != BOXRIG_STATUS_OK ||
       !ui_result(boxrig_ui_model_create(runtime->terminal, &runtime->model), "create model") ||
       !attach_widget(runtime)) {

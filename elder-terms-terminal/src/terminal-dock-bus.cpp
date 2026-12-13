@@ -313,7 +313,7 @@ cardio::promise<bool> terminal_dock_receive(std::string token, std::function<Doc
       auto *data = static_cast<const std::uint8_t *>(g_variant_get_fixed_array(bytes, &size, 1));
       const int fd_count = g_unix_fd_list_get_length(fds);
       const auto valid_optional_fd = [fd_count](int index) { return index >= -1 && index < fd_count; };
-      if (size == 0 || size > 64 * 1024 * 1024 || fd < 0 || fd >= fd_count ||
+      if (size == 0 || size > terminal_checkpoint_wire_limit || fd < 0 || fd >= fd_count ||
           !valid_optional_fd(control_fd) || !valid_optional_fd(decoder_fd) || !valid_optional_fd(encoder_fd) ||
           !g_uuid_string_is_valid(id)) throw std::runtime_error("Invalid terminal checkpoint");
       batch.pages.push_back({id, config, startup, title, launcher, settings, log, sftp, {data, data + size},

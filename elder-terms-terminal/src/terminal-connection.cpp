@@ -1250,6 +1250,18 @@ void terminal_connection_rollback_transport_handoff(TerminalConnection *connecti
   terminal_connection_rollback_local_handoff(connection);
 }
 
+static bool export_terminal_checkpoint(boxrig_session *session,
+    std::vector<std::uint8_t> &checkpoint, bool &input_finished) {
+  std::uint8_t *data = nullptr;
+  std::size_t length = 0;
+  if (boxrig_session_export_checkpoint(session, terminal_checkpoint_limit,
+          &data, &length, &input_finished) != BOXRIG_STATUS_OK) return false;
+  const std::unique_ptr<std::uint8_t, decltype(&boxrig_checkpoint_free)> bytes(data, boxrig_checkpoint_free);
+  if (length == 0 || length > terminal_checkpoint_wire_limit) return false;
+  checkpoint.assign(data, data + length);
+  return true;
+}
+
 cardio::promise<std::optional<TerminalLocalHandoff>> terminal_connection_prepare_local_handoff(
     TerminalConnection *connection) {
   if (!connection || !connection->operation ||
@@ -1280,23 +1292,11 @@ cardio::promise<std::optional<TerminalLocalHandoff>> terminal_connection_prepare
       terminal_connection_rollback_local_handoff(connection);
       co_return std::nullopt;
     }
-    std::uint8_t *data = nullptr;
-    std::size_t length = 0;
-    bool input_finished = false;
-    const auto status = boxrig_session_export_checkpoint(operation.session, 64 * 1024 * 1024,
-        &data, &length, &input_finished);
-    if (status != BOXRIG_STATUS_OK) {
+    TerminalLocalHandoff handoff;
+    if (!export_terminal_checkpoint(operation.session, handoff.checkpoint, handoff.input_finished)) {
       terminal_connection_rollback_local_handoff(connection);
       co_return std::nullopt;
     }
-    TerminalLocalHandoff handoff;
-    try {
-      handoff.checkpoint.assign(data, data + length);
-    } catch (...) {
-      boxrig_checkpoint_free(data);
-      throw;
-    }
-    boxrig_checkpoint_free(data);
     handoff.codecs = prepare_codecs(operation, connection->state.encoding);
     const int source_fd = operation.pty ? boxrig_posix_pty_descriptor(operation.pty) : operation.local_fd;
     const int fd = ::fcntl(source_fd, F_DUPFD_CLOEXEC, 0);
@@ -1304,7 +1304,6 @@ cardio::promise<std::optional<TerminalLocalHandoff>> terminal_connection_prepare
       terminal_connection_rollback_local_handoff(connection);
       co_return std::nullopt;
     }
-    handoff.input_finished = input_finished;
     handoff.master_fd = fd;
     handoff.child = connection->state.child;
     handoff.encoding = connection->state.encoding;
@@ -1350,20 +1349,11 @@ cardio::promise<std::optional<TerminalTransportHandoff>> terminal_connection_pre
       terminal_connection_rollback_transport_handoff(connection);
       co_return std::nullopt;
     }
-    std::uint8_t *data = nullptr;
-    std::size_t length = 0;
-    bool input_finished = false;
-    const auto status = boxrig_session_export_checkpoint(operation.session, 64 * 1024 * 1024,
-        &data, &length, &input_finished);
-    if (status != BOXRIG_STATUS_OK) {
+    TerminalTransportHandoff handoff;
+    if (!export_terminal_checkpoint(operation.session, handoff.checkpoint, handoff.input_finished)) {
       terminal_connection_rollback_transport_handoff(connection);
       co_return std::nullopt;
     }
-    TerminalTransportHandoff handoff;
-    try { handoff.checkpoint.assign(data, data + length); }
-    catch (...) { boxrig_checkpoint_free(data); throw; }
-    boxrig_checkpoint_free(data);
-    handoff.input_finished = input_finished;
     handoff.encoding = connection->state.encoding;
     handoff.queue_capacity = operation.incoming.storage.size();
     handoff.io_chunk_size = operation.chunk_size;
