@@ -19,8 +19,6 @@ struct TerminalTabActions {
   std::function<bool()> movable;
   /** Reports whether this page is ready for a cross-process handoff. */
   std::function<bool()> transferable;
-  /** Matches the configured undock accelerator. */
-  std::function<bool(guint, GdkModifierType)> undock_key;
   /** Publishes a drag offer for the ordered pages and selected page. */
   std::function<std::string(const std::vector<TerminalTab *> &, TerminalTab *)> offer;
   /** Receives a peer offer on this page's tray. */

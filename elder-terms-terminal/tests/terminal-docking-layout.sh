@@ -240,15 +240,15 @@ select_row 1 Second
 # border must be drawn at the outside of the whole tray, before the tab list.
 pixel_at() {
   local left right top bottom
-  read -r left right top bottom < <(frame_extents "$first")
-  xwd -silent -id "$first" | convert xwd:- -format "%[pixel:p{$((left+$1)),$2}]" info:
+  read -r left right top bottom < <(frame_extents "$1")
+  xwd -silent -id "$1" | convert xwd:- -format "%[pixel:p{$((left+$2)),$3}]" info:
 }
-is_pixel() { [[ $(pixel_at "$1" "$2") == "$3" ]]; }
-is_not_pixel() { [[ $(pixel_at "$1" "$2") != "$3" ]]; }
-wait_until is_pixel 7 250 'srgb(45,106,165)'
+is_pixel() { [[ $(pixel_at "$1" "$2" "$3") == "$4" ]]; }
+is_not_pixel() { [[ $(pixel_at "$1" "$2" "$3") != "$4" ]]; }
+wait_until is_pixel "$first" 7 250 'srgb(45,106,165)'
 if [[ ${ELDER_TERMS_LAYOUT_COMPACT:-} == 1 ]]; then
   window_height=$(xwininfo -id "$first" | sed -n 's/^ *Height: //p')
-  wait_until is_pixel 50 "$((window_height-8))" 'srgb(45,106,165)'
+  wait_until is_pixel "$first" 50 "$((window_height-8))" 'srgb(45,106,165)'
 fi
 drag_by_cells() {
   local id=$1 tab=$2 step=${3%% by *}
@@ -279,18 +279,18 @@ drag_by_cells() {
 }
 drag_by_cells "$first" Second "$second_grid"
 before_splitter=$(bounds "$first")
-initial_terminal=$(pixel_at 260 250)
+initial_terminal=$(pixel_at "$first" 260 250)
 xdotool mousemove "$((fx+234))" "$((fy+250))" mousedown 1
 xdotool mousemove --sync "$((fx+284))" "$((fy+250))" mouseup 1
-wait_until is_pixel 260 250 'srgb(250,250,250)'
+wait_until is_pixel "$first" 260 250 'srgb(250,250,250)'
 if [[ $initial_terminal == 'srgb(250,250,250)' ]]; then exit 1; fi
 stable_bounds "$before_splitter"
 select_row 0 First
-wait_until is_pixel 7 250 'srgb(165,29,45)'
+wait_until is_pixel "$first" 7 250 'srgb(165,29,45)'
 drag_by_cells "$first" First "$first_grid"
 after_drag=$(bounds "$first")
 select_row 1 Second
-wait_until is_pixel 7 250 'srgb(45,106,165)'
+wait_until is_pixel "$first" 7 250 'srgb(45,106,165)'
 stable_bounds "$after_drag"
 drag_by_cells "$first" Second "$second_grid"
 before_canvas=$(color_extent "$first" '#101216')
@@ -302,9 +302,12 @@ split() {
   detached=$(window Second) && [[ -n $detached && $detached != "$first" ]]
 }
 wait_until split
-wait_until is_not_pixel 50 250 'srgb(250,250,250)'
+wait_until is_not_pixel "$first" 50 250 'srgb(250,250,250)'
 stable_bounds "$before_split"
-wait_until is_pixel 7 250 'srgb(165,29,45)'
+wait_until is_pixel "$first" 7 250 'srgb(165,29,45)'
+# The detached window can be mapped before its first paint. Until its own
+# border appears, xwd may still see the pixels behind the new window.
+wait_until is_pixel "$detached" 3 250 'srgb(45,106,165)'
 after_canvas=$(color_extent "$detached" '#101216')
 if [[ $after_canvas != "$before_canvas" ]]; then
   echo "Terminal display changed on undock: $before_canvas -> $after_canvas pixels" >&2

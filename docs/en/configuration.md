@@ -106,11 +106,18 @@ block_copy_trim_trailing_spaces=false
 | `accessibility_enabled` | `true` exposes terminal text to screen readers; built-in default: `false` |
 | `return_code` | `auto`, `cr`, `lf`, or `crlf` |
 | `send_break_key` | The BREAK shortcut key combination; empty disables it |
-| `scrollback_lines` | Number of history lines, from 1,000 to 100,000. Defaults to 100,000 |
+| `scrollback_lines` | Number of history lines, from 1,000 to 1,000,000. Defaults to 1,000,000 |
 | `scrollback_compression` | History storage format. Choose `none` for uncompressed rows, `packed` for custom compression (default), or `deflate` for DEFLATE level 1. Changes also apply to existing history |
 | `docking_enabled` | `true` enables terminal docking (default). Set to `false` to exclude the window as both a docking source and a destination |
+| `move_tab_up_key` | Move the selected tab up one position. Defaults to `ctrl+shift+Page_Up` |
+| `move_tab_down_key` | Move the selected tab down one position. Defaults to `ctrl+shift+Page_Down` |
+| `previous_tab_key` | Switch to the previous tab. Defaults to `ctrl+Page_Up` |
+| `next_tab_key` | Switch to the next tab. Defaults to `ctrl+Page_Down` |
+| `undock_key` | Detach the selected tab into a separate window. Defaults to `ctrl+shift+u` |
 | `bell_sound` | `default` uses the desktop beep; a custom sound is an absolute path to an Ogg Vorbis or WAV (PCM) file |
 | `block_copy_trim_trailing_spaces` | `false` preserves trailing spaces in block copies; built-in default: `true` |
+
+Tab shortcuts follow the selected terminal's settings. Leave a value empty to disable an action, for example `next_tab_key=`. When the tab list is hidden, the terminal receives the keystrokes.
 
 See [selection and copying](text-selection.md) for whitespace and clipboard behavior.
 

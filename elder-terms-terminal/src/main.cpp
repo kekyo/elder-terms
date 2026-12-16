@@ -2231,10 +2231,6 @@ static ApplicationState *create_session(const elder_terms::LaunchOptions &launch
           !elder_terms::has_modal_dialog(app_state.window); },
       .transferable = [&app_state] { return can_transfer_terminal(&app_state) &&
           !elder_terms::terminal_widget_has_selected_text(BOXRIG_GTK3_TERMINAL_WIDGET(app_state.main_window->terminal)); },
-      .undock_key = [&app_state](guint key, GdkModifierType modifiers) {
-        const auto binding = elder_terms::terminal_key_bindings(app_state.settings_store).undock;
-        return binding && elder_terms::key_binding_matches(*binding, key, modifiers);
-      },
       .offer = offer_terminal_pages,
       .receive = [&app_state](std::string token, std::function<void(bool)> done) {
         receive_terminal_pages(&app_state, std::move(token), std::move(done));

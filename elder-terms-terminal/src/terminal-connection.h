@@ -66,6 +66,11 @@ struct TerminalCodecHandoff {
   std::vector<std::shared_ptr<cardio::promise<void>>> origins; /**< Keep the owner running until these jobs finish. */
 };
 
+/** boxrig checks the allocation for a million history rows against this limit on both export and import. */
+inline constexpr std::size_t terminal_checkpoint_limit = 128U * 1024 * 1024;
+/** Maximum serialized checkpoint per terminal in a docking message. */
+inline constexpr std::size_t terminal_checkpoint_wire_limit = 64U * 1024 * 1024;
+
 /** One prepared local PTY handoff; the caller owns and closes master_fd. */
 struct TerminalLocalHandoff {
   /** Versioned boxrig terminal image, including unsent core output. */

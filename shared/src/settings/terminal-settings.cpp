@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include <elder-terms/settings/terminal-settings.h>
+#include "terminal-shortcuts.h"
 
 #include <algorithm>
 #include <array>
@@ -18,9 +19,7 @@ namespace elder_terms {
 
 static constexpr glong default_terminal_width = 80;
 static constexpr glong default_terminal_height = 24;
-static constexpr glong default_terminal_scrollback_lines = 100000;
-static constexpr gint64 minimum_terminal_scrollback_lines = 1000;
-static constexpr gint64 maximum_terminal_scrollback_lines = 100000;
+static constexpr glong default_terminal_scrollback_lines = maximum_terminal_scrollback_lines;
 static constexpr char terminal_section[] = "terminal";
 static constexpr char terminal_width_key[] = "width";
 static constexpr char terminal_height_key[] = "height";
@@ -32,18 +31,10 @@ static constexpr char terminal_font_size_dip_key[] = "font_size_dip";
 static constexpr char terminal_font_families_key[] = "font_families";
 static constexpr char terminal_accessibility_enabled_key[] = "accessibility_enabled";
 static constexpr char terminal_bell_sound_key[] = "bell_sound";
-static constexpr char terminal_zoom_in_key_name[] = "zoom_in_key";
-static constexpr char terminal_zoom_out_key_name[] = "zoom_out_key";
-static constexpr char terminal_send_break_key_name[] = "send_break_key";
-static constexpr char terminal_undock_key_name[] = "undock_key";
 static constexpr char terminal_encoding_key[] = "encoding";
 static constexpr char terminal_backspace_code_key[] = "backspace_code";
 static constexpr char terminal_cursor_key_mode_key[] = "cursor_key_mode";
 static constexpr char terminal_return_code_key[] = "return_code";
-static constexpr char default_terminal_zoom_in_key[] = "ctrl+equal";
-static constexpr char default_terminal_zoom_out_key[] = "ctrl+minus";
-static constexpr char default_terminal_send_break_key[] = "";
-static constexpr char default_terminal_undock_key[] = "ctrl+shift+u";
 static constexpr char default_terminal_encoding[] = "UTF-8";
 static constexpr char default_terminal_backspace_code[] = "auto";
 static constexpr char default_terminal_cursor_key_mode[] = "normal";
@@ -140,7 +131,9 @@ static bool validate_scrollback_lines(const SettingValue &value,
   const auto *integer = std::get_if<gint64>(&value);
   if (integer == nullptr || *integer < minimum_terminal_scrollback_lines ||
       *integer > maximum_terminal_scrollback_lines) {
-    *reason = "must be an integer between 1000 and 100000";
+    *reason = "must be an integer between " +
+              std::to_string(minimum_terminal_scrollback_lines) + " and " +
+              std::to_string(maximum_terminal_scrollback_lines);
     return false;
   }
   return true;
@@ -496,18 +489,18 @@ TerminalTitlebarEffectsSettings terminal_titlebar_effects_settings(const Setting
 }
 
 SettingKey terminal_zoom_in_key_setting_key() {
-  return terminal_key(terminal_zoom_in_key_name);
+  return zoom_in_shortcut.key();
 }
 
 SettingKey terminal_zoom_out_key_setting_key() {
-  return terminal_key(terminal_zoom_out_key_name);
+  return zoom_out_shortcut.key();
 }
 
 SettingKey terminal_send_break_key_setting_key() {
-  return terminal_key(terminal_send_break_key_name);
+  return send_break_shortcut.key();
 }
 SettingKey terminal_undock_key_setting_key() {
-  return terminal_key(terminal_undock_key_name);
+  return undock_shortcut.key();
 }
 
 SettingKey terminal_encoding_setting_key() {
@@ -596,7 +589,7 @@ bool terminal_bell_sound_is_valid(const std::string &value,
 
 std::vector<SettingDefinition>
 terminal_setting_definitions(TerminalDisplaySettings terminal_defaults) {
-  return {
+  std::vector<SettingDefinition> definitions{
       {.key = terminal_ambiguous_width_setting_key(), .default_value = SettingValue{std::string("narrow")},
        .validate = validate_ambiguous_width},
       {.key = terminal_cursor_shape_setting_key(), .default_value = SettingValue{std::string("block")},
@@ -683,31 +676,8 @@ terminal_setting_definitions(TerminalDisplaySettings terminal_defaults) {
       },
       titlebar_effect_setting_definition(terminal_visual_bell_setting_key()),
       {
-          .key = terminal_zoom_in_key_setting_key(),
-          .default_value = SettingValue{std::string(default_terminal_zoom_in_key)},
-          .validate = validate_key_binding,
-      },
-      {
-          .key = terminal_zoom_out_key_setting_key(),
-          .default_value =
-              SettingValue{std::string(default_terminal_zoom_out_key)},
-          .validate = validate_key_binding,
-      },
-      {
-          .key = terminal_send_break_key_setting_key(),
-          .default_value =
-              SettingValue{std::string(default_terminal_send_break_key)},
-          .validate = validate_key_binding,
-      },
-      {
           .key = terminal_docking_enabled_setting_key(),
           .default_value = SettingValue{true},
-      },
-      {
-          .key = terminal_undock_key_setting_key(),
-          .default_value =
-              SettingValue{std::string(default_terminal_undock_key)},
-          .validate = validate_key_binding,
       },
       {
           .key = terminal_encoding_setting_key(),
@@ -734,6 +704,14 @@ terminal_setting_definitions(TerminalDisplaySettings terminal_defaults) {
           .validate = validate_terminal_return_code,
       },
   };
+  for (const auto &shortcut : terminal_shortcuts) {
+    definitions.push_back({
+        .key = shortcut.key(),
+        .default_value = SettingValue{std::string(shortcut.default_text)},
+        .validate = validate_key_binding,
+    });
+  }
+  return definitions;
 }
 
 TerminalDisplaySettings terminal_display_settings(const SettingsStore &store) {
@@ -779,57 +757,40 @@ TerminalBellSettings terminal_bell_settings(const SettingsStore &store) {
 }
 
 std::string terminal_zoom_in_key(const SettingsStore &store) {
-  return setting_string_value_or_default(store,
-                                         terminal_zoom_in_key_setting_key(),
-                                         default_terminal_zoom_in_key);
+  return zoom_in_shortcut.text(store);
 }
 
 std::string terminal_zoom_out_key(const SettingsStore &store) {
-  return setting_string_value_or_default(store,
-                                         terminal_zoom_out_key_setting_key(),
-                                         default_terminal_zoom_out_key);
+  return zoom_out_shortcut.text(store);
 }
 
 std::string terminal_send_break_key(const SettingsStore &store) {
-  return setting_string_value_or_default(
-      store, terminal_send_break_key_setting_key(),
-      default_terminal_send_break_key);
+  return send_break_shortcut.text(store);
 }
+
 std::string terminal_undock_key(const SettingsStore &store) {
-  return setting_string_value_or_default(
-      store, terminal_undock_key_setting_key(),
-      default_terminal_undock_key);
+  return undock_shortcut.text(store);
 }
 
 TerminalKeyBindings terminal_key_bindings(const SettingsStore &store) {
-  const KeyBindingParseResult zoom_in =
-      parse_key_binding(terminal_zoom_in_key(store));
-  const KeyBindingParseResult zoom_out =
-      parse_key_binding(terminal_zoom_out_key(store));
-  const KeyBindingParseResult send_break =
-      parse_key_binding(terminal_send_break_key(store));
-  const KeyBindingParseResult undock =
-      parse_key_binding(terminal_undock_key(store));
-  return {
-      .zoom_in = zoom_in.binding,
-      .zoom_out = zoom_out.binding,
-      .send_break = send_break.binding,
-      .undock = undock.binding,
-  };
+  TerminalKeyBindings bindings;
+  for (const auto &shortcut : terminal_shortcuts) {
+    bindings.*shortcut.binding = parse_key_binding(shortcut.text(store)).binding;
+  }
+  return bindings;
 }
 
 bool terminal_key_bindings_conflict(const SettingsStore &store) {
-  const TerminalKeyBindings bindings = terminal_key_bindings(store);
-  const auto conflict = [](const std::optional<KeyBinding> &left,
-                           const std::optional<KeyBinding> &right) {
-    return left.has_value() && right.has_value() &&
-           key_bindings_equal(*left, *right);
-  };
-  return conflict(bindings.zoom_in, bindings.zoom_out) ||
-         conflict(bindings.zoom_in, bindings.send_break) ||
-         conflict(bindings.zoom_out, bindings.send_break) ||
-         conflict(bindings.zoom_in, bindings.undock) || conflict(bindings.zoom_out, bindings.undock) ||
-         conflict(bindings.send_break, bindings.undock);
+  const auto bindings = terminal_key_bindings(store);
+  for (std::size_t i = 0; i < terminal_shortcuts.size(); ++i) {
+    const auto &left = bindings.*terminal_shortcuts[i].binding;
+    if (!left) continue;
+    for (std::size_t j = i + 1; j < terminal_shortcuts.size(); ++j) {
+      const auto &right = bindings.*terminal_shortcuts[j].binding;
+      if (right && key_bindings_equal(*left, *right)) return true;
+    }
+  }
+  return false;
 }
 
 } // namespace elder_terms

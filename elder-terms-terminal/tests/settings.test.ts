@@ -4052,7 +4052,7 @@ describe.concurrent('elder-terms-terminal settings', () => {
   it('applies runtime scrollback size changes to terminal', async (context) => {
     await runGtkTest(context, ['--test-fixture'], async (app) => {
       await waitForResult(async () => {
-        expect(await readFixtureTerminalScrollbackLines(app)).toBe(100000);
+        expect(await readFixtureTerminalScrollbackLines(app)).toBe(1000000);
       });
       await openSettingsDialog(app);
       await showTerminalSettingsPage(app);
