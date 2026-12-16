@@ -59,14 +59,17 @@ process.stdin.resume();`
             await initial.mainWindow.activate();
             await app.input.moveMouseTo(initial.gridX + 20, initial.gridY + 10);
             await scrollWheelWithControl(app, -1);
-            await waitForResult(async () => {
+            let before = await waitForResult(async () => {
               const layout = await readWindowCellLayout(app);
               expect(layout.fontSizeDip).toBeGreaterThan(initial.fontSizeDip);
               expect(layout.mainBounds).toEqual(initial.mainBounds);
+              expect(await readFile(size, 'utf8')).toBe(
+                layout.columns + 'x' + layout.rows
+              );
+              return layout;
             });
             for (const side of ['end', 'bottom'] as const) {
               const horizontal = side === 'end';
-              const before = await readWindowCellLayout(app);
               const rect = colored
                 ? (
                     await (
@@ -119,11 +122,14 @@ process.stdin.resume();`
               } finally {
                 await app.input.setMouseButton('left', false);
               }
-              const released = await readWindowCellLayout(app);
+              const released = await waitForResult(
+                async () => await readWindowCellLayout(app)
+              );
               expect(released.mainBounds).toEqual(held.mainBounds);
               expect(await readFile(size, 'utf8')).toBe(
                 held.columns + 'x' + held.rows
               );
+              before = released;
             }
           } finally {
             wm.kill();
