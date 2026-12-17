@@ -106,11 +106,18 @@ block_copy_trim_trailing_spaces=false
 | `accessibility_enabled` | `true` exposes terminal text to screen readers; built-in default: `false` |
 | `return_code` | `auto`, `cr`, `lf`, or `crlf` |
 | `send_break_key` | The BREAK shortcut key combination; empty disables it |
-| `scrollback_lines` | Number of history lines, from 1,000 to 100,000. Defaults to 100,000 |
+| `scrollback_lines` | Number of history lines, from 1,000 to 1,000,000. Defaults to 1,000,000 |
 | `scrollback_compression` | History storage format. Choose `none` for uncompressed rows, `packed` for custom compression (default), or `deflate` for DEFLATE level 1. Changes also apply to existing history |
 | `docking_enabled` | `true` enables terminal docking (default). Set to `false` to exclude the window as both a docking source and a destination |
+| `move_tab_up_key` | Move the selected tab up one position. Defaults to `ctrl+shift+Page_Up` |
+| `move_tab_down_key` | Move the selected tab down one position. Defaults to `ctrl+shift+Page_Down` |
+| `previous_tab_key` | Switch to the previous tab. Defaults to `ctrl+Page_Up` |
+| `next_tab_key` | Switch to the next tab. Defaults to `ctrl+Page_Down` |
+| `undock_key` | Detach the selected tab into a separate window. Defaults to `ctrl+shift+u` |
 | `bell_sound` | `default` uses the desktop beep; a custom sound is an absolute path to an Ogg Vorbis or WAV (PCM) file |
 | `block_copy_trim_trailing_spaces` | `false` preserves trailing spaces in block copies; built-in default: `true` |
+
+Tab shortcuts follow the selected terminal's settings. Leave a value empty to disable an action, for example `next_tab_key=`. When the tab list is hidden, the terminal receives the keystrokes.
 
 See [selection and copying](text-selection.md) for whitespace and clipboard behavior.
 
@@ -142,11 +149,11 @@ When the window size is constrained, such as when maximized or full screen, both
 
 In Terminal Appearance, Terminal padding sets the inset between each edge and the cells. It defaults to 2 device-independent pixels (DIPs).
 
-Drag the edge of a normal window to resize it in whole-cell steps. After a zoom that keeps the window size, the next drag uses the new cell size. For example, at 2× display scale, a row with an odd height in physical pixels gives a two-row vertical step. Maximized, full-screen, and tiled windows use the size assigned by the desktop. [boxrig GTK3 window sizing](https://github.com/kekyo/boxrig/blob/0.19.0/include/boxrig/gtk3/terminal_widget.h#L263-L275)
+Drag the edge of a normal window to resize it in whole-cell steps. After a zoom that keeps the window size, the next drag uses the new cell size. For example, at 2× display scale, a row with an odd height in physical pixels gives a two-row vertical step. Maximized, full-screen, and tiled windows use the size assigned by the desktop. [boxrig GTK3 window sizing](https://github.com/kekyo/boxrig/blob/1.1.0/include/boxrig/gtk3/terminal_widget.h#L263-L275)
 
 Vertical grid alignment defaults to Auto (`auto`). Output starts at the top while it fits. On overflow, the last row aligns with the bottom edge. For example, if the terminal contains 24 rows of output and the available height is one pixel short of 24 rows, only the top pixel of the first row is clipped. Top (`top`) shows 23 complete rows from the top and leaves space below them. Both modes report 23 rows to the connection. Only complete columns are visible, with any extra width left on the right.
 
-On Ubuntu 24.04 with GTK3 package `3.24.41-4ubuntu1.3` and Weston 13.0.0, a Wayland window can return to an earlier drag size when you release the mouse button. [boxrig terminal guide](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/boxrig_term.md#change-fonts-and-appearance)
+On Ubuntu 24.04 with GTK3 package `3.24.41-4ubuntu1.3` and Weston 13.0.0, a Wayland window can return to an earlier drag size when you release the mouse button. [boxrig terminal guide](https://github.com/kekyo/boxrig/blob/1.1.0/docs/en/boxrig_term.md#change-fonts-and-appearance)
 
 For `ambiguous_width`, `narrow` means one column, `wide` means two, and `font` means font dependent. The built-in default is `narrow`.
 Save and reopen the terminal after changing the width policy.

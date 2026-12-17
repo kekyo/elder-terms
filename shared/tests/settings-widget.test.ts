@@ -2034,7 +2034,7 @@ describe.concurrent('shared settings widget', () => {
           await waitForEntryPlaceholder(
             app,
             'settings_terminal_scrollback_lines_entry',
-            '100000 (built-in default)'
+            '1000000 (built-in default)'
           );
           await waitForEntryPlaceholder(
             app,
@@ -6881,7 +6881,7 @@ describe.concurrent('shared settings widget', () => {
     }
   });
 
-  it('accepts only terminal scrollback sizes from 1000 through 100000', async (context) => {
+  it('accepts only terminal scrollback sizes from 1000 through 1000000', async (context) => {
     await runSharedGtkTest(
       context,
       ['--page=terminal', '--save'],
@@ -6897,34 +6897,34 @@ describe.concurrent('shared settings widget', () => {
         await waitForEntryPlaceholder(
           app,
           'settings_terminal_scrollback_lines_entry',
-          '100000 (built-in default)'
+          '1000000 (built-in default)'
         );
         await scrollbackLines.setText('999');
         await waitForEntryIconTooltip(
           app,
           'settings_terminal_scrollback_lines_entry',
-          'Value must be between 1000 and 100000'
+          'Value must be between 1000 and 1000000'
         );
         await expectInsensitive(apply);
         await expectInsensitive(save);
 
-        await scrollbackLines.setText('100001');
+        await scrollbackLines.setText('1000001');
         await waitForEntryIconTooltip(
           app,
           'settings_terminal_scrollback_lines_entry',
-          'Value must be between 1000 and 100000'
+          'Value must be between 1000 and 1000000'
         );
         await expectInsensitive(apply);
         await expectInsensitive(save);
 
-        await scrollbackLines.setText('100000');
+        await scrollbackLines.setText('1000000');
         await waitForResult(async () => {
           await expectSensitive(apply);
           await expectSensitive(save);
         });
         await expectElementKind(apply, 'button').click();
         expect((await waitForAppliedStore(app)).scrollback_lines).toBe(
-          '100000'
+          '1000000'
         );
       }
     );
@@ -7081,6 +7081,58 @@ describe.concurrent('shared settings widget', () => {
         const store = await waitForAppliedStore(app);
         expect(store.zoom_in_key).toBe('');
         expect(store.zoom_in_key_explicit).toBe('true');
+      }
+    );
+  });
+
+  it('edits and resets tab shortcuts and checks them against other terminal actions', async (context) => {
+    await runSharedGtkTest(
+      context,
+      ['--page=terminal', '--save'],
+      async ({ app }) => {
+        await showTerminalPage(app);
+        await scrollTerminalFieldIntoView(
+          app,
+          'settings_terminal_next_tab_key_entry'
+        );
+        const moveUp = await expectInheritedEntry(
+          app,
+          'settings_terminal_move_tab_up_key_entry',
+          'ctrl+shift+Page_Up (built-in default)'
+        );
+        await expectInheritedEntry(
+          app,
+          'settings_terminal_move_tab_down_key_entry',
+          'ctrl+shift+Page_Down (built-in default)'
+        );
+        const previous = await expectInheritedEntry(
+          app,
+          'settings_terminal_previous_tab_key_entry',
+          'ctrl+Page_Up (built-in default)'
+        );
+        await expectInheritedEntry(
+          app,
+          'settings_terminal_next_tab_key_entry',
+          'ctrl+Page_Down (built-in default)'
+        );
+        const save = await app.getById('settings_save_button');
+        await captureKeyBinding(app, moveUp, ['control', 'shift'], 'u');
+        await expectInsensitive(save);
+        await captureKeyBinding(app, moveUp, ['control', 'alt'], 'Up');
+        await expectEntryText(moveUp, 'ctrl+alt+Up');
+        await expectSensitive(save);
+        await captureKeyBinding(app, previous, ['control', 'alt'], 'Up');
+        await expectInsensitive(save);
+        await expectElementKind(
+          await app.getById('settings_terminal_previous_tab_key_reset_button'),
+          'button'
+        ).click();
+        await waitForEntryPlaceholder(
+          app,
+          'settings_terminal_previous_tab_key_entry',
+          'ctrl+Page_Up (built-in default)'
+        );
+        await expectSensitive(save);
       }
     );
   });

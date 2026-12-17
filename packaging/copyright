@@ -4,7 +4,7 @@ Source: https://github.com/kekyo/elder-terms
 Comment: The bundled boxrig runtime includes third-party code and data under
  their own licenses. Its component list and complete notices are installed in
  /usr/share/doc/elder-terms/licenses/boxrig/.
- See https://github.com/kekyo/boxrig/tree/e327a39/packaging/licenses
+ See https://github.com/kekyo/boxrig/tree/1.1.0/packaging/licenses
  The bundled jemalloc license is installed in
  /usr/share/doc/elder-terms/licenses/jemalloc/COPYING.
  The bundled libsmb2 license index, LGPL 2.1 text, and corresponding unmodified

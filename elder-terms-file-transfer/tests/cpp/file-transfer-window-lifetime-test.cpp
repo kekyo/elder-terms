@@ -460,6 +460,21 @@ static cardio::promise<void> verify_async(
       }
       auto *entry_path = gtk_tree_model_get_path(model, &entry);
       const int row = gtk_tree_path_get_indices(entry_path)[0];
+      auto *size_column = gtk_tree_view_get_column(browser, 1);
+      GdkRectangle size_area{};
+      gtk_tree_view_get_cell_area(browser, entry_path, size_column, &size_area);
+      auto *size_cells = gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(size_column));
+      for (const auto bytes : {260, 999'999'999}) {
+        auto *label = g_format_size(bytes);
+        gtk_tree_store_set(GTK_TREE_STORE(model), &entry, 1, label, -1);
+        g_free(label);
+        gtk_tree_view_column_cell_set_cell_data(size_column, model, &entry, FALSE, FALSE);
+        int width = 0;
+        gtk_cell_renderer_get_preferred_width(
+            GTK_CELL_RENDERER(size_cells->data), GTK_WIDGET(browser), nullptr, &width);
+        expect(size_area.width >= width, "The size column must fit the complete value and unit");
+      }
+      g_list_free(size_cells);
       gtk_tree_path_free(entry_path);
       auto *accessible = atk_table_ref_at(ATK_TABLE(gtk_widget_get_accessible(GTK_WIDGET(browser))), row, 0);
       expect(accessible && g_strcmp0(atk_object_get_name(accessible), "Icon test.PDF") == 0,

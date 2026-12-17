@@ -410,6 +410,7 @@ test('boxrig-macros-test', boxrig_macros_test)
 boxrig_links_test = executable('boxrig-links-test',
   ['tests/cpp/boxrig-links-test.cpp', 'src/terminal-links.cpp',
    'src/terminal-hyperlink-action.cpp'],
+  link_args: ['-Wl,--wrap=boxrig_terminal_query_hyperlink_ranges'],
   dependencies: [boxrig_deps['boxrig-ui'], elder_terms_dep])
 test('boxrig-links-test', boxrig_links_test)
 

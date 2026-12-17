@@ -195,6 +195,15 @@ On supported X11 desktops, drag a window by its title text, empty title bar, or 
 
 Click a row on the left to display its terminal on the right and give it keyboard focus. The list starts at 220 logical pixels wide when space permits. Drag the splitter between the list and terminal to adjust its width.
 
+When the tab list is visible, use these shortcuts to switch terminals or reorder tabs. You can change the shortcuts for each connection on the Terminal tab.
+
+| Action | Up | Down |
+| --- | --- | --- |
+| Switch to the previous or next terminal | `Ctrl+Page Up` | `Ctrl+Page Down` |
+| Move the selected tab one position | `Ctrl+Shift+Page Up` | `Ctrl+Shift+Page Down` |
+
+Switching wraps between the first and last tabs. Moving a tab stops at either end of the list and keeps that tab selected.
+
 The receiving window keeps its size and position when you dock terminals, switch tabs, or change the width of the list. Each terminal fits its rows and columns to the available space using its own font. Its “Vertical grid alignment” setting determines how rows appear when the height falls between cell boundaries. Only complete columns are visible. Dragging the window frame resizes it in steps of the selected terminal's cell size.
 
 “Allow terminal docking” on the Terminal tab is enabled by default. Turning it off prevents the window from joining other terminals or accepting them. If a window already has several tabs, turning it off for any tab applies this restriction to the whole window.
@@ -715,8 +724,8 @@ The default for TELNET and SSH is `xterm-256color`. Use global or connection set
 
 ![Scrollback buffer settings](./images/scrollback-settings.png)
 
-"Scrollback lines" on the "Terminal" tab sets the normal-screen history, from 1,000 to 100,000 lines.
-The default is 100,000 lines. “Scrollback storage” offers uncompressed history, custom compression (the default), and DEFLATE level 1. Custom compression packs text and attributes for each offscreen row.
+"Scrollback lines" on the "Terminal" tab sets the normal-screen history, from 1,000 to 1,000,000 lines. The default is 1,000,000 lines.
+“Scrollback storage” offers uncompressed history, custom compression (the default), and DEFLATE level 1. Custom compression packs text and attributes for each offscreen row.
 
 ## Configuring the BEL Sound
 
@@ -810,7 +819,7 @@ Desktop transparency requires a compositor that combines the windows on your des
 Frosted glass requests a compositor effect that blurs the desktop behind the terminal; text and background images remain sharp.
 The settings panel reports the actual state. Unavailable blur falls back to transparency, and unavailable transparency falls back to an opaque background.
 "Frosted glass requested" means the request was accepted; compositor effect settings still determine whether the blur appears.
-See [boxrig's background effects](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/background.md) for platform requirements.
+See [boxrig's background effects](https://github.com/kekyo/boxrig/blob/1.1.0/docs/en/background.md) for platform requirements.
 
 ## Improving Text Color Visibility
 
@@ -842,7 +851,7 @@ E's preview uses the standard palette. The actual display can differ when the co
 
 Only one color filter can be selected, so reversal and the existing Oklch filter are mutually exclusive. Color discrimination assistance can be combined with every mode and is applied before reversal. Logical terminal colors, text, communication, copied text, and logs remain unchanged.
 
-Background images, the desktop behind transparent windows, Kitty images, and intrinsic color-emoji pixels are not reversed. Check the actual display when combining reversal with transparency or images. See [boxrig's supported filtering scope](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/color-filters.md).
+Background images, the desktop behind transparent windows, Kitty images, and intrinsic color-emoji pixels are not reversed. Check the actual display when combining reversal with transparency or images. See [boxrig's supported filtering scope](https://github.com/kekyo/boxrig/blob/1.1.0/docs/en/color-filters.md).
 
 See the [settings reference](./docs/en/configuration.md#background-and-color-correction) for INI syntax.
 
@@ -871,7 +880,7 @@ Oklch remains independent when recoloring strength is zero.
 
 Correction affects display only. Communication, logical terminal colors, copied text, and logs remain unchanged.
 Background images, the desktop behind transparent windows, Kitty images, and intrinsic color-emoji pixels are excluded.
-See [boxrig's display color filters](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/color-filters.md) for the supported scope.
+See [boxrig's display color filters](https://github.com/kekyo/boxrig/blob/1.1.0/docs/en/color-filters.md) for the supported scope.
 
 ## Ambiguous Character Width
 
@@ -892,16 +901,16 @@ If input positions or borders become misaligned, select one or two columns to ma
 
 A cell is a position at one terminal row and column. Text is drawn in the terminal's cell order to support terminal applications that place borders and text at specific rows and columns (TUIs).
 Contextual shaping, such as joining Arabic letters, is retained while right-to-left text keeps its cell order. Text is not reordered bidirectionally as it would be in a browser paragraph.
-Selection, copying, and link clicks use the same cell positions. See [boxrig's text layout](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/fonts-and-layout.md).
+Selection, copying, and link clicks use the same cell positions. See [boxrig's text layout](https://github.com/kekyo/boxrig/blob/1.1.0/docs/en/fonts-and-layout.md).
 
 Adding the emoji presentation selector VS16 (U+FE0F) preserves the base character's column width. For example, adding VS16 to a one-column `❤` produces a one-column `❤️`.
 Emoji that are already wide, flags, and keycaps remain two columns. This policy is separate from the ambiguous character width setting.
 
 Solid block characters such as `█` and `▀` are drawn as cell-aligned rectangles to avoid gaps between adjacent blocks.
-Shading, box-drawing characters, blocks with combining characters, and IME preedit text use the font. Copying returns the original text. See [boxrig's block rendering](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/renderers.md).
+Shading, box-drawing characters, blocks with combining characters, and IME preedit text use the font. Copying returns the original text. See [boxrig's block rendering](https://github.com/kekyo/boxrig/blob/1.1.0/docs/en/renderers.md).
 
 The Kitty graphics protocol is also supported. Applications can store images before placing them, then replace or delete displayed images.
-Large images sent in chunks work with both Cairo and OpenGL. See [boxrig's graphics protocol reference](https://github.com/kekyo/boxrig/blob/0.19.0/docs/en/reference/graphics.md) for the supported scope.
+Large images sent in chunks work with both Cairo and OpenGL. See [boxrig's graphics protocol reference](https://github.com/kekyo/boxrig/blob/1.1.0/docs/en/reference/graphics.md) for the supported scope.
 
 ## Configuring Font Families
 
@@ -1120,7 +1129,7 @@ elder-terms bundles the following libraries, each covered by its own license.
 
 | Library | Use | License |
 | --- | --- | --- |
-| [boxrig](https://github.com/kekyo/boxrig) | Terminal control sequence parsing and rendering | [MIT](https://github.com/kekyo/boxrig/blob/0.19.0/LICENSE) |
+| [boxrig](https://github.com/kekyo/boxrig) | Terminal control sequence parsing and rendering | [MIT](https://github.com/kekyo/boxrig/blob/1.1.0/LICENSE) |
 | [cardio](https://github.com/kekyo/cardio) | Asynchronous I/O | [MIT](https://github.com/kekyo/cardio/blob/31e8149ce52cdfdaaa48838ca9de39288074885c/LICENSE) |
 | [libxyzm](https://github.com/kekyo/libxyzm) | X/Y/ZMODEM file transfers | [MIT](https://github.com/kekyo/libxyzm/blob/b1cd04cfd2769bbd1a5a6bc6990d60338b5a3cf5/LICENSE) |
 | [jemalloc](https://github.com/jemalloc/jemalloc) | Memory allocation and management | [BSD-2-Clause](https://github.com/jemalloc/jemalloc/blob/7a34f18502e7b222724097cdcd499b437d189acc/COPYING) |
@@ -1129,7 +1138,7 @@ elder-terms bundles the following libraries, each covered by its own license.
 
 boxrig also includes utf8proc, libpng, zlib, and data or generated code from
 Unicode and the Wayland protocols.
-See [boxrig's license list](https://github.com/kekyo/boxrig/blob/0.19.0/packaging/licenses/README.md)
+See [boxrig's license list](https://github.com/kekyo/boxrig/blob/1.1.0/packaging/licenses/README.md)
 for each component's license.
 
 Distribution packages include the licenses and notices for boxrig, jemalloc,
@@ -1151,6 +1160,12 @@ Distribution packages include the licenses and notices under
 
 ## History
 
+- 1.16.0
+  - When the tab list is visible, press `Ctrl+Page Up` or `Ctrl+Page Down` to switch tabs. Hold `Shift` as well to move the selected tab up or down. You can customize these [tab shortcuts](#grouping-running-terminals) for each connection.
+  - Raised the default and maximum scrollback from 100,000 to 1,000,000 lines per terminal, including docked terminals.
+  - Updated to boxrig 1.1.0. The terminal now uses less CPU time to update link underlines and process hyperlinks supplied by applications (OSC 8).
+  - The pointer now returns to an arrow when you move it from a link to the terminal scrollbar.
+  - Both panes of the file transfer window now show file sizes and modification times in full.
 - 1.15.0
   - Running local, SSH, TELNET, and serial terminals can share a tabbed window. Drag a tab to another terminal window or press `Ctrl+Shift+U` to detach it. Each session keeps its connection and character encoding. [Grouping running terminals](#grouping-running-terminals)
   - Each tab uses its session's title and colors and can show notifications for incoming data and terminal bells. The receiving window keeps its size and position when you dock a terminal or switch tabs. Docking can be disabled per connection.

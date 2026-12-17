@@ -100,6 +100,88 @@ describe.concurrent('elder-terms-terminal terminal links', () => {
   });
 
   for (const backend of ['opengl', 'cairo']) {
+    it(`keeps the arrow over the terminal scrollbar after hovering a link with ${backend}`, async (context) => {
+      await withTemporaryDirectory(async (directory) => {
+        const exec = promisify(execFile);
+        const probe = join(directory, 'x11-pointer');
+        await exec('cc', [
+          fileURLToPath(
+            new URL('../../shared/tests/x11-pointer.c', import.meta.url)
+          ),
+          '-lX11',
+          '-lXfixes',
+          '-o',
+          probe,
+        ]);
+        const peer = join(directory, 'scrollback.mjs');
+        const config = join(directory, 'connection.ini');
+        const output =
+          'history\r\n'.repeat(72) +
+          '\x1b[2J\x1b[Hhttps://example.test/ ordinary text';
+        await writeFile(
+          peer,
+          `process.stdin.resume(); process.stdout.write(${JSON.stringify(output)});`
+        );
+        await writeFile(
+          config,
+          `[local]\ncommand_line=${process.execPath} ${peer}\n`
+        );
+        await runGtkTest(
+          context,
+          ['-c', config],
+          async (app) => {
+            const env = await app.environment();
+            // Give this virtual desktop a named arrow so XFixes can identify it.
+            await exec('xsetroot', ['-cursor_name', 'left_ptr'], { env });
+            const bar = await app.getById('terminal_scrollbar');
+            if (bar.kind !== 'scrollbar')
+              throw new Error('Missing terminal scrollbar');
+            await waitForResult(async () =>
+              expect((await bar.valueInfo()).value).toBeGreaterThan(0)
+            );
+            const layout = await readWindowCellLayout(app);
+            const bounds = (await bar.capture()).bounds;
+            const barX = bounds.x + bounds.width / 2;
+            const rowY = layout.gridY + layout.cellHeight / 2;
+            const plainX = layout.gridX + 25.5 * layout.cellWidth;
+            const expectCursorAt = async (
+              x: number,
+              y: number,
+              name: RegExp
+            ) => {
+              await app.input.moveMouseTo(Math.floor(x), Math.floor(y));
+              await waitForResult(async () =>
+                expect((await exec(probe, [], { env })).stdout.trim()).toMatch(
+                  name
+                )
+              );
+            };
+            await app.input.moveMouseTo(Math.floor(plainX), Math.floor(rowY));
+            await expectCursorAt(
+              layout.gridX + 2.5 * layout.cellWidth,
+              rowY,
+              /^(hand2?|pointer)$/
+            );
+            await expectCursorAt(
+              barX,
+              bounds.y + bounds.height / 4,
+              /^(left_ptr|default|arrow)$/
+            );
+            await expectCursorAt(plainX, rowY, /^(xterm|text|ibeam)$/);
+            await expectCursorAt(
+              barX,
+              bounds.y + bounds.height * 0.9,
+              /^(left_ptr|default|arrow)$/
+            );
+          },
+          {
+            isolatedDisplay: true,
+            env: backend === 'cairo' ? { GDK_GL: 'disable' } : {},
+          }
+        );
+      });
+    });
+
     it(`opens and copies delimited local paths with ${backend}`, async (context) => {
       await withTemporaryDirectory(async (directory) => {
         const homeDirectory = join(directory, 'local home');

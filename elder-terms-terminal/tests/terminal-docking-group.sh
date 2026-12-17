@@ -40,6 +40,10 @@ command_line=$scratch/$tab.sh
 width=60
 height=20
 SETTINGS
+  if [[ $tab == Beta ]]; then
+    # The active tab supplies its own shortcuts, including after a handoff.
+    printf 'previous_tab_key=ctrl+shift+Up\nnext_tab_key=\n' >> "$scratch/$tab.ini"
+  fi
   "$binary" -c "$scratch/$tab.ini" >"$scratch/$tab.log" 2>&1 & pids+=($!)
 done
 window() { xdotool search --onlyvisible --name "elder-terms .* $1$" | tail -1; }
@@ -98,6 +102,34 @@ send_to() {
   xdotool key Return
   wait_until grep -qx "$(cat "$scratch/$tab.pid"):group-$tab" "$scratch/$tab.input"
 }
+expect_page_down_input() {
+  local tab=$1
+  xdotool key ctrl+Page_Down Return
+  wait_until grep -Fqx "$(cat "$scratch/$tab.pid"):"$'\e[6;5~' "$scratch/$tab.input"
+}
+# Cycle at the ends of the list. Reordering stops at each end and keeps
+# the same shell selected. Clicking the row checks the displayed order too.
+xdotool windowactivate --sync "$delta"
+select_row 0
+wait_until selected Delta
+xdotool key ctrl+Page_Up
+wait_until selected Gamma
+xdotool key ctrl+shift+Page_Down ctrl+Page_Down
+wait_until selected Delta
+xdotool key ctrl+shift+Page_Up ctrl+shift+Page_Down
+send_to Delta
+xdotool key ctrl+Page_Up
+wait_until selected Alpha
+select_row 1
+wait_until selected Delta
+xdotool key ctrl+shift+Page_Up ctrl+Page_Down
+wait_until selected Alpha
+xdotool key ctrl+Page_Down
+wait_until selected Beta
+expect_page_down_input Beta
+xdotool key ctrl+shift+Up
+wait_until selected Alpha
+send_to Alpha
 # The moved pages and the original destination all retain their shell process.
 for row in 0 1 2 3; do
   case "$row" in
@@ -124,6 +156,7 @@ send_to Gamma
 # A single remaining terminal has no tab list and closes with its window.
 [[ $(xdotool getwindowgeometry --shell "$delta") == "$group_bounds" ]]
 xdotool windowactivate --sync "$delta"
+expect_page_down_input Gamma
 width=$(xwininfo -id "$delta" | awk '/Width:/{print $2}')
 xdotool mousemove --window "$delta" "$((width-25))" 27 click 1
 wait_until shell_gone Gamma

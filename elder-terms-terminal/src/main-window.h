@@ -69,6 +69,8 @@ struct MainWindow {
   GdkScreen *style_screen = nullptr;
   /** Whether this session supplies the native tray title and controls. */
   bool selected = true;
+  /** Effective shortcuts for this session, shared by its terminal and tab list. */
+  TerminalKeyBindings key_bindings;
   /** Header bar widget. */
   GtkWidget *header_bar = nullptr;
   /** Docked row using this session's title, palette and icon while attached. */

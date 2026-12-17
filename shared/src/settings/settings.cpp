@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include <elder-terms/settings.h>
+#include "terminal-shortcuts.h"
 
 #include <algorithm>
 #include <cctype>
@@ -545,16 +546,10 @@ static void resolve_terminal_key_binding_conflict(
     return;
   }
 
-  warnings->push_back(
-      "Warning: conflicting terminal key bindings among [terminal] "
-      "zoom_in_key, [terminal] zoom_out_key, [terminal] send_break_key, and [terminal] undock_key; "
-      "using fallbacks");
-  restore_setting_entry(store, previous, terminal_zoom_in_key_setting_key());
-  restore_setting_entry(store, previous, terminal_zoom_out_key_setting_key());
-  restore_setting_entry(store, previous,
-                        terminal_send_break_key_setting_key());
-  restore_setting_entry(store, previous,
-                        terminal_undock_key_setting_key());
+  warnings->push_back("Warning: conflicting terminal key bindings in [terminal]; using fallbacks");
+  for (const auto &shortcut : terminal_shortcuts) {
+    restore_setting_entry(store, previous, shortcut.key());
+  }
 }
 
 static bool is_connection_only_key(const SettingKey &key) {
