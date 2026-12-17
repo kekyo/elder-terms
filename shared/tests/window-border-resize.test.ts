@@ -181,7 +181,7 @@ for (const application of ['terminal', 'file-transfer']) {
                   ? /(?:nwse|nesw)-resize|[bf]d_double_arrow|corner|size_[bf]diag/
                   : /(?:n|s|ns)-resize|v_double_arrow|size_ver/
                 : /(?:w|e|ew)-resize|h_double_arrow|size_hor/;
-              const { x, y, before } = await waitForResult(async () => {
+              const { x, y, before, bounds } = await waitForResult(async () => {
                 const bounds = (await header.capture()).bounds;
                 const before = await window.bounds();
                 const inset = Math.floor(width / 2);
@@ -201,7 +201,7 @@ for (const application of ['terminal', 'file-transfer']) {
                 expect((await exec(probe, [], { env })).stdout.trim()).toMatch(
                   cursor
                 );
-                return { x, y, before };
+                return { x, y, before, bounds };
               });
               await evidence.log('Header drag', {
                 horizontal,
@@ -247,6 +247,15 @@ for (const application of ['terminal', 'file-transfer']) {
                 });
               } finally {
                 await app.input.setMouseButton('left', false);
+              }
+              if (horizontal) {
+                // X11 can report the new window size before GTK allocates the
+                // header. Its old width would put the next click off the corner.
+                await waitForResult(async () => {
+                  expect((await header.capture()).bounds.width).toBeGreaterThan(
+                    bounds.width
+                  );
+                });
               }
             }
           }
@@ -337,15 +346,13 @@ for (const application of ['terminal', 'file-transfer']) {
                 if (inside) {
                   let motion = 0;
                   await waitForResult(async () => {
-                    // Keep moving while the window manager acquires the drag
-                    // grab; a single motion can precede that asynchronous grab.
-                    if (composited) {
-                      const step = distance + (motion++ % 2) * scale;
-                      await app.input.moveMouseTo(
-                        x + (vertical ? step : 0),
-                        y + (vertical ? 0 : step)
-                      );
-                    }
+                    // A single motion can precede the asynchronous pointer
+                    // grab, whether GTK or the window manager handles the drag.
+                    const step = distance + (motion++ % 2) * scale;
+                    await app.input.moveMouseTo(
+                      x + (vertical ? step : 0),
+                      y + (vertical ? 0 : step)
+                    );
                     const resized = await window.bounds();
                     expect(
                       vertical ? resized.width : resized.height,

@@ -19,6 +19,7 @@
 #include <ctime>
 #include <exception>
 #include <filesystem>
+#include <initializer_list>
 #include <memory>
 #include <map>
 #include <optional>
@@ -2697,6 +2698,7 @@ static void file_transfer_tree_cell_renderer_text_init(
 
 struct FileTransferTreeRowMetrics {
   int height = 0;
+  int horizontal_separator = 0;
   int vertical_padding = 0;
   float vertical_alignment = 0.5F;
 };
@@ -2754,6 +2756,7 @@ static FileTransferTreeRowMetrics get_file_transfer_tree_row_metrics(
       .height = std::max(
           natural_height - padding_correction,
           effective_expander_size),
+      .horizontal_separator = horizontal_separator,
       .vertical_padding =
           vertical_padding - padding_correction,
       .vertical_alignment = vertical_alignment,
@@ -2832,7 +2835,7 @@ static void render_file_transfer_node_icon(GtkTreeViewColumn *, GtkCellRenderer 
 
 static void append_file_transfer_tree_column(
     GtkWidget *tree, const char *title, int model_column,
-    bool expand, const char *width_sample,
+    std::initializer_list<const char *> width_samples,
     const FileTransferTreeRowMetrics &row_metrics) {
   GtkCellRenderer *renderer = GTK_CELL_RENDERER(g_object_new(
       file_transfer_tree_cell_renderer_text_get_type(), nullptr));
@@ -2850,14 +2853,17 @@ static void append_file_transfer_tree_column(
       row_metrics.vertical_alignment);
   gtk_cell_renderer_set_fixed_size(
       renderer, -1, row_metrics.height);
+  const bool expand = width_samples.size() == 0;
   int fixed_width = 1;
-  if (!expand) {
-    g_object_set(renderer, "text", width_sample, nullptr);
-    int minimum_width = 0;
+  for (const char *sample : width_samples) {
+    g_object_set(renderer, "text", sample, nullptr);
+    int width = 0;
     gtk_cell_renderer_get_preferred_width(
-        renderer, tree, &minimum_width, &fixed_width);
-    g_object_set(renderer, "text", "", nullptr);
+        renderer, tree, nullptr, &width);
+    // GTK subtracts the separator from the width available to the cell.
+    fixed_width = std::max(fixed_width, width + row_metrics.horizontal_separator);
   }
+  g_object_set(renderer, "text", "", nullptr);
   GtkTreeViewColumn *column = gtk_tree_view_column_new();
   gtk_tree_view_column_set_title(column, title);
   gtk_tree_view_column_pack_start(column, renderer, TRUE);
@@ -2897,13 +2903,16 @@ static GtkWidget *create_file_transfer_tree(FileTransferPaneState *pane,
   const FileTransferTreeRowMetrics row_metrics =
       get_file_transfer_tree_row_metrics(tree);
   append_file_transfer_tree_column(
-      tree, _("Name"), file_transfer_tree_name_column, true, "", row_metrics);
+      tree, _("Name"), file_transfer_tree_name_column, {}, row_metrics);
+  // Measure both the localized byte count and a value that rounds to 1000.0 MB.
+  const FileTransferGCharPtr bytes(g_format_size(999));
+  const FileTransferGCharPtr megabytes(g_format_size(999'999'999));
   append_file_transfer_tree_column(
-      tree, _("Size"), file_transfer_tree_size_column, false,
-      "999.9 EiB", row_metrics);
+      tree, _("Size"), file_transfer_tree_size_column,
+      {bytes.get(), megabytes.get()}, row_metrics);
   append_file_transfer_tree_column(
-      tree, _("Modified"), file_transfer_tree_modified_column, false,
-      "0000-00-00 00:00", row_metrics);
+      tree, _("Modified"), file_transfer_tree_modified_column,
+      {"0000-00-00 00:00"}, row_metrics);
   GtkTreeSelection *selection = gtk_tree_view_get_selection(
       GTK_TREE_VIEW(tree));
   gtk_tree_selection_set_mode(selection, GTK_SELECTION_MULTIPLE);
