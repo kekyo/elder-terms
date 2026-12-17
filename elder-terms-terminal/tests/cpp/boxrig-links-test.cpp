@@ -8,10 +8,26 @@
 
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 
 using namespace elder_terms;
+
+static std::optional<std::size_t> unavailable_row;
+
+extern "C" decltype(boxrig_terminal_query_hyperlink_ranges) __real_boxrig_terminal_query_hyperlink_ranges;
+
+// Simulate a row with no logical text position without disrupting other rows.
+extern "C" boxrig_status __wrap_boxrig_terminal_query_hyperlink_ranges(
+    const boxrig_terminal *terminal, std::size_t row, boxrig_hyperlink_range *ranges,
+    std::size_t capacity, std::size_t *count) {
+  if (unavailable_row == row) {
+    *count = 0;
+    return BOXRIG_STATUS_LIMIT_EXCEEDED;
+  }
+  return __real_boxrig_terminal_query_hyperlink_ranges(terminal, row, ranges, capacity, count);
+}
 
 static void expect(bool condition, const char *message) {
   if (!condition) throw std::runtime_error(message);
@@ -377,6 +393,38 @@ int main() {
         "default regex decoration waits for hover");
     expect(style_at(1, 2).underline_style == BOXRIG_UNDERLINE_SINGLE &&
         !terminal_links_resolve(links.get(), hit(1, 2)), "explicit OSC 8 is decorated without granting an unsupported action");
+
+    feed("\x1b[2J\x1b[H\x1b]8;;https://a.test/\aX\x1b]8;;https://b.test/\aX\x1b]8;;\aX"
+        "\r\n\x1b]8;;https://b.test/\aX\x1b]8;;\a");
+    terminal_links_refresh_viewport(links.get());
+    expect(terminal_links_copy_target(links.get(), hit(0, 0)) == "https://a.test/" &&
+        terminal_links_copy_target(links.get(), hit(0, 1)) == "https://b.test/" &&
+        !terminal_links_copy_target(links.get(), hit(0, 2)), "identical labels retain distinct OSC 8 targets");
+    expect(annotation_at(1).range.end.column == 1, "the second row starts with a link");
+    feed("\x1b[H\x1b]8;;https://b.test/\aX\x1b]8;;\a");
+    terminal_links_refresh_viewport(links.get());
+    const auto merged = annotation_at(0);
+    expect(merged.range.start.column == 0 && merged.range.end.column == 2 &&
+        action(0, 0).arguments == std::vector<std::string>{"https://b.test/"},
+        "a URI-only change updates the action and joins adjacent OSC 8 ranges");
+
+    feed("\x1b[HXX\x1b[3;98H\x1b]8;;https://wide.test/\a界ABe\xcc\x81\x1b]8;;\a");
+    unavailable_row = 1;
+    terminal_links_refresh_viewport(links.get());
+    unavailable_row.reset();
+    expect(style_at(0, 0).underline_style == BOXRIG_UNDERLINE_NONE,
+        "a later unavailable row does not retain a removed underline");
+    expect(style_at(1, 0).underline_style == BOXRIG_UNDERLINE_NONE,
+        "an unavailable row loses its stale OSC 8 decoration");
+    const auto wrapped = annotation_at(2);
+    expect(wrapped.item_id == annotation_at(3).item_id &&
+        wrapped.range.start.column == 97 && wrapped.range.end.column == 102 &&
+        terminal_links_copy_target(links.get(), hit(3, 1)) == "https://wide.test/",
+        "a wrapped link after an unavailable row includes wide and combining characters");
+    feed("\x1b[5;1H!");
+    terminal_links_refresh_viewport(links.get());
+    expect(style_at(1, 0).underline_style == BOXRIG_UNDERLINE_SINGLE,
+        "a recovered row shows its OSC 8 underline on the next update");
 
     feed("\x1b[2J\x1b[Hhttps://same.test/ https://same.test/\r\n"
         "\x1b]8;;https://osc.test/)\x1b\\https://same.test/\x1b]8;;\x1b\\\r\n"

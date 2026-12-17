@@ -15,6 +15,7 @@
 #include <map>
 #include <new>
 #include <set>
+#include <span>
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
@@ -674,13 +675,12 @@ struct Osc8RegexOutcome {
 };
 
 static Osc8RegexOutcome match_osc8(TerminalLinks *links,
-    const LinkRule &rule, const boxrig_ui_hit_test_result &hit) {
-  if (!hit.hyperlink_uri || hit.hyperlink_uri_length == 0 || hit.hyperlink_uri_length > 8192) return {};
+    const LinkRule &rule, std::string_view uri) {
   boxrig_regex_matcher *matcher = nullptr;
   std::size_t error = 0;
   links->cache_statistics.matcher_creations++;
-  if (boxrig_regex_matcher_create(rule.program.get(), reinterpret_cast<const uint8_t *>(hit.hyperlink_uri),
-      hit.hyperlink_uri_length, 0, &error, &matcher) != BOXRIG_STATUS_OK) return {};
+  if (boxrig_regex_matcher_create(rule.program.get(), reinterpret_cast<const uint8_t *>(uri.data()),
+      uri.size(), 0, &error, &matcher) != BOXRIG_STATUS_OK) return {};
   std::unique_ptr<boxrig_regex_matcher, decltype(&boxrig_regex_matcher_destroy)> owner(matcher, boxrig_regex_matcher_destroy);
   boxrig_regex_progress progress = BOXRIG_REGEX_IN_PROGRESS;
   boxrig_regex_match match{};
@@ -693,7 +693,7 @@ static Osc8RegexOutcome match_osc8(TerminalLinks *links,
     remaining -= used;
   }
   if (progress == BOXRIG_REGEX_NOT_FOUND ||
-      (progress == BOXRIG_REGEX_MATCH && (match.start != 0 || match.end != hit.hyperlink_uri_length)))
+      (progress == BOXRIG_REGEX_MATCH && (match.start != 0 || match.end != uri.size())))
     return {true, {}};
   if (progress == BOXRIG_REGEX_IN_PROGRESS) {
     links->cache_statistics.work_ceiling_exhaustions++;
@@ -706,17 +706,17 @@ static Osc8RegexOutcome match_osc8(TerminalLinks *links,
 }
 
 static std::shared_ptr<boxrig_regex_result> cached_match_osc8(TerminalLinks *links,
-    const LinkRule &rule, const boxrig_ui_hit_test_result &hit) {
-  if (!hit.hyperlink_uri || hit.hyperlink_uri_length == 0 || hit.hyperlink_uri_length > 8192) return {};
-  const Osc8CacheKey key{links->terminal, rule.generation, rule.program.get(),
-      {hit.hyperlink_uri, hit.hyperlink_uri_length}};
+    const LinkRule &rule, const char *uri, std::size_t length) {
+  if (!uri || length == 0 || length > 8192) return {};
+  // A handle can be reused for a new URI without changing the text revision.
+  const Osc8CacheKey key{links->terminal, rule.generation, rule.program.get(), {uri, length}};
   const auto cached = links->osc8_index.find(key);
   if (cached != links->osc8_index.end()) {
     links->cache_statistics.cache_hits++;
     links->osc8_cache.splice(links->osc8_cache.begin(), links->osc8_cache, cached->second);
     return cached->second->result;
   }
-  const auto outcome = match_osc8(links, rule, hit);
+  const auto outcome = match_osc8(links, rule, key.uri);
   if (!outcome.definite) return outcome.result;
   try {
 #if defined(ELDER_TERMS_CACHE_TESTING)
@@ -728,7 +728,7 @@ static std::shared_ptr<boxrig_regex_result> cached_match_osc8(TerminalLinks *lin
     links->osc8_cache.emplace_front();
     auto entry = links->osc8_cache.begin();
     try {
-      entry->uri.assign(hit.hyperlink_uri, hit.hyperlink_uri_length);
+      entry->uri.assign(key.uri);
       entry->key = {links->terminal, rule.generation, rule.program.get(), entry->uri};
       entry->result = outcome.result;
       links->osc8_index.emplace(entry->key, entry);
@@ -813,40 +813,41 @@ void terminal_links_refresh_viewport(TerminalLinks *links) {
   std::size_t rows = 0, columns = 0;
   boxrig_terminal_size(links->terminal, &rows, &columns);
   refresh_visible_text_annotations(links, rows);
+  // One range per column covers even a row of distinct one-cell links.
+  std::vector<boxrig_hyperlink_range> ranges(columns);
   for (std::size_t row = 0; row < rows; ++row) {
-    for (std::size_t column = 0; column < columns; ++column) {
-      boxrig_cell_view cell{};
-      if (boxrig_terminal_get_cell(links->terminal, row, column, &cell) != BOXRIG_STATUS_OK ||
-          cell.continuation || !cell.hyperlink_handle) continue;
-      boxrig_viewport_cell_resolution position{};
-      if (boxrig_terminal_resolve_viewport_cell(links->terminal, row, column, &position) != BOXRIG_STATUS_OK) continue;
-      const auto key = line_key(position.fragment.screen, position.fragment.line_id);
+    std::size_t count = 0;
+    // Omit unavailable rows from the new set so stale annotations still expire.
+    if (boxrig_terminal_query_hyperlink_ranges(links->terminal, row,
+        ranges.data(), ranges.size(), &count) != BOXRIG_STATUS_OK) continue;
+    for (const auto &link : std::span(ranges).first(count)) {
+      const auto &start = link.range.start;
+      const auto key = line_key(start.screen, start.line_id);
       for (std::size_t index = 0; index < links->rules.size(); ++index) {
         const auto &rule = links->rules[index];
         if (rule.recognizer) continue;
         auto &line = visible[index][key];
-        if (!line.items.empty() && line.items.back().hyperlink_handle == cell.hyperlink_handle &&
-            line.items.back().annotation.range.end.column == position.range.start.column) {
-          line.items.back().annotation.range.end = position.range.end;
+        // Soft wraps split the same logical link across viewport rows.
+        if (!line.items.empty() && line.items.back().hyperlink_handle == link.hyperlink_handle &&
+            line.items.back().annotation.range.end.column == start.column) {
+          line.items.back().annotation.range.end = link.range.end;
           continue;
         }
-        boxrig_ui_hit_test_result target{};
-        target.hyperlink_uri = cell.hyperlink_uri;
-        target.hyperlink_uri_length = cell.hyperlink_uri_length;
-        const auto match = rule.program ? cached_match_osc8(links, rule, target) : nullptr;
+        const auto match = rule.program ?
+            cached_match_osc8(links, rule, link.hyperlink_uri, link.hyperlink_uri_length) : nullptr;
         if (rule.program && !match) continue;
         std::string reason;
         auto action = match ? expand_terminal_hyperlink_action(rule.rule,
             [&match](const std::string &name) { return regular_expression_capture(match.get(), name); }, &reason) : std::nullopt;
-        line.event.screen = position.fragment.screen;
-        line.event.line_id = position.fragment.line_id;
-        line.event.line_revision = position.fragment.line_revision;
+        line.event.screen = start.screen;
+        line.event.line_id = start.line_id;
+        line.event.line_revision = start.line_revision;
         boxrig_ui_text_annotation annotation{};
         annotation.source_id = annotation_source(rule);
         // Source/item identities are unique across the view, not just one line.
         annotation.item_id = links->next_annotation_id++;
-        annotation.range = position.range;
-        line.items.push_back({annotation, std::move(action), {}, cell.hyperlink_handle});
+        annotation.range = link.range;
+        line.items.push_back({annotation, std::move(action), {}, link.hyperlink_handle});
       }
     }
   }
@@ -907,7 +908,7 @@ static std::optional<ResolvedLink> resolve_link(
     std::optional<std::string> normalized_target;
     std::uint64_t match_id = 0;
     if (rule.rule.recognition_source == HyperlinkRecognitionSource::osc8) {
-      result = cached_match_osc8(links, rule, hit);
+      result = cached_match_osc8(links, rule, hit.hyperlink_uri, hit.hyperlink_uri_length);
     } else if (rule.recognizer) {
       const auto annotation = std::find_if(annotations.begin(), annotations.begin() + count,
           [&rule](const auto &item) { return item.source_id == rule.recognizer; });
