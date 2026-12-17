@@ -1160,6 +1160,12 @@ Distribution packages include the licenses and notices under
 
 ## History
 
+- 1.16.0
+  - When the tab list is visible, press `Ctrl+Page Up` or `Ctrl+Page Down` to switch tabs. Hold `Shift` as well to move the selected tab up or down. You can customize these [tab shortcuts](#grouping-running-terminals) for each connection.
+  - Raised the default and maximum scrollback from 100,000 to 1,000,000 lines per terminal, including docked terminals.
+  - Updated to boxrig 1.1.0. The terminal now uses less CPU time to update link underlines and process hyperlinks supplied by applications (OSC 8).
+  - The pointer now returns to an arrow when you move it from a link to the terminal scrollbar.
+  - Both panes of the file transfer window now show file sizes and modification times in full.
 - 1.15.0
   - Running local, SSH, TELNET, and serial terminals can share a tabbed window. Drag a tab to another terminal window or press `Ctrl+Shift+U` to detach it. Each session keeps its connection and character encoding. [Grouping running terminals](#grouping-running-terminals)
   - Each tab uses its session's title and colors and can show notifications for incoming data and terminal bells. The receiving window keeps its size and position when you dock a terminal or switch tabs. Docking can be disabled per connection.
