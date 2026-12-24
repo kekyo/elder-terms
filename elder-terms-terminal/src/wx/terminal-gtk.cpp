@@ -43,11 +43,30 @@ class GtkTerminalHost final : public TerminalHost {
   bool prompting = false;
   bool preserve_window = false;
   bool trim_block_copy = true;
+  bool starting_shell = false;
+  using KeyEvent = std::unique_ptr<GdkEvent, decltype(&gdk_event_free)>;
+  std::vector<KeyEvent> startup_keys;
   TerminalCursorSettings cursor{TerminalCursorShape::block, true};
   std::uint64_t reported_closed_generation = 0;
 
   GtkWindow *window() const {
     return GTK_WINDOW(gtk_widget_get_toplevel(box));
+  }
+
+  void finish_shell_startup() {
+    if (!starting_shell || !connected || stopping) return;
+    auto *widget = terminal_runtime_widget(runtime);
+    boxrig_ui_input_state input{};
+    if (boxrig_gtk3_terminal_widget_get_input_state(widget, &input) != BOXRIG_UI_OK ||
+        input.phase != BOXRIG_UI_INPUT_ENABLED) return;
+    starting_shell = false;
+    // Keep IME, modifier and key-release handling on the same native path.
+    // Never forward type-ahead to another tab, a prompt, or a new connection.
+    for (const auto &event : startup_keys) {
+      if (!gtk_widget_has_focus(GTK_WIDGET(widget)) || stopping) break;
+      gtk_window_propagate_key_event(window(), &event->key);
+    }
+    startup_keys.clear();
   }
 
   GtkBox *content() const {
@@ -198,6 +217,7 @@ public:
       remote_store = std::move(loaded.store);
     }
     const auto &store = remote ? remote_store : std::get<SettingsStore>(source);
+    starting_shell = !remote;
     cursor = terminal_cursor_settings(store);
     trim_block_copy = terminal_block_copy_trim_trailing_spaces(store);
     preserve_window = terminal_font_zoom_mode(store) == TerminalFontZoomMode::preserve_window;
@@ -250,6 +270,17 @@ public:
           }), this);
           g_signal_connect(widget, "event", G_CALLBACK(+[](GtkWidget *target, GdkEvent *event, gpointer data) {
             auto &host = *static_cast<GtkTerminalHost *>(data);
+            // The frame can already be active while the initial font and grid
+            // are settling. boxrig discards old input when starting a PTY.
+            if (host.starting_shell && !host.stopping) {
+              if (event->type == GDK_FOCUS_CHANGE && !event->focus_change.in)
+                host.startup_keys.clear();
+              if (event->type == GDK_KEY_PRESS || event->type == GDK_KEY_RELEASE) {
+                if (host.startup_keys.size() < BOXRIG_GTK3_NATIVE_INPUT_EVENTS_MAXIMUM)
+                  host.startup_keys.emplace_back(gdk_event_copy(event), gdk_event_free);
+                return static_cast<gboolean>(TRUE);
+              }
+            }
             if (event->type == GDK_BUTTON_PRESS && !host.prompting && !host.stopping &&
                 !gtk_widget_has_focus(target)) gtk_widget_grab_focus(target);
             return FALSE;
@@ -328,6 +359,7 @@ public:
       }
       const auto state = terminal_runtime_connection_state(host->runtime);
       host->set_connected(state.phase == TerminalConnectionPhase::connected && state.carrier_connected);
+      host->finish_shell_startup();
       set_terminal_log_connection_active(host->log, host->connected);
       if (state.phase == TerminalConnectionPhase::closed &&
           state.generation != host->reported_closed_generation) {

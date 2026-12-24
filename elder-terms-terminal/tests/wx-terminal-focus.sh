@@ -30,6 +30,7 @@ printf '[general]\ntype=local\n[local]\ncommand_line=%s/peer\n[terminal]\ncursor
 KWIN_COMPOSE=N kwin_x11 --replace >"$temp/kwin.log" 2>&1 &
 wm=$!
 gdbus wait --session --timeout=15 org.kde.KWin
+"$(dirname "$0")/wx-terminal-early-input.sh" "$1"
 "$1" --launcher "$temp" 2>"$temp/stderr" &
 pid=$!
 find_window() {
