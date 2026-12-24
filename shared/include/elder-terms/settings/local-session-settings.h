@@ -101,6 +101,14 @@ ELDER_TERMS_API LocalShellConnectionSettings
 local_shell_connection_settings(const SettingsStore &store);
 
 /**
+ * Creates a new local profile without persisting inherited settings.
+ * @param inherited Resolved global and theme settings.
+ * @return A store with local keys and no profile overrides.
+ */
+ELDER_TERMS_API SettingsStore
+create_local_shell_profile(const SettingsStore &inherited);
+
+/**
  * Loads a local shell connection over resolved inherited settings.
  *
  * @param path Connection INI file to read.

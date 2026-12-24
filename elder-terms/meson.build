@@ -32,6 +32,7 @@ endif
 elder_terms_launcher = executable(
   'elder-terms',
   [
+    'src/connection-catalog.cpp',
     'src/connection-repository.cpp',
     'src/control-server.cpp',
     'src/control-socket.cpp',
@@ -86,6 +87,7 @@ executable(
 elder_terms_connection_repository_test = executable(
   'connection-repository-test',
   [
+    'src/connection-catalog.cpp',
     'src/connection-repository.cpp',
     'tests/connection-repository-test.cpp',
   ],
@@ -99,6 +101,15 @@ test(
   'connection-repository-test',
   elder_terms_connection_repository_test,
 )
+
+elder_terms_connection_catalog_test = executable(
+  'connection-catalog-test',
+  ['src/connection-catalog.cpp', 'tests/connection-catalog-test.cpp'],
+  include_directories: elder_terms_launcher_include_dir,
+  dependencies: [elder_terms_dep],
+)
+
+test('connection-catalog-test', elder_terms_connection_catalog_test)
 
 elder_terms_tray_backend_test = executable(
   'tray-backend-test',

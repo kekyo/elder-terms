@@ -12,41 +12,9 @@
 
 #include <elder-terms/settings.h>
 
+#include "connection-catalog.h"
+
 namespace elder_terms {
-
-/**
- * Identifies one persistent connection INI file.
- */
-struct ConnectionProfile {
-  /** User-visible connection name. */
-  std::string name;
-  /** Persistent INI path. */
-  std::filesystem::path path;
-};
-
-/**
- * Result of validating and normalizing a connection name.
- */
-struct ConnectionNameValidationResult {
-  /** True when the normalized name can be used. */
-  bool valid = false;
-  /** Connection name with surrounding whitespace removed. */
-  std::string name;
-  /** Human-readable validation failure. */
-  std::string error;
-};
-
-/**
- * Result of persisting a connection profile.
- */
-struct ConnectionSaveResult {
-  /** True when the profile was persisted completely. */
-  bool saved = false;
-  /** Final INI path when saved. */
-  std::filesystem::path path;
-  /** Non-fatal or failure diagnostics. */
-  std::vector<std::string> warnings;
-};
 
 /**
  * Result of renaming a connection profile.
@@ -83,14 +51,6 @@ struct InitialConnectionProfileResult {
 };
 
 /**
- * Returns the XDG connection profile directory.
- *
- * @returns `$XDG_CONFIG_HOME/elder-terms/connections`, using GLib's fallback
- * when XDG_CONFIG_HOME is unset.
- */
-std::filesystem::path default_connection_directory();
-
-/**
  * Creates the built-in default local-terminal profile on the first launch.
  *
  * @param directory Connection profile directory.
@@ -103,15 +63,6 @@ InitialConnectionProfileResult create_initial_local_terminal_profile(
     const std::filesystem::path &directory);
 
 /**
- * Lists regular `.ini` connection profiles in ascending name order.
- *
- * @param directory Connection profile directory.
- * @returns Discovered connection profiles, or an empty list when absent.
- */
-std::vector<ConnectionProfile>
-list_connection_profiles(const std::filesystem::path &directory);
-
-/**
  * Checks whether a changed INI only gained a valid connection ID.
  * @param before Contents observed by an open editor, if readable.
  * @param after Contents now on disk, if readable.
@@ -122,19 +73,6 @@ list_connection_profiles(const std::filesystem::path &directory);
 bool connection_profile_only_gained_id(
     const std::optional<std::string> &before,
     const std::optional<std::string> &after);
-
-/**
- * Validates a proposed connection name.
- *
- * @param candidate User-provided connection name.
- * @param profiles Existing profiles checked for collisions.
- * @param current_path Existing profile path allowed to retain its own name.
- * @returns Normalized name and validation status.
- */
-ConnectionNameValidationResult validate_connection_name(
-    const std::string &candidate,
-    const std::vector<ConnectionProfile> &profiles,
-    const std::optional<std::filesystem::path> &current_path);
 
 /**
  * Loads one connection profile with standard defaults.

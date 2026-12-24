@@ -13,11 +13,16 @@
 
 namespace elder_terms {
 
+SettingsStore create_local_shell_profile(const SettingsStore &inherited) {
+  auto store = create_settings_store(local_shell_connection_setting_definitions());
+  apply_settings_fallbacks(&store, inherited, nullptr);
+  return store;
+}
+
 LocalShellSettingsLoadResult load_local_shell_settings(
     const std::filesystem::path &path, const SettingsStore &inherited) {
   LocalShellSettingsLoadResult result;
-  result.store = create_settings_store(local_shell_connection_setting_definitions());
-  apply_settings_fallbacks(&result.store, inherited, nullptr);
+  result.store = create_local_shell_profile(inherited);
 
   std::error_code status_error;
   if (std::filesystem::is_directory(path, status_error)) {

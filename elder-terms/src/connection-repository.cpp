@@ -68,17 +68,6 @@ bool connection_profile_only_gained_id(
          std::memcmp(previous_text.get(), current_text.get(), previous_size) == 0;
 }
 
-static std::string trim_ascii_whitespace(const std::string &value) {
-  const auto first = std::find_if_not(
-      value.begin(), value.end(),
-      [](unsigned char character) { return g_ascii_isspace(character); });
-  const auto last = std::find_if_not(
-      value.rbegin(), value.rend(),
-      [](unsigned char character) { return g_ascii_isspace(character); })
-                        .base();
-  return first < last ? std::string(first, last) : std::string();
-}
-
 static std::string file_error(const char *format,
                               const std::filesystem::path &path,
                               const std::error_code &error) {
@@ -130,11 +119,6 @@ static void remove_temporary_file(const std::filesystem::path &path) {
   std::filesystem::remove(path, error);
 }
 
-std::filesystem::path default_connection_directory() {
-  return std::filesystem::path(g_get_user_config_dir()) / "elder-terms" /
-         "connections";
-}
-
 InitialConnectionProfileResult create_initial_local_terminal_profile(
     const std::filesystem::path &directory) {
   InitialConnectionProfileResult result;
@@ -157,72 +141,6 @@ InitialConnectionProfileResult create_initial_local_terminal_profile(
   result.created = saved.saved;
   result.path = std::move(saved.path);
   result.warnings = std::move(saved.warnings);
-  return result;
-}
-
-std::vector<ConnectionProfile>
-list_connection_profiles(const std::filesystem::path &directory) {
-  std::vector<ConnectionProfile> profiles;
-  std::error_code iterator_error;
-  std::filesystem::directory_iterator iterator(directory, iterator_error);
-  if (iterator_error) {
-    return profiles;
-  }
-
-  for (const std::filesystem::directory_entry &entry : iterator) {
-    std::error_code type_error;
-    if (!entry.is_regular_file(type_error) || type_error ||
-        entry.path().extension() != ".ini") {
-      continue;
-    }
-    profiles.push_back({
-        .name = entry.path().stem().string(),
-        .path = entry.path(),
-    });
-  }
-  std::sort(profiles.begin(), profiles.end(),
-            [](const ConnectionProfile &left,
-               const ConnectionProfile &right) {
-              return left.name < right.name;
-            });
-  return profiles;
-}
-
-ConnectionNameValidationResult validate_connection_name(
-    const std::string &candidate,
-    const std::vector<ConnectionProfile> &profiles,
-    const std::optional<std::filesystem::path> &current_path) {
-  ConnectionNameValidationResult result{
-      .valid = false,
-      .name = trim_ascii_whitespace(candidate),
-      .error = {},
-  };
-  if (result.name.empty()) {
-    result.error = _("Connection name must not be empty");
-    return result;
-  }
-  if (result.name == "." || result.name == "..") {
-    result.error = _("Connection name must not be a relative path");
-    return result;
-  }
-  if (result.name.find('/') != std::string::npos ||
-      result.name.find('\0') != std::string::npos) {
-    result.error = _("Connection name must not contain a path separator");
-    return result;
-  }
-
-  const auto duplicate = std::find_if(
-      profiles.begin(), profiles.end(),
-      [&result, &current_path](const ConnectionProfile &profile) {
-        return profile.name == result.name &&
-               (!current_path.has_value() ||
-                profile.path != current_path.value());
-      });
-  if (duplicate != profiles.end()) {
-    result.error = _("A connection with this name already exists");
-    return result;
-  }
-  result.valid = true;
   return result;
 }
 
