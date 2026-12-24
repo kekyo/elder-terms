@@ -24,6 +24,7 @@
 #include <elder-terms/settings/smb-settings.h>
 #include <elder-terms/settings/nfs-settings.h>
 #include <elder-terms/settings/settings-store.h>
+#include <elder-terms/settings/settings-store-io.h>
 #include <elder-terms/settings/sftp-settings.h>
 #include <elder-terms/settings/ssh-settings.h>
 #include <elder-terms/settings/ssh-proxy-settings.h>
@@ -195,15 +196,6 @@ struct SettingsLoadResult {
   std::vector<std::string> warnings;
 };
 
-/**
- * Result of saving settings to disk.
- */
-struct SettingsSaveResult {
-  /** True when the target INI file was written successfully. */
-  bool saved = false;
-  /** Non-fatal warnings encountered while saving. */
-  std::vector<std::string> warnings;
-};
 
 /** Named reusable overrides for settings inherited by connections. */
 struct SettingsTheme {
@@ -417,20 +409,6 @@ ELDER_TERMS_API SettingsLoadResult restore_connection_settings(const SettingsLoa
 ELDER_TERMS_API SettingsLoadResult
 load_global_settings(const std::filesystem::path &global_config_path,
                      gdouble default_terminal_font_size_dip);
-
-/**
- * Saves settings to an INI file.
- *
- * @param store Settings to serialize.
- * @param config_path Target INI path.
- * @returns Save status and warnings.
- *
- * @remarks Only inherited values are omitted. Explicit overrides are saved
- * even when equal to their fallback.
- */
-ELDER_TERMS_API SettingsSaveResult
-save_settings(const SettingsStore &store,
-              const std::filesystem::path &config_path);
 
 /**
  * Saves explicit global defaults to an INI file.

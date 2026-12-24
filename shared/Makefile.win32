@@ -1,0 +1,40 @@
+CXX = x86_64-w64-mingw32-g++
+GLIB_PREFIX ?= /ucrt64
+RUNTIME_PREFIX ?= $(GLIB_PREFIX)
+BUILD_DIR ?= ../.build/win32-settings
+
+CPPFLAGS += -Iinclude -I$(GLIB_PREFIX)/include/glib-2.0
+CPPFLAGS += -I$(GLIB_PREFIX)/lib/glib-2.0/include
+CXXFLAGS += -std=c++20 -Wall -Wextra -Werror -MMD -MP
+LDFLAGS += -L$(GLIB_PREFIX)/lib
+LDLIBS += -lglib-2.0
+
+SOURCES := tests/win32-settings-roundtrip.cpp \
+  src/settings/settings-store.cpp \
+  src/settings/settings-store-io.cpp \
+  src/settings/settings-key-file-write.cpp \
+  src/settings/local-session-settings.cpp \
+  src/settings/hyperlink-settings-format.cpp
+OBJECTS := $(addprefix $(BUILD_DIR)/,$(SOURCES:.cpp=.o))
+APPLICATION := $(BUILD_DIR)/win32-settings-roundtrip.exe
+
+.PHONY: all check
+all: $(APPLICATION)
+
+$(BUILD_DIR)/%.o: %.cpp
+	mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
+$(APPLICATION): $(OBJECTS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+check: $(APPLICATION)
+	cp $(GLIB_PREFIX)/bin/libglib-2.0-0.dll $(BUILD_DIR)/
+	cp $(GLIB_PREFIX)/bin/libintl-8.dll $(BUILD_DIR)/
+	cp $(GLIB_PREFIX)/bin/libiconv-2.dll $(BUILD_DIR)/
+	cp $(RUNTIME_PREFIX)/bin/libpcre2-8-0.dll $(BUILD_DIR)/
+	cp $(RUNTIME_PREFIX)/bin/libgcc_s_seh-1.dll $(BUILD_DIR)/
+	cp $(RUNTIME_PREFIX)/bin/libstdc++-6.dll $(BUILD_DIR)/
+	cd $(BUILD_DIR) && wine ./win32-settings-roundtrip.exe
+
+-include $(OBJECTS:.o=.d)

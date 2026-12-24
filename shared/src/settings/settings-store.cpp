@@ -4,7 +4,6 @@
 // https://github.com/kekyo/elder-terms/
 
 #include <elder-terms/settings/settings-store.h>
-#include <elder-terms/settings.h>
 
 #include <algorithm>
 #include <utility>
@@ -162,15 +161,6 @@ void reset_hyperlink_actions(SettingsStore *store) {
   store->hyperlink_rules.clear();
   store->hyperlink_settings_configured = false;
   store->hyperlink_settings_dirty = true;
-}
-
-std::vector<HyperlinkActionRule>
-effective_hyperlink_action_rules(const SettingsStore &store) {
-  if (!store.hyperlink_actions_enabled) {
-    return {};
-  }
-  return store.hyperlink_rules.empty() ? default_hyperlink_action_rules()
-                                       : store.hyperlink_rules;
 }
 
 void load_settings_store_from_key_file(SettingsStore *store,
@@ -362,39 +352,6 @@ bool setting_has_explicit_value(const SettingsStore &store,
 bool setting_has_configured_value(const SettingsStore &store,
                                   const SettingKey &key) {
   return setting_value_source(store, key) != SettingValueSource::built_in;
-}
-
-void rebase_settings_store_fallbacks(SettingsStore *store,
-                                     const SettingsStore &fallbacks) {
-  for (SettingEntry &entry : store->entries) {
-    if (!setting_is_inheritable(entry.definition.key)) {
-      continue;
-    }
-
-    const SettingEntry *fallback_entry =
-        find_entry(fallbacks, entry.definition.key);
-    if (fallback_entry == nullptr ||
-        fallback_entry->value.index() !=
-            entry.definition.default_value.index()) {
-      continue;
-    }
-
-    const bool has_override = entry.loaded;
-    const bool was_dirty = entry.dirty;
-    entry.fallback_value = fallback_entry->value;
-    entry.fallback_validation_error = fallback_entry->validation_error;
-    entry.fallback_invalid_raw_value = fallback_entry->invalid_raw_value;
-    entry.fallback_source = fallback_entry->loaded
-        ? SettingValueSource::global : fallback_entry->fallback_source;
-    entry.fallback_theme_id = fallback_entry->fallback_theme_id;
-    entry.fallback_theme_name = fallback_entry->fallback_theme_name;
-    if (!has_override) {
-      entry.value = entry.fallback_value;
-      entry.validation_error = entry.fallback_validation_error;
-      entry.invalid_raw_value = entry.fallback_invalid_raw_value;
-    }
-    entry.dirty = was_dirty;
-  }
 }
 
 bool setting_is_dirty(const SettingsStore &store, const SettingKey &key) {
