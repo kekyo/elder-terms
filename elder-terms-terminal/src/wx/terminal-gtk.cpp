@@ -9,6 +9,7 @@
 #include "modem-session.h"
 #include "../terminal-command.h"
 #include "../terminal-log.h"
+#include "../terminal-view-settings.h"
 #include "../terminal-runtime.h"
 #include "../terminal-transports.h"
 #include "../../../shared/src/connection-runtime/inline-prompt.h"
@@ -37,9 +38,11 @@ class GtkTerminalHost final : public TerminalHost {
   std::shared_ptr<InlinePromptController> prompt;
   std::function<void()> closed;
   std::function<bool()> open_when_ready;
+  std::optional<TerminalDisplaySettings> initial_grid;
   bool stopping = false;
   bool prompting = false;
   bool preserve_window = false;
+  bool trim_block_copy = true;
   TerminalCursorSettings cursor{TerminalCursorShape::block, true};
   std::uint64_t reported_closed_generation = 0;
 
@@ -59,6 +62,21 @@ class GtkTerminalHost final : public TerminalHost {
     co_await terminal_runtime_disconnect(runtime);
     co_await stop_terminal_log_async(log);
     closed();
+  }
+
+  bool configure_display(const SettingsStore &store) {
+    auto *widget = terminal_runtime_widget(runtime);
+    const auto alignment = terminal_grid_vertical_alignment(store) == TerminalGridVerticalAlignment::top
+        ? BOXRIG_UI_GRID_TOP : BOXRIG_UI_GRID_AUTO;
+    if (boxrig_gtk3_terminal_widget_set_grid_padding(widget, terminal_padding_dip(store)) != BOXRIG_UI_OK ||
+        boxrig_gtk3_terminal_widget_set_grid_alignment(widget, alignment) != BOXRIG_UI_OK ||
+        boxrig_gtk3_terminal_widget_set_accessibility_enabled(widget, terminal_accessibility_enabled(store)) != BOXRIG_UI_OK)
+      return false;
+    const auto display = terminal_display_settings(store);
+    if (setting_value_source(store, terminal_width_setting_key()) != SettingValueSource::built_in ||
+        setting_value_source(store, terminal_height_setting_key()) != SettingValueSource::built_in)
+      initial_grid = display;
+    return apply_terminal_font_and_history(runtime, store, display, std::nullopt);
   }
 
   static void run_action(std::string command, std::vector<std::string> arguments) {
@@ -181,6 +199,7 @@ public:
     }
     const auto &store = remote ? remote_store : std::get<SettingsStore>(source);
     cursor = terminal_cursor_settings(store);
+    trim_block_copy = terminal_block_copy_trim_trailing_spaces(store);
     preserve_window = terminal_font_zoom_mode(store) == TerminalFontZoomMode::preserve_window;
     closed = std::move(on_close);
     box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -202,16 +221,26 @@ public:
     runtime = create_terminal_runtime(window(), content(), GTK_BOX(attachment),
                                       terminal_ambiguous_width(store));
     if (!runtime) return false;
+    if (!configure_display(store)) {
+      std::fputs("Cannot apply terminal layout settings\n", stderr);
+      return false;
+    }
     configure_actions(store);
     terminal_runtime_set_host_callbacks(runtime, {
         .attached = [this](BoxrigGtk3TerminalWidget *widget) {
+          auto *view = boxrig_gtk3_terminal_widget_view(widget);
+          if (apply_terminal_selection_style(view) != BOXRIG_UI_OK ||
+              boxrig_ui_view_set_rectangular_copy_policy(view, trim_block_copy
+                  ? BOXRIG_UI_RECTANGULAR_COPY_TRIM_TRAILING_SPACES
+                  : BOXRIG_UI_RECTANGULAR_COPY_PRESERVE_SPACES) != BOXRIG_UI_OK)
+            g_warning("Cannot set terminal selection preferences");
           auto style = boxrig_ui_cursor_style_default();
           style.shape = cursor.shape == TerminalCursorShape::bar ? BOXRIG_UI_CURSOR_SHAPE_BAR :
               cursor.shape == TerminalCursorShape::underline ? BOXRIG_UI_CURSOR_SHAPE_UNDERLINE :
               BOXRIG_UI_CURSOR_SHAPE_BLOCK;
           style.presentation = BOXRIG_UI_CURSOR_PRESENTATION_FOCUSED;
           style.blink = cursor.blink ? BOXRIG_UI_CURSOR_BLINK_ENABLED : BOXRIG_UI_CURSOR_BLINK_STEADY;
-          if (boxrig_ui_view_set_cursor_style(boxrig_gtk3_terminal_widget_view(widget), &style) != BOXRIG_UI_OK)
+          if (boxrig_ui_view_set_cursor_style(view, &style) != BOXRIG_UI_OK)
             g_warning("Cannot set terminal cursor");
           // wx knows about the wrapper, but the nested boxrig widget is the
           // keyboard and IME target. A renderer replacement also maps a new target.
@@ -283,6 +312,13 @@ public:
                              &rows, &columns);
         if (boxrig_gtk3_terminal_widget_get_layout(widget, &layout) != BOXRIG_UI_OK ||
             rows != layout.rows || columns != layout.columns) return;
+        // The first allocation of the wx frame establishes the normal-state
+        // size. Request an explicit profile grid after that allocation, once.
+        if (const auto grid = std::exchange(host->initial_grid, std::nullopt)) {
+          if (terminal_runtime_set_preferred_grid(host->runtime, grid->height, grid->width) == BOXRIG_UI_OK)
+            return;
+          g_warning("Cannot apply terminal grid dimensions");
+        }
         auto open = std::exchange(host->open_when_ready, {});
         if (!open()) {
           host->disconnect_reason = "Could not start the terminal connection.";

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "main-window.h"
+#include "terminal-view-settings.h"
 #include "../../shared/src/connection-runtime/launch-options.h"
 #include "terminal-background-image.h"
 
@@ -13,23 +14,6 @@ namespace elder_terms {
 
 /** Application preferences and shortcuts for one boxrig attachment. */
 struct TerminalPresentation;
-
-/**
- * Applies the application's opaque gray selection and black selected text.
- * @param view Attached view on its owning UI thread.
- * @return The boxrig status; a failed change preserves the previous style.
- * @remarks Used by the application and its driver after every attachment.
- * Existing color filters and hidden-text attributes still apply.
- */
-inline boxrig_ui_status apply_terminal_selection_style(boxrig_ui_view *view) {
-  auto selection = boxrig_ui_selection_style_default();
-  selection.presentation = BOXRIG_UI_SELECTION_FILL;
-  selection.background = {179, 179, 179};
-  selection.background_opacity = 255;
-  selection.foreground_policy = BOXRIG_UI_SELECTION_FOREGROUND_RGB;
-  selection.foreground = {0, 0, 0};
-  return boxrig_ui_view_set_selection_style(view, &selection);
-}
 
 /**
  * Creates presentation integration without owning the runtime or GTK objects.

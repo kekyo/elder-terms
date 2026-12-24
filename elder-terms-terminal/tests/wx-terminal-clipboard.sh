@@ -3,18 +3,25 @@
 set -eu
 temp=$(mktemp -d)
 trap 'if [[ -n "${pid:-}" ]]; then kill "$pid" 2>/dev/null || :; fi; rm -rf -- "$temp"' EXIT
-export SHELL="$temp/shell" OUTPUT="$temp/result" NO_AT_BRIDGE=1
+export SHELL="$temp/shell" OUTPUT="$temp/result" NO_AT_BRIDGE=1 LC_ALL=C.UTF-8
 export GDK_BACKEND=x11 GTK_THEME=Adwaita GDK_SCALE=1 GDK_DPI_SCALE=1
 cat > "$SHELL" <<'SHELL'
 #!/bin/bash
 set -eu
+stty -icanon
 stty size >> "$OUTPUT"
 printf 'BEFOREMOVE\r\n\033]2;probe-clipboard\007'
-read -r input
+read -r -N5 input
+printf '\033]2;probe-pasted\007'
+read -r end
+[[ -z $end ]]
 printf '%s\n' "$input" >> "$OUTPUT"
 stty size >> "$OUTPUT"
 printf '\033]2;probe-moved\007'
-read -r input
+read -r -N10 input
+printf '\033]2;probe-copied\007'
+read -r end
+[[ -z $end ]]
 printf '%s\n' "$input" >> "$OUTPUT"
 SHELL
 chmod +x "$SHELL"
@@ -34,12 +41,18 @@ xdotool windowsize --sync "$window" 990 675
 coproc WRITER { "$2" "変換の確認"; }
 read -r ready <&"${WRITER[0]}"
 [[ "$ready" == READY ]]
-xdotool key --clearmodifiers ctrl+shift+v Return
+# X11 transfers clipboard data asynchronously. Submit the line when the PTY
+# has actually received the text, even during a pending native resize.
+xdotool key --clearmodifiers ctrl+shift+v
+timeout 6 xdotool search --sync --onlyvisible --name '^probe-pasted$' >/dev/null
+xdotool key Return
 window=$(xdotool search --sync --onlyvisible --name '^probe-moved$' | head -1)
 xdotool mousemove --window "$window" 43 58 click --repeat 2 1
 xdotool key --clearmodifiers ctrl+shift+c
 [[ $("$3") == BEFOREMOVE ]]
-xdotool key --clearmodifiers ctrl+shift+v Return
+xdotool key --clearmodifiers ctrl+shift+v
+timeout 6 xdotool search --sync --onlyvisible --name '^probe-copied$' >/dev/null
+xdotool key Return
 wait "$pid"
 pid=
 mapfile -t lines < "$OUTPUT"

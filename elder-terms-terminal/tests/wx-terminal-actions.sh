@@ -33,6 +33,11 @@ cat > "$temp/connections/Profile.ini" <<INI
 type=local
 [local]
 command_line=$temp/peer
+[terminal]
+width=69
+height=19
+font_size_dip=20
+padding_dip=0
 [log]
 enabled=true
 base_directory=$temp
@@ -59,6 +64,9 @@ launcher=$(find_window 'Profile - elder-terms')
 xdotool windowfocus --sync "$launcher" key F5
 terminal=$(find_window profile-link) || { echo 'No reply from the configured macro' >&2; exit 1; }
 grep -qx 'ACK TEST' "$temp/reply"
+diff -u <(echo "19 69") "$temp/grid"
+eval "$(xdotool getwindowgeometry --shell "$terminal")"
+(( HEIGHT > 19 * 20 && WIDTH > 69 * 10 ))
 xdotool windowfocus --sync "$terminal" mousemove --window "$terminal" 48 58
 xdotool keydown ctrl click 1 keyup ctrl
 for attempt in {1..80}; do
