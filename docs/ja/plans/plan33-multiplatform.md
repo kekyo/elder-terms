@@ -8,6 +8,8 @@ macOSへの移植は将来の課題です。今回の実装では、端末の表
 
 2026年12月24日作成。調査対象はelder-termsの`develop`（`c3a0f1c2`）と、boxrig 1.1.0、cardio 1.5.0などの同梱ライブラリです。
 
+実装後の状況は[移植記録](./plan33-implementation.md)と[Linux版の比較基準](./plan33-linux-baseline.md)にまとめました。
+
 Linuxで既存の設定画面をwxWidgetsに組み込むと、[16条件のすべてでGTK3版と配置が一致](#wxgtkで現行の画面配置をどこまで保てるか)しました。Windowsへの移植では[libdsmの警告とlibnfsのAPI差異](#windows向けの外部ライブラリの調査)が残っています。[移植は7段階](#移植の順序と各段階の完了条件)で進めます。
 
 ## 現行の画面とGTK3の依存範囲

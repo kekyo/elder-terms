@@ -35,10 +35,42 @@ node elder-terms-terminal/tests/performance/analyze-latency.mts artifacts/plan33
 
 ## ランチャーとデスクトップ連携
 
-X11のホットキーとトレイには[ホットキーのライフサイクル試験](../../../elder-terms/tests/hotkey-lifecycle.test.ts)と[トレイのライフサイクル試験](../../../elder-terms/tests/tray-lifecycle.test.ts)を使う。両試験を起動した後、同じ作業ツリーで新しいランチャーのビルドが始まった。実行ファイルがwxGTKの共有ライブラリを要求する版に切り替わり、ライブラリが見つからず11件が終了コード127で失敗した。このため試験全体を現行版の基準として採用できない。11件の失敗を製品のホットキーやトレイの不具合とは扱わず、ビルドが終わって環境を整えた時点で再実行する。
+X11では[ホットキー](../../../elder-terms/tests/hotkey-lifecycle.test.ts)と[トレイ](../../../elder-terms/tests/tray-lifecycle.test.ts)の試験を実行した。初回は測定中に実行ファイルが切り替わり、wxGTKの共有ライブラリが見つからずに11件が終了コード127で失敗した。変更前の基準には含めていない。
 
-新しいランチャーをビルドする前の全体試験ログは`/tmp/elder-terms-plan33-update.cxpuka5m/full-test.log`にある。ランチャーの11試験ファイルのうち、ホットキーとトレイを含む10ファイルは成功した。失敗したのは別のリンク設定の画面取得試験1件である。このログはX11での既存機能の参考記録とし、各デスクトップ環境での実機操作の代わりにはしない。
+wxGTK版では保存後もショートカット入力欄にフォーカスが残り、Ctrl+Wを接続先のホットキーとして取り込む問題があった。保存できたら一覧にフォーカスを戻すように変更した。共有ライブラリを配置して再実行したところ、ランチャーの全11ファイルで126件が成功し、1件をスキップした。
 
-Waylandでは利用できるホットキー登録方式とトレイのホストがデスクトップ環境ごとに異なる。Weston上のタブ移動の成功を、GNOME、KDE Plasma、Swayなどでのホットキーやトレイの動作確認とは扱わない。
+WaylandではWeston上で画面配置と端末の移動を試した。GNOME、KDE Plasma、Swayでのホットキー登録やトレイ表示は未確認である。
 
-実際のキーボードでの入力感、IME変換、物理モニターでの表示、各デスクトップ環境のトレイとホットキー、外部SSHサーバーとの接続はこの基準測定では未確認である。後の段階で利用者が操作できるLinux版を検証するとき、環境名、表示倍率、接続設定、入力データ、試験結果をこの記録に追加する。
+## 33.2 wx端末の受信中の入力遅延
+
+2026年12月24日に、接続設定を指定して起動できるようにしたwx端末をXvfbで測った。実行ファイルのSHA-256は`29e1754453afa8312c68fe6b295823fd8466a681d79da5bc5f1f530093bb2b01`。冒頭と同じ計測プログラムで実行ファイルだけを切り替えた。各条件とも12キーを送り、入力と画面上の応答の順序を確認した。
+
+| 条件 | 送出から表示までの中央値 | 同95パーセンタイル | 送出から相手への到達までの中央値 | 同95パーセンタイル |
+| --- | ---: | ---: | ---: | ---: |
+| 既存GTK端末、出力なし | 16.478ms | 17.778ms | 1.150ms | 2.537ms |
+| wx端末、出力なし | 16.249ms | 16.392ms | 0.531ms | 2.028ms |
+| wx端末、行を書き換えながら受信 | 16.251ms | 32.508ms | 0.591ms | 3.398ms |
+| wx端末、同じ条件でウインドウも録画 | 28.756ms | 38.237ms | 1.507ms | 5.638ms |
+
+`overwrite`では10msごとに3行目を8回書き換えた。録画なしでは1キー目が届いた時点では更新前で、2キー目が届いた時点では88回、最後のキーが届いた時点では1056回更新していた。録画にはFFV1を使った。冒頭、中間、末尾の画像で、入力を示す色と行の書き換えを確認した。録画中の値には画像の取得と保存にかかった時間を含む。
+
+既存GTK端末は設定で80列×24行とフォントサイズ12を指定した。wx端末が読み込むローカル設定はコマンドと端末種別で、画面の大きさとフォントは試作版の初期値を使う。サンプル数も少ないため、表は各条件の参考値として使う。
+
+次の例ではwxGTKを有効にしたビルド先を`.build`とした。出力先はまだ存在しないディレクトリーを指定する。
+
+```bash
+make -C elder-terms-terminal/tests/performance all
+mkdir -p artifacts/plan33
+export ELDER_LATENCY_BINARY="$PWD/.build/elder-terms-terminal/wx-terminal"
+measure_wx_terminal() {
+  local destination="artifacts/plan33/$1"
+  xvfb-run -a node elder-terms-terminal/tests/performance/run-latency.mts \
+    "$destination" 0 plain "$2" 12 "$3" cairo off 0 on "$4" local
+  node elder-terms-terminal/tests/performance/analyze-latency.mts "$destination"
+}
+measure_wx_terminal idle idle 0 none
+measure_wx_terminal overwrite overwrite 12 none
+measure_wx_terminal video overwrite 12 full
+```
+
+行を連続して追加する`append`では2キー目、スクロール領域を設ける`transcript`では1キー目で、所定の位置の色を10秒以内に確認できなかった。起動時の行数の変更やスクロールで色の位置が変わる可能性がある。入力の欠落と観測位置のずれは区別できていない。この2条件は集計から除いた。
