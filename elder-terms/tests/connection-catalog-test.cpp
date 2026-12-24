@@ -284,6 +284,36 @@ static void test_global_settings_keep_unknown_keys() {
   std::filesystem::remove_all(directory);
 }
 
+static void test_duplicate_rule_identifiers_do_not_write_profiles() {
+  const auto directory = temporary_directory();
+  auto macros = elder_terms::create_settings_store(
+      elder_terms::local_shell_connection_setting_definitions());
+  elder_terms::set_macro_rules(&macros, {
+      {.id = "same", .pattern = "^one$", .action = elder_terms::MacroSendAction{"one"}},
+      {.id = "same", .pattern = "^two$", .action = elder_terms::MacroSendAction{"two"}}});
+  const auto macro_result = elder_terms::save_local_connection_profile(
+      directory, std::nullopt, "Duplicate macros", macros);
+  expect(!macro_result.saved &&
+             !std::filesystem::exists(directory / "Duplicate macros.ini"),
+         "duplicate macro identifiers must not overwrite another rule");
+
+  const auto original = directory / "Existing.ini";
+  write_file(original, "[general]\ntype=local\n[local]\ncommand_line=/bin/sh\n");
+  const auto original_contents = read_file(original);
+  auto links = elder_terms::create_settings_store(
+      elder_terms::local_shell_connection_setting_definitions());
+  elder_terms::HyperlinkActionRule link;
+  link.id = "same";
+  link.pattern = "^one$";
+  link.command = "xdg-open";
+  elder_terms::set_hyperlink_actions(&links, true, {link, link});
+  const auto link_result = elder_terms::save_local_connection_profile(
+      directory, original, "Existing", links);
+  expect(!link_result.saved && read_file(original) == original_contents,
+         "duplicate hyperlink identifiers must leave existing file unchanged");
+  std::filesystem::remove_all(directory);
+}
+
 static void test_remote_save_preserves_keys_and_rejects_wrong_kind() {
   const auto directory = temporary_directory();
   const auto original = directory / "Remote.ini";
@@ -477,6 +507,7 @@ int main() {
   test_shared_connection_settings_are_saved_and_inherited();
   test_connection_macro_and_link_rules_are_saved();
   test_global_settings_keep_unknown_keys();
+  test_duplicate_rule_identifiers_do_not_write_profiles();
   test_remote_save_preserves_keys_and_rejects_wrong_kind();
   test_new_remote_profile_validates_and_keeps_inheritance();
   test_ftp_profile_preserves_existing_values();

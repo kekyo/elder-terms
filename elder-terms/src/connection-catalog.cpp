@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <memory>
 #include <system_error>
+#include <unordered_set>
 
 #include <glib.h>
 
@@ -151,6 +152,22 @@ static bool has_parent_component(const std::filesystem::path &path) {
 static bool update_connection_rules(GKeyFile *file, const SettingsStore &store,
                                     ConnectionSaveResult *result) {
   if (!store.macro_rules_dirty && !store.hyperlink_settings_dirty) return true;
+  if (store.macro_rules_dirty) {
+    std::unordered_set<std::string> identifiers;
+    for (const auto &rule : store.macro_rules)
+      if (!identifiers.insert(rule.id).second) {
+        add_error(result, "duplicate macro identifier: " + rule.id);
+        return false;
+      }
+  }
+  if (store.hyperlink_settings_dirty) {
+    std::unordered_set<std::string> identifiers;
+    for (const auto &rule : store.hyperlink_rules)
+      if (!identifiers.insert(rule.id).second) {
+        add_error(result, "duplicate hyperlink identifier: " + rule.id);
+        return false;
+      }
+  }
   SettingsStore previous;
   std::vector<std::string> warnings;
   load_connection_rules_from_key_file(&previous, file, &warnings);
