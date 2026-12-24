@@ -170,6 +170,38 @@ static void test_clear_local_override_restores_inheritance() {
   std::filesystem::remove_all(directory);
 }
 
+static void test_shared_connection_settings_are_saved_and_inherited() {
+  const auto directory = temporary_directory();
+  const auto original = directory / "Local.ini";
+  write_file(original, "# Keep profile comment\n[general]\ntype=local\n"
+                       "[local]\ncommand_line=/bin/sh\n[terminal]\nwidth=91\n"
+                       "custom=keep\n");
+  const elder_terms::SettingKey width{"terminal", "width"};
+  auto store = elder_terms::create_settings_store({
+      {elder_terms::local_command_line_setting_key(), std::string()},
+      {width, gint64{80}},
+  });
+  expect(elder_terms::set_explicit_setting_value(&store, width, gint64{120}),
+         "terminal width should be editable");
+  auto saved = elder_terms::save_local_connection_profile(
+      directory, original, "Local", store);
+  expect(saved.saved, "shared terminal setting should save");
+  auto contents = read_file(original);
+  expect(contents.find("width=120") != std::string::npos &&
+             contents.find("custom=keep") != std::string::npos &&
+             contents.find("# Keep profile comment") != std::string::npos,
+         "edited terminal width and unrelated data should remain");
+  expect(elder_terms::clear_explicit_setting_value(&store, width),
+         "terminal width should restore inheritance");
+  saved = elder_terms::save_local_connection_profile(
+      directory, original, "Local", store);
+  contents = read_file(original);
+  expect(saved.saved && contents.find("width=") == std::string::npos &&
+             contents.find("custom=keep") != std::string::npos,
+         "clearing terminal width should remove only its override");
+  std::filesystem::remove_all(directory);
+}
+
 static void test_remote_save_preserves_keys_and_rejects_wrong_kind() {
   const auto directory = temporary_directory();
   const auto original = directory / "Remote.ini";
@@ -360,6 +392,7 @@ int main() {
   test_saves_new_local_and_unicode_path();
   test_new_profile_omits_inherited_values();
   test_clear_local_override_restores_inheritance();
+  test_shared_connection_settings_are_saved_and_inherited();
   test_remote_save_preserves_keys_and_rejects_wrong_kind();
   test_new_remote_profile_validates_and_keeps_inheritance();
   test_ftp_profile_preserves_existing_values();

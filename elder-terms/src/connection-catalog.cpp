@@ -208,34 +208,40 @@ static ConnectionSaveResult save_connection_profile(
   bool has_kind_setting = false;
   bool has_destination = kind == "local";
   for (const auto &entry : store.entries) {
-    if (entry.definition.key.section != kind) continue;
-    has_kind_setting = true;
-    const auto destination_key = kind == "serial" ? "device" :
-                                 kind == "http" ? "base_url" : "address";
-    if (entry.definition.key.name == destination_key) {
-      const auto *value = std::get_if<std::string>(&entry.value);
-      has_destination = value && !trim_ascii_whitespace(*value).empty();
+    const auto &section = entry.definition.key.section;
+    const auto &key = entry.definition.key.name;
+    if (section == "general" &&
+        (key == "name" || key == "type" || key == "connection_id")) continue;
+    if (section == kind) {
+      has_kind_setting = true;
+      const auto destination_key = kind == "serial" ? "device" :
+                                   kind == "http" ? "base_url" : "address";
+      if (key == destination_key) {
+        const auto *value = std::get_if<std::string>(&entry.value);
+        has_destination = value && !trim_ascii_whitespace(*value).empty();
+      }
     }
     if (!entry.validation_error.empty() || entry.invalid_raw_value) {
-      add_error(&result, "invalid connection setting: " + entry.definition.key.name);
+      add_error(&result, "invalid connection setting: [" + section + "] " + key);
       return result;
     }
     if (original_path && !entry.dirty) continue;
-    const auto &key = entry.definition.key.name;
     if (entry.loaded) {
       if (const auto *value = std::get_if<std::string>(&entry.value))
-        g_key_file_set_string(file.get(), kind.c_str(), key.c_str(), value->c_str());
+        g_key_file_set_string(file.get(), section.c_str(), key.c_str(), value->c_str());
       else if (const auto *value = std::get_if<gint64>(&entry.value))
-        g_key_file_set_int64(file.get(), kind.c_str(), key.c_str(), *value);
+        g_key_file_set_int64(file.get(), section.c_str(), key.c_str(), *value);
+      else if (const auto *value = std::get_if<gdouble>(&entry.value))
+        g_key_file_set_double(file.get(), section.c_str(), key.c_str(), *value);
       else if (const auto *value = std::get_if<bool>(&entry.value))
-        g_key_file_set_boolean(file.get(), kind.c_str(), key.c_str(), *value);
+        g_key_file_set_boolean(file.get(), section.c_str(), key.c_str(), *value);
       else if (const auto *values =
                    std::get_if<std::vector<std::string>>(&entry.value)) {
         std::vector<const gchar *> strings;
         strings.reserve(values->size() + 1);
         for (const auto &value : *values) strings.push_back(value.c_str());
         strings.push_back(nullptr);
-        g_key_file_set_string_list(file.get(), kind.c_str(), key.c_str(),
+        g_key_file_set_string_list(file.get(), section.c_str(), key.c_str(),
                                    strings.data(), values->size());
       }
       else {
@@ -243,7 +249,7 @@ static ConnectionSaveResult save_connection_profile(
         return result;
       }
     } else {
-      (void)g_key_file_remove_key(file.get(), kind.c_str(), key.c_str(), nullptr);
+      (void)g_key_file_remove_key(file.get(), section.c_str(), key.c_str(), nullptr);
     }
   }
   if (!has_kind_setting || !has_destination) {
