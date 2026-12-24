@@ -93,7 +93,7 @@ public:
   ~Win32SshChannel() { close(); }
 
   static cardio::promise<std::shared_ptr<Win32SshChannel>> authenticate(SshEndpointSettings endpoint,
-      std::string known_hosts, SshKeyPrompt prompt, cardio::cancellation stop,
+      std::string known_hosts, SshCredentialPrompt prompt, cardio::cancellation stop,
       SOCKET connection = INVALID_SOCKET) {
     stop.throw_if_cancellation_requested();
     auto owner = std::make_shared<Win32SshChannel>();
@@ -120,11 +120,21 @@ public:
     if (ssh_session_is_known_server(session) != SSH_KNOWN_HOSTS_OK)
       throw std::runtime_error("SSH host key is unknown or has changed. Verify known_hosts before connecting.");
 
-    {
+    if (endpoint.identity_file.empty()) {
+      struct Password {
+        std::string value;
+        ~Password() { SecureZeroMemory(value.data(), value.size()); }
+      };
+      const Password password{prompt(SshSecret::password, endpoint.address)};
+      stop.throw_if_cancellation_requested();
+      while ((result = ssh_userauth_password(session, nullptr, password.value.c_str())) == SSH_AUTH_AGAIN)
+        co_await owner->wait(stop);
+      if (result != SSH_AUTH_SUCCESS) throw std::runtime_error("SSH password authentication failed");
+    } else {
       ssh_key key = nullptr;
       auto status = ssh_pki_import_privkey_file(endpoint.identity_file.c_str(), "", nullptr, nullptr, &key);
       if (status == SSH_ERROR) {
-        auto secret = prompt(endpoint.address);
+        auto secret = prompt(SshSecret::passphrase, endpoint.address);
         status = ssh_pki_import_privkey_file(endpoint.identity_file.c_str(), secret.c_str(),
                                               nullptr, nullptr, &key);
         SecureZeroMemory(secret.data(), secret.size());
@@ -143,7 +153,7 @@ public:
   }
 
   static cardio::promise<TerminalTransport> open(SshConnectionSettings settings,
-      std::string known_hosts, SshKeyPrompt prompt, std::size_t rows, std::size_t columns,
+      std::string known_hosts, SshCredentialPrompt prompt, std::size_t rows, std::size_t columns,
       cardio::cancellation stop, SOCKET connection = INVALID_SOCKET) {
     auto owner = co_await authenticate(settings.endpoint, known_hosts, prompt, stop, connection);
     auto channel = owner->channel;
@@ -163,7 +173,7 @@ public:
   }
 
   static cardio::promise<TerminalTransport> forward(SshEndpointSettings gateway,
-      std::string known_hosts, SshKeyPrompt prompt, std::string host, int port, cardio::cancellation stop) {
+      std::string known_hosts, SshCredentialPrompt prompt, std::string host, int port, cardio::cancellation stop) {
     auto owner = co_await authenticate(gateway, known_hosts, prompt, stop);
     int result;
     while ((result = ssh_channel_open_forward(owner->channel, host.c_str(), port,
@@ -190,7 +200,7 @@ public:
 };
 
 static cardio::promise<TerminalTransport> open_forwarded_ssh(SshConnectionSettings settings,
-    SshEndpointSettings gateway, std::string hosts, SshKeyPrompt prompt,
+    SshEndpointSettings gateway, std::string hosts, SshCredentialPrompt prompt,
     std::size_t rows, std::size_t columns, cardio::cancellation stop) {
   auto forwarding = Win32SshChannel::forward(gateway, hosts, prompt, settings.endpoint.address,
                                               static_cast<int>(settings.endpoint.port), stop);
@@ -205,7 +215,7 @@ static cardio::promise<TerminalTransport> open_forwarded_ssh(SshConnectionSettin
 TerminalTransportRequest make_win32_ssh_request(const SshConnectionSettings &settings,
                                                  const SshProxySettings &gateway,
                                                  const std::string &known_hosts,
-                                                 SshKeyPrompt prompt) {
+                                                 SshCredentialPrompt prompt) {
   TerminalTransportRequest request;
   request.open = [settings, gateway, hosts = known_hosts, prompt = std::move(prompt)](
       std::size_t rows, std::size_t columns, cardio::cancellation stop) {
@@ -217,7 +227,7 @@ TerminalTransportRequest make_win32_ssh_request(const SshConnectionSettings &set
 }
 
 static cardio::promise<TerminalTransport> open_forwarded_telnet(TelnetConnectionSettings settings,
-    SshEndpointSettings gateway, std::string hosts, SshKeyPrompt prompt,
+    SshEndpointSettings gateway, std::string hosts, SshCredentialPrompt prompt,
     std::size_t rows, std::size_t columns, cardio::cancellation stop) {
   auto forwarding = Win32SshChannel::forward(gateway, hosts, prompt, settings.address,
                                               static_cast<int>(settings.port), stop);
@@ -227,7 +237,7 @@ static cardio::promise<TerminalTransport> open_forwarded_telnet(TelnetConnection
 }
 
 TerminalTransportRequest make_win32_forwarded_telnet(const TelnetConnectionSettings &settings,
-    const SshEndpointSettings &gateway, const std::string &known_hosts, SshKeyPrompt prompt) {
+    const SshEndpointSettings &gateway, const std::string &known_hosts, SshCredentialPrompt prompt) {
   TerminalTransportRequest request;
   request.open = [settings, gateway, hosts = known_hosts, prompt = std::move(prompt)](
       std::size_t rows, std::size_t columns, cardio::cancellation stop) {

@@ -388,10 +388,12 @@ public:
     } else {
       try {
         request = load_win32_transport(std::get<RemoteConnectionProfile>(source),
-            [this](const std::string &host) {
-              wxPasswordEntryDialog dialog(parent,
-                  _("Enter the passphrase for the private key used with ") + wxString::FromUTF8(host),
-                  _("SSH key passphrase"));
+            [this](SshSecret secret, const std::string &host) {
+              const bool key = secret == SshSecret::passphrase;
+              const auto description = key ? _("Enter the passphrase for the private key used with ")
+                                           : _("Enter the SSH password for ");
+              wxPasswordEntryDialog dialog(parent, description + wxString::FromUTF8(host),
+                  key ? _("SSH key passphrase") : _("SSH password"));
               if (dialog.ShowModal() != wxID_OK)
                 throw std::runtime_error("SSH authentication canceled");
               return dialog.GetValue().utf8_string();

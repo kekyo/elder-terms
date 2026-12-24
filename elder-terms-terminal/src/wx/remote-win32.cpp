@@ -11,7 +11,7 @@
 
 namespace elder_terms {
 
-TerminalTransportRequest load_win32_transport(const RemoteConnectionProfile &profile, SshKeyPrompt prompt) {
+TerminalTransportRequest load_win32_transport(const RemoteConnectionProfile &profile, SshCredentialPrompt prompt) {
   const auto path = profile.path.u8string();
   const auto name = std::string(path.begin(), path.end());
   std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> file(g_key_file_new(), &g_key_file_unref);
@@ -33,8 +33,6 @@ TerminalTransportRequest load_win32_transport(const RemoteConnectionProfile &pro
   load_settings_store_from_key_file(&gateway_store, file.get(), &warnings);
   const auto gateway = ssh_proxy_settings(gateway_store);
   if (!gateway.validation_errors.empty()) throw std::runtime_error(gateway.validation_errors.front());
-  if (gateway.enabled && gateway.endpoint.identity_file.empty())
-    throw std::runtime_error("Specify an SSH gateway identity file");
   if (kind == "telnet") {
     auto store = create_settings_store(telnet_connection_setting_definitions());
     load_settings_store_from_key_file(&store, file.get(), &warnings);
@@ -51,8 +49,6 @@ TerminalTransportRequest load_win32_transport(const RemoteConnectionProfile &pro
   append_ssh_connection_warnings(store, &warnings);
   if (!warnings.empty()) throw std::runtime_error(warnings.front());
   const auto settings = ssh_connection_settings(store);
-  if (settings.endpoint.identity_file.empty())
-    throw std::runtime_error("A private key file is required for SSH on Windows");
   return make_win32_ssh_request(settings, gateway, profile.known_hosts_file, std::move(prompt));
 }
 

@@ -78,6 +78,7 @@ struct ServerOptions {
   int window_gate_fd = -1;
   int forward_open_gate_fd = -1;
   bool forward_open_marker = false;
+  bool interactive_probe = false;
 };
 
 struct ServerState {
@@ -710,9 +711,14 @@ static int on_pty_request(ssh_session, ssh_channel, const char *term,
   return 0;
 }
 
-static int on_shell_request(ssh_session, ssh_channel, void *userdata) {
+static int on_shell_request(ssh_session, ssh_channel channel, void *userdata) {
   auto *state = static_cast<ServerState *>(userdata);
   state->shell_requested = true;
+  if (state->options.interactive_probe) {
+    constexpr char ready[] = "\033]2;ssh-password-ready\007";
+    if (ssh_channel_write(channel, ready, sizeof(ready) - 1) != sizeof(ready) - 1)
+      return 1;
+  }
   return 0;
 }
 
@@ -1089,8 +1095,10 @@ static int run_server_process(const ServerOptions &options, int port_fd,
     }
   }
 
-  const int validation_result =
-      (state.release_requested || !options.forward_host.empty()) ? validate_server_state(state) : 24;
+  const int validation_result = options.interactive_probe
+      ? (state.password_accepted && state.pty_requested && state.shell_requested &&
+         state.payload == "x" && state.payload_echoed ? 0 : 25)
+      : (state.release_requested || !options.forward_host.empty()) ? validate_server_state(state) : 24;
   if (options.abrupt_disconnect) {
     (void)::shutdown(ssh_get_fd(session), SHUT_RDWR);
   }
@@ -2296,8 +2304,22 @@ AAAEA8cCQePgwL2LLorJKJb/mbOaBviLYfCkaS2lc+lgrnvZglDbkkh3abjMMTzSsZS5/X
 
 } // namespace elder_terms_ssh_channel_connection_test
 
-int main() {
+int main(int argc, char **argv) {
   try {
+    if (argc == 3 && std::string(argv[1]) == "--password-probe") {
+      elder_terms_ssh_channel_connection_test::ServerOptions options;
+      options.host_key_path = argv[2];
+      options.auth_mode = elder_terms_ssh_channel_connection_test::ServerAuthMode::password;
+      options.interactive_probe = true;
+      auto server = elder_terms_ssh_channel_connection_test::start_server(options);
+      std::cout << server.port << std::endl;
+      int status = 0;
+      while (::waitpid(server.pid, &status, 0) < 0) {
+        if (errno != EINTR) return 1;
+      }
+      (void)::close(server.release_fd);
+      return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    }
     elder_terms_ssh_channel_connection_test::
         test_supported_authentication_and_shell_channel();
   } catch (const std::exception &error) {

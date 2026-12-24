@@ -13,6 +13,7 @@ BUILD_DIR ?= ../.build/win32-terminal
 GLIB_PREFIX ?= /ucrt64
 RUNTIME_PREFIX ?= $(GLIB_PREFIX)
 SETTINGS_DIR ?= $(abspath ../.build/win32-settings)
+SSH_TEST_SERVER ?= ../.build/elder-terms-terminal/ssh-channel-connection-test
 SETTINGS_LIBRARY := $(SETTINGS_DIR)/libelder-terms-local.a
 
 CPPFLAGS += -DUNICODE -D_UNICODE -DCARDIO_SHARED_LIB=1
@@ -78,6 +79,7 @@ test: stage
 test-ssh: stage
 	timeout 60 xvfb-run -a tests/wx-terminal-ssh.sh "$(abspath $(APPLICATION))"
 	timeout 60 xvfb-run -a tests/wx-terminal-ssh.sh "$(abspath $(APPLICATION))" --encrypted
+	timeout 60 xvfb-run -a tests/wx-terminal-win32-password.sh "$(abspath $(APPLICATION))" "$(SSH_TEST_SERVER)"
 	timeout 65 xvfb-run -a tests/wx-terminal-ssh.sh "$(abspath $(APPLICATION))" --gateway
 	timeout 60 xvfb-run -a node tests/wx-terminal-win32-ssh-retry.mts "$(abspath $(APPLICATION))"
 
