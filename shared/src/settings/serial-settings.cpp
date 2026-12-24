@@ -34,6 +34,15 @@ static constexpr char serial_carrier_detect_ignore[] = "ignore";
 static constexpr char serial_carrier_detect_cd[] = "cd";
 static constexpr char serial_carrier_detect_cts[] = "cts";
 static constexpr char serial_carrier_detect_dsr[] = "dsr";
+#ifdef _WIN32
+// A new Windows profile identifies a COM port by name. It must also work
+// with USB adapters that do not provide modem status lines.
+static constexpr auto default_serial_match_mode = "path";
+static constexpr auto default_serial_carrier = serial_carrier_detect_ignore;
+#else
+static constexpr auto default_serial_match_mode = "by-id";
+static constexpr auto default_serial_carrier = serial_carrier_detect_cd;
+#endif
 
 static bool string_is_blank(const std::string &value) {
   return std::all_of(value.begin(), value.end(), [](unsigned char character) {
@@ -201,7 +210,7 @@ std::vector<SettingDefinition> serial_connection_setting_definitions() {
       },
       {
           .key = serial_device_match_mode_setting_key(),
-          .default_value = SettingValue{std::string("by-id")},
+          .default_value = SettingValue{std::string(default_serial_match_mode)},
           .validate = validate_device_match_mode,
       },
       {
@@ -238,7 +247,7 @@ std::vector<SettingDefinition> serial_connection_setting_definitions() {
       {
           .key = serial_carrier_detect_setting_key(),
           .default_value =
-              SettingValue{std::string(serial_carrier_detect_cd)},
+              SettingValue{std::string(default_serial_carrier)},
           .validate = validate_carrier_detect,
       },
   };
@@ -259,7 +268,7 @@ serial_connection_settings(const SettingsStore &store) {
   const SerialDeviceMatchMode match_mode = parse_serial_device_match_mode(
       setting_string_value_or_default(store,
                                       serial_device_match_mode_setting_key(),
-                                      "by-id"))
+                                      default_serial_match_mode))
                                                 .value_or(
                                                     SerialDeviceMatchMode::stable_id);
 
@@ -285,7 +294,7 @@ serial_connection_settings(const SettingsStore &store) {
       .carrier_detect =
           serial_carrier_detect_from_string(setting_string_value_or_default(
               store, serial_carrier_detect_setting_key(),
-              serial_carrier_detect_cd)),
+              default_serial_carrier)),
   };
 }
 

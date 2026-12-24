@@ -30,13 +30,11 @@ cat > "$temp/serial.ini" <<'PROFILE'
 type=serial
 [serial]
 device=COM77
-device_match_mode=path
 baudrate=115200
 bits=8
 parity=n
 stop_bit=1
 flow_control=none
-carrier_detect=ignore
 PROFILE
 wine "$binary" -c "Z:$temp/serial.ini" &
 pid=$!
