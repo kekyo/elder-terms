@@ -111,9 +111,17 @@ for _ in {1..200}; do
 done
 diff -u <(printf 'before\nafter\n') "$temp/input"
 [[ $(cat "$temp/session-pid") == "$session_pid" ]]
+if [[ -n ${launcher:-} ]]; then
+  # The launcher can become visible while X11 is still destroying the frame.
+  # Finish observing that frame before xdotool walks the window tree again.
+  coproc CLOSING { timeout 12 xprop -spy -id "$window" WM_NAME; }
+  closing_pid=$CLOSING_PID
+  read -r _ <&"${CLOSING[0]}"
+fi
 xdotool key --clearmodifiers ctrl+shift+w
 if [[ -n ${launcher:-} ]]; then
-  xdotool search --sync --onlyvisible --name '^peer - elder-terms$' >/dev/null
+  wait "$closing_pid"
+  [[ $(xdotool search --sync --onlyvisible --name '^peer - elder-terms$' | head -1) == "$launcher" ]]
   xdotool windowfocus --sync "$launcher"
   xdotool key ctrl+q
   ! grep -q '^port=' "$temp/connections/peer.ini"
