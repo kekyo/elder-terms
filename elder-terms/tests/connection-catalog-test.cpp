@@ -16,6 +16,7 @@
 #include <elder-terms/settings/terminal-settings.h>
 
 #include <chrono>
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -314,6 +315,46 @@ static void test_duplicate_rule_identifiers_do_not_write_profiles() {
   std::filesystem::remove_all(directory);
 }
 
+static void test_rule_priority_order_survives_save_and_reload() {
+  const auto directory = temporary_directory();
+  const auto path = directory / "Ordered.ini";
+  write_file(path, "# Profile comment\n[general]\ntype=local\n[local]\n"
+                   "[macro.first]\nregex=^first$\nsend=one\ncustom_first=keep\n"
+                   "# Second rule comment\n[macro.second]\nregex=^second$\nsend=two\n"
+                   "[hyperlink]\nenabled=true\n"
+                   "[hyperlink.first]\nsource=osc8\nregex=^first$\ncommand=one\n"
+                   "custom_link=keep\n"
+                   "[hyperlink.second]\nsource=osc8\nregex=^second$\ncommand=two\n");
+  auto file = std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)>(
+      g_key_file_new(), g_key_file_unref);
+  expect(g_key_file_load_from_file(file.get(), path.string().c_str(),
+                                   G_KEY_FILE_NONE, nullptr), "priority fixture loads");
+  auto store = elder_terms::create_settings_store(
+      elder_terms::local_shell_connection_setting_definitions());
+  std::vector<std::string> warnings;
+  elder_terms::load_connection_rules_from_key_file(&store, file.get(), &warnings);
+  expect(warnings.empty() && store.macro_rules.size() == 2 &&
+             store.hyperlink_rules.size() == 2, "priority fixture parses");
+  auto macro_rules = store.macro_rules;
+  auto link_rules = store.hyperlink_rules;
+  std::reverse(macro_rules.begin(), macro_rules.end());
+  std::reverse(link_rules.begin(), link_rules.end());
+  elder_terms::set_macro_rules(&store, std::move(macro_rules));
+  elder_terms::set_hyperlink_actions(&store, true, std::move(link_rules));
+  const auto saved = elder_terms::save_local_connection_profile(
+      directory, path, "Ordered", store);
+  expect(saved.saved, "rule priority change should save");
+  const auto contents = read_file(path);
+  expect(contents.find("[macro.second]") < contents.find("[macro.first]") &&
+             contents.find("[hyperlink.second]") < contents.find("[hyperlink.first]") &&
+             contents.find("custom_first=keep") != std::string::npos &&
+             contents.find("custom_link=keep") != std::string::npos &&
+             contents.find("# Second rule comment") != std::string::npos &&
+             contents.find("# Profile comment") != std::string::npos,
+         "priority order and unknown keys must persist together");
+  std::filesystem::remove_all(directory);
+}
+
 static void test_remote_save_preserves_keys_and_rejects_wrong_kind() {
   const auto directory = temporary_directory();
   const auto original = directory / "Remote.ini";
@@ -508,6 +549,7 @@ int main() {
   test_connection_macro_and_link_rules_are_saved();
   test_global_settings_keep_unknown_keys();
   test_duplicate_rule_identifiers_do_not_write_profiles();
+  test_rule_priority_order_survives_save_and_reload();
   test_remote_save_preserves_keys_and_rejects_wrong_kind();
   test_new_remote_profile_validates_and_keeps_inheritance();
   test_ftp_profile_preserves_existing_values();

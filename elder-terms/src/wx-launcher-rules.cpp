@@ -28,6 +28,8 @@ struct WxLauncherRules::Impl {
   std::vector<MacroRule> macro_rules;
   std::vector<HyperlinkActionRule> link_rules;
   wxListBox *list = nullptr;
+  wxButton *move_up = nullptr;
+  wxButton *move_down = nullptr;
   wxTextCtrl *id = nullptr;
   wxTextCtrl *regex = nullptr;
   wxChoice *action = nullptr;
@@ -90,6 +92,9 @@ struct WxLauncherRules::Impl {
   void show_selected() {
     loading = true;
     const bool available = selected != wxNOT_FOUND;
+    move_up->Enable(available && selected > 0);
+    move_down->Enable(available && static_cast<std::size_t>(selected + 1) <
+        (macros ? macro_rules.size() : link_rules.size()));
     for (wxWindow *control : std::array<wxWindow *, 9>{id, regex, action, value,
                               arguments, source, validation, path, whole})
       if (control) control->Enable(available);
@@ -150,8 +155,14 @@ WxLauncherRules::WxLauncherRules(wxWindow *parent, bool macros,
   auto *buttons = new wxBoxSizer(wxHORIZONTAL);
   auto *add = new wxButton(this, wxID_ADD);
   auto *remove = new wxButton(this, wxID_REMOVE);
+  impl->move_up = new wxButton(this, wxID_ANY, _("Move up"));
+  impl->move_down = new wxButton(this, wxID_ANY, _("Move down"));
+  impl->move_up->SetName(macros ? "macro-move-up" : "hyperlink-move-up");
+  impl->move_down->SetName(macros ? "macro-move-down" : "hyperlink-move-down");
   buttons->Add(add);
   buttons->Add(remove, 0, wxLEFT, gap);
+  buttons->Add(impl->move_up, 0, wxLEFT, gap);
+  buttons->Add(impl->move_down, 0, wxLEFT, gap);
   if (!macros) {
     auto *reset = new wxButton(this, wxID_ANY, _("Inherit built-in links"));
     buttons->Add(reset, 0, wxLEFT, gap);
@@ -259,6 +270,28 @@ WxLauncherRules::WxLauncherRules(wxWindow *parent, bool macros,
     impl->show_selected();
     impl->mark_changed();
   });
+  const auto move = [this](int offset) {
+    const auto source = impl->selected;
+    const auto destination = source + offset;
+    const auto count = impl->macros ? impl->macro_rules.size() : impl->link_rules.size();
+    if (source == wxNOT_FOUND || destination < 0 ||
+        static_cast<std::size_t>(destination) >= count) return;
+    impl->save_selected();
+    if (impl->macros) std::swap(impl->macro_rules[source], impl->macro_rules[destination]);
+    else std::swap(impl->link_rules[source], impl->link_rules[destination]);
+    impl->list->SetString(source, impl->macros
+        ? wxString::FromUTF8(impl->macro_rules[source].id)
+        : wxString::FromUTF8(impl->link_rules[source].id));
+    impl->list->SetString(destination, impl->macros
+        ? wxString::FromUTF8(impl->macro_rules[destination].id)
+        : wxString::FromUTF8(impl->link_rules[destination].id));
+    impl->selected = destination;
+    impl->list->SetSelection(destination);
+    impl->show_selected();
+    impl->mark_changed();
+  };
+  impl->move_up->Bind(wxEVT_BUTTON, [move](wxCommandEvent &) { move(-1); });
+  impl->move_down->Bind(wxEVT_BUTTON, [move](wxCommandEvent &) { move(1); });
   impl->show_selected();
 }
 

@@ -238,6 +238,72 @@ static bool update_connection_rules(GKeyFile *file, const SettingsStore &store,
   return true;
 }
 
+static bool copy_key_file_group(GKeyFile *destination, GKeyFile *source,
+                                const std::string &group) {
+  gsize key_count = 0;
+  auto keys = std::unique_ptr<gchar *, decltype(&g_strfreev)>(
+      g_key_file_get_keys(source, group.c_str(), &key_count, nullptr), g_strfreev);
+  if (!keys && key_count != 0) return false;
+  if (key_count == 0) {
+    g_key_file_set_string(destination, group.c_str(), "__copy_placeholder__", "");
+    g_key_file_remove_key(destination, group.c_str(), "__copy_placeholder__", nullptr);
+  }
+  for (gsize index = 0; index < key_count; ++index) {
+    auto value = std::unique_ptr<gchar, decltype(&g_free)>(
+        g_key_file_get_value(source, group.c_str(), keys.get()[index], nullptr), g_free);
+    if (!value) return false;
+    g_key_file_set_value(destination, group.c_str(), keys.get()[index], value.get());
+    auto comment = std::unique_ptr<gchar, decltype(&g_free)>(
+        g_key_file_get_comment(source, group.c_str(), keys.get()[index], nullptr), g_free);
+    if (comment && !g_key_file_set_comment(destination, group.c_str(),
+                                           keys.get()[index], comment.get(), nullptr))
+      return false;
+  }
+  auto comment = std::unique_ptr<gchar, decltype(&g_free)>(
+      g_key_file_get_comment(source, group.c_str(), nullptr, nullptr), g_free);
+  return !comment || g_key_file_set_comment(destination, group.c_str(),
+                                             nullptr, comment.get(), nullptr);
+}
+
+static std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> reorder_rule_groups(
+    GKeyFile *source, const SettingsStore &store) {
+  std::vector<std::string> ordered;
+  std::unordered_set<std::string> macro_groups;
+  std::unordered_set<std::string> link_groups;
+  for (const auto &rule : store.macro_rules) macro_groups.insert("macro." + rule.id);
+  for (const auto &rule : store.hyperlink_rules) link_groups.insert("hyperlink." + rule.id);
+  bool macro_inserted = false;
+  bool link_inserted = false;
+  gsize group_count = 0;
+  auto groups = std::unique_ptr<gchar *, decltype(&g_strfreev)>(
+      g_key_file_get_groups(source, &group_count), g_strfreev);
+  for (gsize index = 0; index < group_count; ++index) {
+    const std::string group = groups.get()[index];
+    if (store.macro_rules_dirty && macro_groups.contains(group)) {
+      if (!macro_inserted) {
+        for (const auto &rule : store.macro_rules) ordered.push_back("macro." + rule.id);
+        macro_inserted = true;
+      }
+    } else if (store.hyperlink_settings_dirty && link_groups.contains(group)) {
+      if (!link_inserted) {
+        for (const auto &rule : store.hyperlink_rules)
+          ordered.push_back("hyperlink." + rule.id);
+        link_inserted = true;
+      }
+    } else ordered.push_back(group);
+  }
+  auto destination = std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)>(
+      g_key_file_new(), g_key_file_unref);
+  for (const auto &group : ordered)
+    if (!copy_key_file_group(destination.get(), source, group)) return {nullptr, g_key_file_unref};
+  auto comment = std::unique_ptr<gchar, decltype(&g_free)>(
+      g_key_file_get_comment(source, nullptr, nullptr, nullptr), g_free);
+  if (comment && !g_key_file_set_comment(destination.get(), nullptr,
+                                         nullptr, comment.get(), nullptr))
+    return {nullptr, g_key_file_unref};
+  return destination;
+}
+
 static ConnectionSaveResult save_connection_profile(
     const std::filesystem::path &directory,
     const std::optional<std::filesystem::path> &original_path,
@@ -389,6 +455,14 @@ static ConnectionSaveResult save_connection_profile(
     g_key_file_set_string(file.get(), "general", "connection_id", id.get());
   }
   if (!update_connection_rules(file.get(), store, &result)) return result;
+  if (store.macro_rules_dirty || store.hyperlink_settings_dirty) {
+    auto reordered = reorder_rule_groups(file.get(), store);
+    if (!reordered) {
+      add_error(&result, "failed to retain rule order and comments");
+      return result;
+    }
+    file.swap(reordered);
+  }
 
   const auto filename = utf8_from_path(target);
   gsize length = 0;

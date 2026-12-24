@@ -70,9 +70,11 @@ public:
       std::ofstream local(root / "connections" / "Local.ini");
       local << "[general]\ntype=local\n[local]\ncommand_line=/bin/sh\n";
       local << "[macro.reply]\nregex=^hello$\nsend=world\n"
+               "[macro.later]\nregex=^later$\nsend=later\n"
                "[hyperlink]\nenabled=true\n"
                "[hyperlink.example]\nsource=terminal-text\nregex=^example$\n"
-               "command=xdg-open\narguments=${0};\n";
+               "command=xdg-open\narguments=${0};\n"
+               "[hyperlink.later]\nsource=osc8\nregex=^later$\ncommand=xdg-open\n";
     }
     auto *launcher = elder_terms::create_local_launcher(root,
         [](const elder_terms::SettingsStore &) { return true; },
@@ -145,8 +147,8 @@ public:
     auto *macro_list = dynamic_cast<wxListBox *>(find_named(notebook, "macro-rule-list"));
     auto *link_list = dynamic_cast<wxListBox *>(find_named(notebook, "hyperlink-rule-list"));
     auto *macro_id = dynamic_cast<wxTextCtrl *>(find_named(notebook, "macro-rule-id"));
-    const bool rules_loaded = macro_list && link_list && macro_list->GetCount() == 1 &&
-        link_list->GetCount() == 1 && macro_list->GetString(0) == "reply" &&
+    const bool rules_loaded = macro_list && link_list && macro_list->GetCount() == 2 &&
+        link_list->GetCount() == 2 && macro_list->GetString(0) == "reply" &&
         link_list->GetString(0) == "example";
     if (macro_list && macro_id) {
       macro_list->SetSelection(0);
@@ -161,6 +163,37 @@ public:
     const bool rule_saved = rule_contents.find("[macro.renamed]") != std::string::npos &&
         rule_contents.find("[macro.reply]") == std::string::npos &&
         rule_contents.find("[hyperlink.example]") != std::string::npos;
+    auto *macro_down = dynamic_cast<wxButton *>(find_named(notebook, "macro-move-down"));
+    auto *link_down = dynamic_cast<wxButton *>(find_named(notebook, "hyperlink-move-down"));
+    if (macro_list && macro_down) {
+      macro_list->SetSelection(0);
+      wxCommandEvent selected(wxEVT_LISTBOX, macro_list->GetId());
+      selected.SetEventObject(macro_list);
+      macro_list->GetEventHandler()->ProcessEvent(selected);
+      wxCommandEvent move(wxEVT_BUTTON, macro_down->GetId());
+      move.SetEventObject(macro_down);
+      macro_down->GetEventHandler()->ProcessEvent(move);
+    }
+    if (link_list && link_down) {
+      link_list->SetSelection(0);
+      wxCommandEvent selected(wxEVT_LISTBOX, link_list->GetId());
+      selected.SetEventObject(link_list);
+      link_list->GetEventHandler()->ProcessEvent(selected);
+      wxCommandEvent move(wxEVT_BUTTON, link_down->GetId());
+      move.SetEventObject(link_down);
+      link_down->GetEventHandler()->ProcessEvent(move);
+    }
+    const bool priorities_changed = macro_list && link_list &&
+        macro_list->GetString(0) == "later" &&
+        macro_list->GetString(1) == "renamed" &&
+        link_list->GetString(0) == "later" &&
+        link_list->GetString(1) == "example";
+    if (priorities_changed) launcher->GetEventHandler()->ProcessEvent(save);
+    std::ifstream ordered_file(root / "connections" / "Local.ini");
+    const std::string ordered_contents(std::istreambuf_iterator<char>(ordered_file), {});
+    const bool priorities_saved = priorities_changed &&
+        ordered_contents.find("[macro.later]") < ordered_contents.find("[macro.renamed]") &&
+        ordered_contents.find("[hyperlink.later]") < ordered_contents.find("[hyperlink.example]");
     elder_terms::WxLauncherGlobalDialog global_dialog(launcher, root / "global.ini");
     auto *global_width = dynamic_cast<wxTextCtrl *>(
         find_named(&global_dialog, "global-terminal-width"));
@@ -185,9 +218,12 @@ public:
       std::fputs("Shared setting inheritance or save failed\n", stderr);
     if (!rules_loaded || !rule_saved)
       std::fputs("Macro or hyperlink rule edit failed\n", stderr);
+    if (!priorities_saved)
+      std::fputs("Macro or hyperlink priority move failed\n", stderr);
     if (!global_saved) std::fputs("Application settings edit failed\n", stderr);
     std::exit(navigation && usable_editors && aligned && common_pages && connection_pages && inherited &&
               persisted && reset_to_global && rules_loaded && rule_saved &&
+              priorities_saved &&
               global_saved ? 0 : 1);
   }
 };
