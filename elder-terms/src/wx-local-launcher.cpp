@@ -268,7 +268,8 @@ class LocalLauncher final : public wxFrame {
   void add_field(wxPanel &page, Field &field, const wxString &label) {
     const auto gap = FromDIP(8);
     auto *sizer = page.GetSizer();
-    sizer->Add(new wxStaticText(&page, wxID_ANY, label), 0, wxALL, gap);
+    sizer->Add(new wxStaticText(&page, wxID_ANY, label), 0,
+               wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
     auto *line = new wxBoxSizer(wxHORIZONTAL);
     const bool multiple = field.key.section == "nfs" &&
         (field.key.name == "known_exports" ||
@@ -283,7 +284,7 @@ class LocalLauncher final : public wxFrame {
     field.reset = new wxButton(&page, wxID_ANY, _("Inherit"));
     line->Add(field.text, 1, wxALIGN_CENTER_VERTICAL);
     line->Add(field.reset, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
-    sizer->Add(line, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
+    sizer->Add(line, 1, wxEXPAND | wxRIGHT, gap);
     field.text->Bind(wxEVT_TEXT, [this, &field](wxCommandEvent &) {
 #ifdef _WIN32
       if (serial_ports && field.key.section == "serial" && field.key.name == "device" &&
@@ -515,21 +516,28 @@ public:
     auto *webdav = new wxScrolledWindow(pages);
     auto *smb = new wxScrolledWindow(pages);
     auto *nfs = new wxScrolledWindow(pages);
-    auto *form = new wxBoxSizer(wxVERTICAL);
+    auto *form = new wxFlexGridSizer(2, FromDIP(8), FromDIP(8));
+    form->AddGrowableCol(1);
     const auto gap = FromDIP(8);
-    form->Add(new wxStaticText(general, wxID_ANY, _("Connection name")), 0, wxALL, gap);
+    form->Add(new wxStaticText(general, wxID_ANY, _("Connection name")), 0,
+              wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
     name = new wxTextCtrl(general, wxID_ANY);
-    form->Add(name, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
-    form->Add(new wxStaticText(general, wxID_ANY, _("Connection type")), 0, wxALL, gap);
+    form->Add(name, 1, wxEXPAND | wxRIGHT, gap);
+    form->Add(new wxStaticText(general, wxID_ANY, _("Connection type")), 0,
+              wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
     connection_kind = new wxChoice(general, wxID_ANY);
     for (const auto &label : {_("Local"), _("SSH"), _("Telnet"), _("Serial"),
                           _("FTP/FTPS"), _("HTTP/HTTPS"), _("WebDAV"), _("SMB 2/3"), _("NFS")})
       connection_kind->Append(label);
-    form->Add(connection_kind, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
+    form->Add(connection_kind, 1, wxEXPAND | wxRIGHT, gap);
     general->SetSizer(form);
-    local->SetSizer(new wxBoxSizer(wxVERTICAL));
+    auto *local_form = new wxFlexGridSizer(2, gap, gap);
+    local_form->AddGrowableCol(1);
+    local->SetSizer(local_form);
     for (auto *page : {ssh, telnet, serial, ftp, http, webdav, smb, nfs}) {
-      page->SetSizer(new wxBoxSizer(wxVERTICAL));
+      auto *page_form = new wxFlexGridSizer(2, gap, gap);
+      page_form->AddGrowableCol(1);
+      page->SetSizer(page_form);
       page->SetScrollRate(0, FromDIP(12));
     }
     add_field(*local, command, _("Command line (blank for the default shell)"));
@@ -554,14 +562,14 @@ public:
 #ifdef _WIN32
       if (i == 0) {
         serial->GetSizer()->Add(new wxStaticText(serial, wxID_ANY, _("Detected COM ports")),
-                                0, wxLEFT | wxRIGHT | wxTOP, gap);
+                                0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
         auto *line = new wxBoxSizer(wxHORIZONTAL);
         serial_ports = new wxChoice(serial, wxID_ANY);
         serial_ports->SetName("serial-port-choice");
         auto *refresh = new wxButton(serial, wxID_ANY, _("Refresh ports"));
         line->Add(serial_ports, 1, wxRIGHT, gap);
         line->Add(refresh);
-        serial->GetSizer()->Add(line, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, gap);
+        serial->GetSizer()->Add(line, 1, wxEXPAND | wxRIGHT, gap);
         serial_ports->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) {
           if (serial_ports->GetSelection() != wxNOT_FOUND)
             serial_fields[0].text->SetValue(serial_ports->GetStringSelection());
