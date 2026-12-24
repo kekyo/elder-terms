@@ -28,6 +28,8 @@ LDLIBS += -lglib-2.0 -lssh -lws2_32 -limm32 -lgdi32 -lcomctl32 -lole32 -luuid -l
 
 SOURCES := src/wx/terminal-app.cpp src/wx/terminal-win32.cpp src/wx/ssh-win32.cpp src/wx/ssh-relay-win32.cpp src/wx/remote-win32.cpp src/wx/telnet-win32.cpp src/wx/serial-win32.cpp
 OBJECTS := $(addprefix $(BUILD_DIR)/,$(SOURCES:.cpp=.o))
+OBJECTS += $(BUILD_DIR)/src/wx/sftp-win32.o
+OBJECTS += $(BUILD_DIR)/transfer/wx-transfer-window.o $(BUILD_DIR)/transfer/wx-transfer-job.o
 OBJECTS += $(BUILD_DIR)/launcher/wx-local-launcher.o $(BUILD_DIR)/launcher/connection-catalog.o
 OBJECTS += $(BUILD_DIR)/ssh-settings.o $(BUILD_DIR)/telnet-settings.o $(BUILD_DIR)/telnet-channel.o $(BUILD_DIR)/telnet-protocol.o $(BUILD_DIR)/ssh-proxy-settings.o
 OBJECTS += $(BUILD_DIR)/serial-settings.o $(BUILD_DIR)/serial-device-match.o
@@ -43,6 +45,10 @@ $(BUILD_DIR)/src/wx/%.o: src/wx/%.cpp Makefile.win32
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_DIR)/launcher/%.o: ../elder-terms/src/%.cpp Makefile.win32
+	mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD_DIR)/transfer/%.o: ../elder-terms-file-transfer/src/file-transfer/%.cpp Makefile.win32
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -82,6 +88,10 @@ test-ssh: stage
 	timeout 60 xvfb-run -a tests/wx-terminal-win32-password.sh "$(abspath $(APPLICATION))" "$(SSH_TEST_SERVER)"
 	timeout 65 xvfb-run -a tests/wx-terminal-ssh.sh "$(abspath $(APPLICATION))" --gateway
 	timeout 60 xvfb-run -a node tests/wx-terminal-win32-ssh-retry.mts "$(abspath $(APPLICATION))"
+
+.PHONY: test-sftp
+test-sftp: stage
+	timeout 65 xvfb-run -a tests/wx-terminal-ssh.sh "$(abspath $(APPLICATION))" --sftp
 
 $(BUILD_DIR)/telnet-channel.o: src/telnet-channel.cpp Makefile.win32
 	mkdir -p $(dir $@)

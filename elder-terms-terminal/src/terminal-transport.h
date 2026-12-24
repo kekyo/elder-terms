@@ -16,6 +16,7 @@
 namespace elder_terms {
 
 class AuthenticatedSshTransport;
+class RemoteFileClient;
 struct SerialConnectionSettings;
 
 /** A duplicate of an open port and the history needed to resume carrier detection. */
@@ -58,6 +59,8 @@ struct TerminalTransport {
   bool buffer_ymodem_output = false;
   /** Duplicates the open serial port and snapshots its carrier history. */
   std::function<TerminalSerialPort()> duplicate_serial_port = {};
+  /** Opens an additional file channel on a live authenticated terminal session. */
+  std::function<cardio::promise<std::shared_ptr<RemoteFileClient>>(cardio::cancellation)> open_files = {};
 };
 
 /** A reusable channel factory and bounded stream-conversion policy. */

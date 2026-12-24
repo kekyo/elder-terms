@@ -15,8 +15,10 @@ namespace elder_terms {
  * Routes window shortcuts before the native terminal encodes a key.
  * @param parent Panel that owns the current terminal display.
  * @param event Key identity supplied by the platform's boxrig input router.
+ * @param open_on_release Tracks the captured file command until its key is released.
  * @return True when the application consumes this event.
  */
-bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event);
+bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event,
+                             bool &open_on_release);
 
 }

@@ -7,6 +7,7 @@
 #include <libssh/libssh.h>
 
 #include "ssh-win32.h"
+#include "sftp-win32.h"
 #include "ssh-relay-win32.h"
 #include "../telnet-channel.h"
 
@@ -21,6 +22,8 @@ class Win32SshChannel {
   ssh_channel channel = nullptr;
   WSAEVENT ready = WSA_INVALID_EVENT;
   SOCKET observed = INVALID_SOCKET;
+  bool waiting = false;
+  std::vector<std::shared_ptr<cardio::promise_source<void>>> listeners;
 
   void check(int status, const char *operation) const {
     if (status != SSH_OK)
@@ -38,12 +41,33 @@ class Win32SshChannel {
         throw std::runtime_error("Cannot register SSH socket activity");
       observed = socket;
     }
-    const auto event = co_await cardio::from_win32_handle(ready, stop);
-    stop.throw_if_cancellation_requested();
+    // libssh may buffer data for either channel while processing one socket
+    // event. Recheck every pending channel before waiting for more packets.
+    if (waiting) {
+      auto signal = std::make_shared<cardio::promise_source<void>>();
+      auto pending = signal->get_promise();
+      auto registration = stop.on_cancellation_requested([signal] { signal->try_resolve(); });
+      listeners.emplace_back(signal);
+      co_await pending;
+      std::erase(listeners, signal);
+      stop.throw_if_cancellation_requested();
+      co_return;
+    }
+    waiting = true;
+    std::exception_ptr failure;
+    bool signaled = false;
+    try {
+      signaled = co_await cardio::from_win32_handle(ready, stop) == cardio::win32_handle_event::signaled;
+    } catch (...) {
+      failure = std::current_exception();
+    }
+    waiting = false;
+    for (const auto &listener : std::exchange(listeners, {})) listener->try_resolve();
+    if (failure) std::rethrow_exception(failure);
     WSANETWORKEVENTS events{};
-    if (event != cardio::win32_handle_event::signaled ||
-        WSAEnumNetworkEvents(socket, ready, &events) == SOCKET_ERROR)
+    if (!signaled || WSAEnumNetworkEvents(socket, ready, &events) == SOCKET_ERROR)
       throw std::runtime_error("SSH socket wait failed");
+    stop.throw_if_cancellation_requested();
   }
 
   cardio::promise<void> resize(std::size_t rows, std::size_t columns, cardio::cancellation stop) {
@@ -54,29 +78,53 @@ class Win32SshChannel {
     check(status, "SSH window resize");
   }
 
-  cardio::promise<std::size_t> read(std::span<unsigned char> buffer, cardio::cancellation stop) {
+  cardio::promise<std::size_t> read(ssh_channel source, std::span<unsigned char> buffer,
+                                    cardio::cancellation stop) {
     for (;;) {
       stop.throw_if_cancellation_requested();
-      for (const int stream : {0, 1}) {
-        const int count = ssh_channel_read_nonblocking(channel, buffer.data(),
+      for (int stream = 0; stream <= (source == channel ? 1 : 0); ++stream) {
+        const int count = ssh_channel_read_nonblocking(source, buffer.data(),
             static_cast<uint32_t>(buffer.size()), stream);
         if (count > 0) co_return static_cast<std::size_t>(count);
         if (count == SSH_ERROR) check(count, "SSH read");
       }
-      if (ssh_channel_is_eof(channel) || ssh_channel_is_closed(channel)) co_return 0;
+      if (ssh_channel_is_eof(source) || ssh_channel_is_closed(source)) co_return 0;
       co_await wait(stop);
     }
   }
 
-  cardio::promise<void> write(std::span<const unsigned char> buffer, cardio::cancellation stop) {
+  cardio::promise<void> write(ssh_channel destination, std::span<const unsigned char> buffer,
+                              cardio::cancellation stop) {
     while (!buffer.empty()) {
       stop.throw_if_cancellation_requested();
-      const auto count = ssh_channel_write(channel, buffer.data(),
+      const auto count = ssh_channel_write(destination, buffer.data(),
           static_cast<uint32_t>(std::min<std::size_t>(buffer.size(), 16384)));
       if (count == SSH_AGAIN || count == 0) co_await wait(stop);
       else if (count < 0) check(count, "SSH write");
       else buffer = buffer.subspan(static_cast<std::size_t>(count));
     }
+  }
+
+  static cardio::promise<std::shared_ptr<RemoteFileClient>> open_sftp(
+      std::shared_ptr<Win32SshChannel> owner, cardio::cancellation stop) {
+    stop.throw_if_cancellation_requested();
+    auto files = std::shared_ptr<ssh_channel_struct>(ssh_channel_new(owner->session), ssh_channel_free);
+    if (!files) throw std::runtime_error("Cannot allocate SFTP channel");
+    int result;
+    while ((result = ssh_channel_open_session(files.get())) == SSH_AGAIN) co_await owner->wait(stop);
+    owner->check(result, "Open SFTP channel");
+    while ((result = ssh_channel_request_subsystem(files.get(), "sftp")) == SSH_AGAIN)
+      co_await owner->wait(stop);
+    owner->check(result, "Start SFTP subsystem");
+    TerminalTransport transport;
+    transport.read = [owner, files](std::span<unsigned char> buffer, cardio::cancellation cancel) {
+      return owner->read(files.get(), buffer, cancel);
+    };
+    transport.write = [owner, files](std::span<const unsigned char> buffer, cardio::cancellation cancel) {
+      return owner->write(files.get(), buffer, cancel);
+    };
+    auto starting = open_win32_sftp(std::move(transport), stop);
+    co_return co_await starting;
   }
 
   void close() {
@@ -166,6 +214,7 @@ public:
     while ((result = ssh_channel_request_shell(channel)) == SSH_AGAIN) co_await owner->wait(stop);
     owner->check(result, "SSH request shell");
     auto transport = stream(owner);
+    transport.open_files = [owner](cardio::cancellation cancel) { return open_sftp(owner, cancel); };
     transport.resize = [owner](std::size_t height, std::size_t width, cardio::cancellation cancellation) {
       return owner->resize(height, width, cancellation);
     };
@@ -186,10 +235,10 @@ public:
   static TerminalTransport stream(const std::shared_ptr<Win32SshChannel> &owner) {
     TerminalTransport transport;
     transport.read = [owner](std::span<unsigned char> bytes, cardio::cancellation cancellation) {
-      return owner->read(bytes, cancellation);
+      return owner->read(owner->channel, bytes, cancellation);
     };
     transport.write = [owner](std::span<const unsigned char> bytes, cardio::cancellation cancellation) {
-      return owner->write(bytes, cancellation);
+      return owner->write(owner->channel, bytes, cancellation);
     };
     transport.close = [owner]() {
       owner->close();

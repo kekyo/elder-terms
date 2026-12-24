@@ -164,11 +164,13 @@ private:
 
   std::shared_ptr<AuthenticatedSshTransport> transport;
   std::shared_ptr<LibsshSftpSessionState> state;
+  const int create_flags;
 
   explicit LibsshSftpClient(
-      std::shared_ptr<AuthenticatedSshTransport> transport)
+      std::shared_ptr<AuthenticatedSshTransport> transport, bool exclusive)
       : transport(std::move(transport)),
-        state(std::make_shared<LibsshSftpSessionState>()) {
+        state(std::make_shared<LibsshSftpSessionState>()),
+        create_flags(O_WRONLY | O_CREAT | (exclusive ? O_EXCL : O_TRUNC)) {
   }
 
   cardio::promise<void>
@@ -269,13 +271,13 @@ public:
 
   static cardio::promise<std::shared_ptr<RemoteFileClient>>
   open_async(std::shared_ptr<AuthenticatedSshTransport> transport,
-             cardio::cancellation cancellation) {
+             cardio::cancellation cancellation, bool exclusive) {
     if (transport == nullptr) {
       throw std::invalid_argument(
           "Authenticated SSH transport is required for SFTP");
     }
     std::shared_ptr<LibsshSftpClient> client(
-        new LibsshSftpClient(std::move(transport)));
+        new LibsshSftpClient(std::move(transport), exclusive));
     co_await client->initialize_async(std::move(cancellation));
     co_return client;
   }
@@ -649,6 +651,11 @@ public:
     owner->close_file_later(state);
   }
 
+  RemoteFileCreationState creation_state() const noexcept override {
+    return (owner->create_flags & O_EXCL) ? RemoteFileCreationState::created
+                                         : RemoteFileCreationState::unknown;
+  }
+
   cardio::promise<void>
   write_all_async(std::span<const std::byte> buffer,
                   cardio::cancellation cancellation) override {
@@ -722,10 +729,10 @@ LibsshSftpClient::open_write_async(
     cardio::cancellation cancellation) {
   auto file_state = std::make_shared<LibsshSftpFileState>();
   auto pending_operation = run_async(
-      [path = std::move(path), permissions, file_state](
+      [path = std::move(path), permissions, file_state, flags = create_flags](
           ssh_session session, sftp_session sftp) {
         file_state->file = sftp_open(
-            sftp, path.c_str(), O_WRONLY | O_CREAT | O_TRUNC,
+            sftp, path.c_str(), flags,
             static_cast<mode_t>(permissions.value_or(0600U) & 07777U));
         if (file_state->file == nullptr) {
           throw libssh_sftp_failure(
@@ -743,7 +750,15 @@ open_sftp_client_async(
     std::shared_ptr<AuthenticatedSshTransport> transport,
     cardio::cancellation cancellation) {
   co_return co_await LibsshSftpClient::open_async(
-      std::move(transport), std::move(cancellation));
+      std::move(transport), std::move(cancellation), false);
+}
+
+cardio::promise<std::shared_ptr<RemoteFileClient>>
+open_exclusive_sftp_client_async(
+    std::shared_ptr<AuthenticatedSshTransport> transport,
+    cardio::cancellation cancellation) {
+  co_return co_await LibsshSftpClient::open_async(
+      std::move(transport), std::move(cancellation), true);
 }
 
 } // namespace elder_terms

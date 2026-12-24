@@ -8,6 +8,8 @@
 #include "../terminal-runtime.h"
 #include "../terminal-transports.h"
 #include "../../../shared/src/connection-runtime/inline-prompt.h"
+#include "../../../elder-terms-file-transfer/src/file-transfer/wx-transfer-window.h"
+#include "../../../elder-terms-file-transfer/src/sftp/sftp-client.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +25,9 @@ class GtkTerminalHost final : public TerminalHost {
   GtkWidget *box = nullptr;
   GtkWidget *attachment = nullptr;
   TerminalRuntime *runtime = nullptr;
+  WxTransferWindow *files = nullptr;
+  wxWindow *panel = nullptr;
+  bool open_on_release = false;
   std::shared_ptr<InlinePromptController> prompt;
   std::function<void()> closed;
   bool stopping = false;
@@ -34,6 +39,7 @@ class GtkTerminalHost final : public TerminalHost {
   }
 
   cardio::promise<void> disconnect() {
+    co_await stop_transfer_window(files);
     if (prompt) cancel_inline_prompt(prompt);
     co_await terminal_runtime_disconnect(runtime);
     closed();
@@ -81,6 +87,7 @@ public:
 
   bool start(wxWindow &parent, const TerminalSource &source,
              std::function<void()> on_close) {
+    panel = &parent;
     std::optional<TerminalConnectionProfile> remote;
     if (const auto *profile = std::get_if<RemoteConnectionProfile>(&source)) {
       const auto loaded = load_settings(
@@ -136,12 +143,13 @@ public:
                                       TerminalAmbiguousWidth::narrow);
     if (!runtime) return false;
     terminal_runtime_set_host_callbacks(runtime, {
-        .attached = [&parent](BoxrigGtk3TerminalWidget *widget) {
+        .attached = [this](BoxrigGtk3TerminalWidget *widget) {
           boxrig_gtk3_terminal_widget_set_key_router(widget,
               [](const boxrig_key_event *key, void *context) {
-                return route_terminal_shortcut(*static_cast<wxWindow *>(context), *key)
+                auto *host = static_cast<GtkTerminalHost *>(context);
+                return route_terminal_shortcut(*host->panel, *key, host->open_on_release)
                     ? BOXRIG_INPUT_KEY_ROUTE_APPLICATION : BOXRIG_INPUT_KEY_ROUTE_TERMINAL;
-              }, &parent);
+              }, this);
         },
         .title = [&parent](std::string title) {
           static_cast<wxFrame *>(wxGetTopLevelParent(&parent))->SetTitle(wxString::FromUTF8(title));
@@ -166,6 +174,14 @@ public:
       }
     }, this);
     if (remote) {
+      if (remote->kind == TerminalConnectionKind::ssh) {
+        show_files = [this] {
+          if (stopping) return;
+          show_transfer_window(files, "SFTP", [this](cardio::cancellation stop) {
+            return open_exclusive_sftp_client_async(terminal_runtime_authenticated_ssh(runtime), stop);
+          });
+        };
+      }
       terminal_runtime_request_input_settings(runtime, remote->text_settings);
       TerminalSessionCallbacks callbacks;
       callbacks.ssh_prompt = [this](const SshUserPrompt &question,

@@ -22,14 +22,27 @@
 namespace elder_terms {
 
 static constexpr int move_terminal = wxID_HIGHEST + 1;
+static constexpr int open_files = wxID_HIGHEST + 2;
 
-bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event) {
+bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event,
+                             bool &open_on_release) {
   int id = wxID_NONE;
+  const auto key = event.base_layout_codepoint ? event.base_layout_codepoint : event.codepoint;
+  // The native router captures an application key until its release. If a
+  // separate window takes focus first, the next ordinary 'f' can be lost.
+  if (open_on_release && key == 'f' && event.action == BOXRIG_KEY_RELEASE) {
+    open_on_release = false;
+    wxQueueEvent(wxGetTopLevelParent(&parent), new wxCommandEvent(wxEVT_MENU, open_files));
+    return true;
+  }
   if (event.key == BOXRIG_KEY_F6 && !event.modifiers) id = move_terminal;
   if (event.modifiers == (BOXRIG_MODIFIER_CONTROL | BOXRIG_MODIFIER_SHIFT)) {
-    const auto key = event.base_layout_codepoint ? event.base_layout_codepoint : event.codepoint;
     if (key == 'c') id = wxID_COPY;
     if (key == 'v') id = wxID_PASTE;
+    if (key == 'f' && event.action == BOXRIG_KEY_PRESS) {
+      open_on_release = true;
+      return true;
+    }
     if (key == 'w') id = wxID_CLOSE;
   }
   if (id == wxID_NONE) return false;
@@ -55,6 +68,12 @@ class TerminalApp final : public wxApp {
     menu->Append(move_terminal, _("Move to new window\tF6"));
     menu->Append(wxID_COPY, _("Copy\tCtrl+Shift+C"));
     menu->Append(wxID_PASTE, _("Paste\tCtrl+Shift+V"));
+    if (remote) {
+      menu->Append(open_files, _("Open SFTP\tCtrl+Shift+F"));
+      window->Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent &event) {
+        event.Enable(!stopping && terminal && terminal->show_files);
+      }, open_files);
+    }
     if (remote) menu->Append(wxID_REFRESH, _("Reconnect\tCtrl+Shift+R"))->Enable(false);
     menu->Append(wxID_CLOSE, _("Close\tCtrl+Shift+W"));
     auto *bar = new wxMenuBar();
@@ -69,6 +88,9 @@ class TerminalApp final : public wxApp {
       }
       switch (event.GetId()) {
         case move_terminal: move(); break;
+        case open_files:
+          if (terminal->show_files) terminal->show_files();
+          break;
         case wxID_COPY: terminal->copy(); break;
         case wxID_PASTE: terminal->paste(); break;
         case wxID_CLOSE: frame->Close(); break;

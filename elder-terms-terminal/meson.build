@@ -898,8 +898,10 @@ if wxgtk_dep.found()
     '../elder-terms/src/connection-catalog.cpp',
   ]
   wx_terminal = executable('wx-terminal',
-    wx_shell_sources + ['src/wx/terminal-gtk.cpp'],
-    dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep])
+    wx_shell_sources + ['src/wx/terminal-gtk.cpp',
+      '../elder-terms-file-transfer/src/file-transfer/wx-transfer-window.cpp',
+      '../elder-terms-file-transfer/src/file-transfer/wx-transfer-job.cpp'],
+    dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep, file_transfer_dep])
   if get_option('build_tests') and find_program('xvfb-run', required: false).found()
     test('wx-terminal-profile', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-profile.sh'), wx_terminal], timeout: 30)
@@ -929,6 +931,10 @@ if wxgtk_dep.found()
     if find_program('/usr/sbin/sshd', required: false).found() and find_program('socat', required: false).found() and find_program('ssh-keygen', required: false).found()
       test('wx-terminal-ssh', find_program('xvfb-run'),
         args: ['-a', files('tests/wx-terminal-ssh.sh'), wx_terminal], timeout: 45)
+      if find_program('/usr/lib/openssh/sftp-server', required: false).found()
+        test('wx-terminal-sftp', find_program('xvfb-run'),
+          args: ['-a', files('tests/wx-terminal-ssh.sh'), wx_terminal, '--sftp'], timeout: 65)
+      endif
     endif
     wx_refuse = executable('wx-terminal-refuse',
       wx_shell_sources + ['tests/wx-terminal-refuse.cpp'],

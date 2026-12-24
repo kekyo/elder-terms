@@ -6,6 +6,7 @@
 #include "terminal-host.h"
 #include "terminal-shortcut.h"
 #include "remote-win32.h"
+#include "../../../elder-terms-file-transfer/src/file-transfer/wx-transfer-window.h"
 
 #include <elder-terms/settings/local-session-settings.h>
 #include <boxrig/win32.h>
@@ -57,6 +58,7 @@ static std::wstring local_command_line(const LocalShellConnectionSettings &setti
 
 class Win32TerminalHost final : public TerminalHost {
   wxWindow *parent = nullptr;
+  bool open_on_release = false;
   std::function<void()> closed;
   std::shared_ptr<bool> alive = std::make_shared<bool>(true);
   cardio::dispatcher_group group;
@@ -65,6 +67,7 @@ class Win32TerminalHost final : public TerminalHost {
   std::optional<cardio::promise<void>> activity_watch;
   std::optional<cardio::promise<void>> process_watch;
   std::optional<TerminalTransport> remote;
+  WxTransferWindow *files = nullptr;
   std::optional<cardio::promise<void>> remote_write;
   bool writing = false;
   bool resize_pending = false;
@@ -95,7 +98,7 @@ class Win32TerminalHost final : public TerminalHost {
 
   static boxrig_input_key_route route_key(const boxrig_key_event *event, void *context) {
     auto *host = static_cast<Win32TerminalHost *>(context);
-    return route_terminal_shortcut(*host->parent, *event)
+    return route_terminal_shortcut(*host->parent, *event, host->open_on_release)
         ? BOXRIG_INPUT_KEY_ROUTE_APPLICATION : BOXRIG_INPUT_KEY_ROUTE_TERMINAL;
   }
 
@@ -263,6 +266,11 @@ class Win32TerminalHost final : public TerminalHost {
       const auto cancel = cancellation.get_cancellation();
       auto opening = request.open(rows, columns, cancel);
       remote.emplace(std::move(co_await opening));
+      if (remote->open_files) {
+        show_files = [this] {
+          if (!stopping) show_transfer_window(files, "SFTP", remote->open_files);
+        };
+      }
       // A modal authentication prompt restores focus to the wx panel.
       // Return keyboard input to the native child before the first read.
       if (!stopping) focus();
@@ -285,6 +293,7 @@ class Win32TerminalHost final : public TerminalHost {
     }
     stop();
     if (remote_write) co_await *remote_write;
+    co_await stop_transfer_window(files);
     if (remote) co_await remote->close();
     --watches_pending;
     finish_if_stopped();

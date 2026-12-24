@@ -31,6 +31,8 @@ using TerminalSource = std::variant<LocalShellConnectionSettings, RemoteConnecti
 
 /** A live shell with a native display owned by the current UI thread. */
 struct TerminalHost {
+  /** Opens the shared file browser when this terminal offers a file service. */
+  std::function<void()> show_files;
   /** Explanation to display after a transport error, empty on a normal exit. */
   std::string disconnect_reason;
   virtual ~TerminalHost() = default;

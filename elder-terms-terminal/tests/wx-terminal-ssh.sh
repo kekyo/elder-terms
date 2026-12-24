@@ -3,6 +3,8 @@
 set -euo pipefail
 
 binary=$1
+sftp=false
+if [[ ${2:-} == --sftp ]]; then sftp=true; fi
 passphrase=
 if [[ ${2:-} == --encrypted ]]; then passphrase=temporary; fi
 wine_mode=false
@@ -10,7 +12,9 @@ wine_mode=false
 temp=$(mktemp -d)
 server_pid=
 terminal_pid=
+paused=
 cleanup() {
+  if [[ -n $paused ]]; then kill -CONT "$paused" 2>/dev/null || :; fi
   if [[ -n ${gateway_pid:-} ]]; then kill -- "-$gateway_pid" 2>/dev/null || :; fi
   if [[ -n $terminal_pid ]]; then kill "$terminal_pid" 2>/dev/null || :; fi
   if [[ -n $server_pid ]]; then kill -- "-$server_pid" 2>/dev/null || :; fi
@@ -25,6 +29,13 @@ cp "$temp/client.pub" "$temp/authorized_keys"
 chmod 600 "$temp/authorized_keys"
 cat > "$temp/login" <<LOGIN
 #!/bin/sh
+# OpenSSH can append a space when there are no subsystem arguments.
+if [ "\${SSH_ORIGINAL_COMMAND% }" = /usr/lib/openssh/sftp-server ]; then
+  echo "\$SSH_CONNECTION" >> "$temp/sftp-connection"
+  echo \$\$ > "$temp/sftp-pid"
+  exec /usr/lib/openssh/sftp-server -d "$temp/remote"
+fi
+echo "\$SSH_CONNECTION" >> "$temp/shell-connection"
 printf '\033]2;ssh-ready\007'
 echo \$\$ > "$temp/session-pid"
 while IFS= read -r line; do
@@ -52,6 +63,7 @@ PermitTTY yes
 StrictModes no
 UseDNS no
 ForceCommand $temp/login
+Subsystem sftp /usr/lib/openssh/sftp-server
 CONFIG
 setsid socat -d -d TCP-LISTEN:0,bind=127.0.0.1,reuseaddr,fork \
   "EXEC:/usr/sbin/sshd -i -e -f $temp/sshd_config" \
@@ -90,6 +102,11 @@ if [[ ${2:-} == --gateway ]]; then
   start_gateway "$temp/ssh.ini"
 fi
 export NO_AT_BRIDGE=1
+if $sftp; then
+  mkdir "$temp/local" "$temp/remote"
+  head -c 168035 /dev/urandom >"$temp/local/転送.bin"
+  cd "$temp/local"
+fi
 if $wine_mode; then
   wine "$binary" -c "$profile_path" \
     "--test-ssh-known-hosts-file=$known_hosts_file" \
@@ -132,7 +149,35 @@ done
 [[ $(cat "$temp/input") == before ]]
 if [[ -n ${gateway_pid:-} ]]; then grep -q "direct-tcpip" "$temp/gateway.log"; fi
 session_pid=$(cat "$temp/session-pid")
-coproc ORIGINAL { xprop -spy -id "$window" WM_NAME; }
+activate() {
+  xdotool windowraise "$1" windowfocus --sync "$1"
+  # With no X11 window manager, focus alone does not activate a Wine frame.
+  if $wine_mode; then xdotool mousemove --window "$1" 165 118 click 1; fi
+}
+if $sftp; then
+  xdotool key ctrl+shift+f
+  browser=$(timeout 10 xdotool search --sync --onlyvisible --name '^SFTP - elder-terms$' | head -1)
+  cmp "$temp/shell-connection" "$temp/sftp-connection"
+  activate "$browser"
+  paused=$(cat "$temp/sftp-pid")
+  kill -STOP "$paused"
+  xdotool key ctrl+1 Home ctrl+u
+  timeout 10 xdotool search --sync --onlyvisible --name '^Working - SFTP$' >/dev/null
+  xdotool key ctrl+k
+  kill -CONT "$paused"
+  paused=
+  timeout 10 xdotool search --sync --onlyvisible --name '^Canceled - SFTP$' >/dev/null
+  [[ -z $(ls -A "$temp/remote") ]]
+  xdotool key F5
+  timeout 10 xdotool search --sync --onlyvisible --name '^SFTP - elder-terms$' >/dev/null
+  [[ $(sort -u "$temp/sftp-connection") == "$(cat "$temp/shell-connection")" ]]
+  xdotool key ctrl+1 Home ctrl+u
+  timeout 10 xdotool search --sync --onlyvisible --name '^Uploaded - SFTP$' >/dev/null
+  cmp "$temp/local/転送.bin" "$temp/remote/転送.bin"
+  mv "$temp/local/転送.bin" "$temp/reference"
+  activate "$window"
+fi
+coproc ORIGINAL { timeout 12 xprop -spy -id "$window" WM_NAME; }
 original_pid=$ORIGINAL_PID
 read -r _ <&"${ORIGINAL[0]}"
 xdotool key --clearmodifiers F6
@@ -147,6 +192,18 @@ for _ in {1..200}; do
 done
 diff -u <(printf 'before\nafter\n') "$temp/input"
 [[ $(cat "$temp/session-pid") == "$session_pid" ]]
+if $sftp; then
+  activate "$browser"
+  xdotool key ctrl+2 Home ctrl+d
+  timeout 10 xdotool search --sync --onlyvisible --name '^Downloaded - SFTP$' >/dev/null
+  cmp "$temp/reference" "$temp/local/転送.bin"
+  printf 'keep existing destination' >"$temp/local/転送.bin"
+  xdotool key ctrl+2 Home ctrl+d
+  timeout 10 xdotool search --sync --onlyvisible --name '^Transfer failed - SFTP$' >/dev/null
+  [[ $(cat "$temp/local/転送.bin") == 'keep existing destination' ]]
+  xdotool key ctrl+w
+  activate "$window"
+fi
 xdotool key --clearmodifiers ctrl+shift+w
 wait "$terminal_pid"
 terminal_pid=

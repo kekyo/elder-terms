@@ -27,4 +27,15 @@ open_sftp_client_async(
     std::shared_ptr<AuthenticatedSshTransport> transport,
     cardio::cancellation cancellation);
 
+/**
+ * Opens an SFTP client whose uploads always create new files exclusively.
+ * @param transport Authenticated transport shared with the terminal.
+ * @param cancellation Stops opening the subsystem.
+ * @returns Client rejecting writes to any existing path.
+ */
+cardio::promise<std::shared_ptr<RemoteFileClient>>
+open_exclusive_sftp_client_async(
+    std::shared_ptr<AuthenticatedSshTransport> transport,
+    cardio::cancellation cancellation);
+
 } // namespace elder_terms
