@@ -954,6 +954,12 @@ if wxgtk_dep.found()
     endif
     test('wx-terminal-serial', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-serial.sh'), wx_terminal, serial_pty_helper], timeout: 45)
+    if find_program('kwin_x11', required: false).found() and find_program('import', required: false).found() and find_program('dbus-run-session', required: false).found()
+      test('wx-terminal-focus', find_program('xvfb-run'),
+        args: ['-a', '-s', '-screen 0 2100x1100x24', 'dbus-run-session',
+               '--config-file=' + meson.current_source_dir() / 'tests/wx-session-bus.conf', '--',
+               files('tests/wx-terminal-focus.sh'), wx_terminal], timeout: 45)
+    endif
     test('wx-launcher-session', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-launcher-session.sh'), wx_terminal], timeout: 30)
     test('wx-local-launcher', find_program('xvfb-run'),

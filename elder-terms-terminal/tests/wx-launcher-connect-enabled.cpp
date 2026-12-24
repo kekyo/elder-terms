@@ -30,7 +30,7 @@ public:
                       ("elder-terms-connect-enabled-" + std::to_string(stamp));
     std::filesystem::create_directories(root / "connections");
     auto *launcher = elder_terms::create_local_launcher(root,
-        [](const elder_terms::LocalShellConnectionSettings &) { return true; },
+        [](const elder_terms::SettingsStore &) { return true; },
         [](const elder_terms::RemoteConnectionProfile &) { return true; });
     auto *choice = find_connection_kind(launcher);
     auto *connect = dynamic_cast<wxButton *>(launcher->FindWindow(wxID_OPEN));

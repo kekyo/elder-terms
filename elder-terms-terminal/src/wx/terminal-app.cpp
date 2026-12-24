@@ -586,7 +586,7 @@ public:
   bool OnInit() override {
     if ((argc == 2 || argc == 3) && argv[1] == "--launcher") {
       launcher = create_local_launcher(argc == 3 ? path_argument(argv[2]) : std::filesystem::path{},
-          [this](const LocalShellConnectionSettings &settings) { return open_terminal(settings); },
+          [this](const SettingsStore &settings) { return open_terminal(settings); },
           [this](const RemoteConnectionProfile &profile) { return open_terminal(profile); });
       SetTopWindow(launcher);
       launcher->Bind(wxEVT_DESTROY, [this](wxWindowDestroyEvent &event) {
@@ -596,7 +596,7 @@ public:
       return true;
     }
     const auto defaults = create_settings_store(local_shell_connection_setting_definitions());
-    if (argc == 1) return open_terminal(local_shell_connection_settings(defaults));
+    if (argc == 1) return open_terminal(defaults);
     if ((argc == 3 || argc == 4) && argv[1] == "-c") {
       const auto path = path_argument(argv[2]);
       auto loaded = load_local_shell_settings(path, defaults);
@@ -610,7 +610,7 @@ public:
         std::fprintf(stderr, "Cannot open local connection: %s\n", loaded.error.c_str());
         return false;
       }
-      if (argc == 3) return open_terminal(std::move(loaded.settings));
+      if (argc == 3) return open_terminal(std::move(loaded.store));
     }
     std::fputs("Usage: wx-terminal [-c CONNECTION.ini | --launcher [CONFIG_DIR]]\n", stderr);
     return false;

@@ -707,11 +707,16 @@ try {
           expect(ini.toString()).toContain('terminal_type=vt220');
           await control('r');
           await agent.keyboard.press('F5');
-          await frame.waitForHidden({ timeoutMs });
           const terminal = await launcher.waitForWindow(
-            { processId: launcher.id, visible: true },
+            {
+              processId: launcher.id,
+              visible: true,
+              active: true,
+              titleRegex: /^(?!新しい 接続 - elder-terms$).+/,
+            },
             { timeoutMs }
           );
+          expect((await frame.refresh()).visible).toBe(true);
           await terminal.activate();
           await agent.clipboard.withText('title !TERM!', async () => {
             await agent.keyboard.press('v', {

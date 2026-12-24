@@ -28,7 +28,7 @@ struct RemoteConnectionProfile {
 };
 
 /** A local command or a saved connection requiring a transport. */
-using TerminalSource = std::variant<LocalShellConnectionSettings, RemoteConnectionProfile>;
+using TerminalSource = std::variant<SettingsStore, RemoteConnectionProfile>;
 
 /** Events that affect a terminal's status line and title. */
 enum class TerminalSignal {

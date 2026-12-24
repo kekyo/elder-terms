@@ -15,6 +15,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <elder-terms/settings/terminal-settings.h>
 #include <utility>
 #include <wx/frame.h>
 #include <wx/nativewin.h>
@@ -35,6 +36,8 @@ class GtkTerminalHost final : public TerminalHost {
   std::function<bool()> open_when_ready;
   bool stopping = false;
   bool serial_session = false;
+  bool prompting = false;
+  TerminalCursorSettings cursor{TerminalCursorShape::block, true};
   std::uint64_t reported_closed_generation = 0;
 
   GtkWindow *window() const {
@@ -66,8 +69,10 @@ class GtkTerminalHost final : public TerminalHost {
         .alternative_label = "Reset and Connect",
         .alternative_visible = question.host_key_reset_available,
     };
+    prompting = true;
     auto pending = prompt_inline_async(prompt, std::move(request), cancellation);
     auto response = co_await pending;
+    prompting = false;
     if (!stopping) focus();
     co_return SshUserPromptResponse{
         response.accepted, std::move(response.text), response.alternative};
@@ -123,6 +128,9 @@ public:
         return false;
       }
       serial_session = remote->kind == TerminalConnectionKind::serial;
+      cursor = terminal_cursor_settings(loaded.store);
+    } else {
+      cursor = terminal_cursor_settings(std::get<SettingsStore>(source));
     }
     closed = std::move(on_close);
     box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -146,6 +154,26 @@ public:
     if (!runtime) return false;
     terminal_runtime_set_host_callbacks(runtime, {
         .attached = [this](BoxrigGtk3TerminalWidget *widget) {
+          auto style = boxrig_ui_cursor_style_default();
+          style.shape = cursor.shape == TerminalCursorShape::bar ? BOXRIG_UI_CURSOR_SHAPE_BAR :
+              cursor.shape == TerminalCursorShape::underline ? BOXRIG_UI_CURSOR_SHAPE_UNDERLINE :
+              BOXRIG_UI_CURSOR_SHAPE_BLOCK;
+          style.presentation = BOXRIG_UI_CURSOR_PRESENTATION_FOCUSED;
+          style.blink = cursor.blink ? BOXRIG_UI_CURSOR_BLINK_ENABLED : BOXRIG_UI_CURSOR_BLINK_STEADY;
+          if (boxrig_ui_view_set_cursor_style(boxrig_gtk3_terminal_widget_view(widget), &style) != BOXRIG_UI_OK)
+            g_warning("Cannot set terminal cursor");
+          // wx knows about the wrapper, but the nested boxrig widget is the
+          // keyboard and IME target. A renderer replacement also maps a new target.
+          g_signal_connect_after(widget, "map", G_CALLBACK(+[](GtkWidget *target, gpointer data) {
+            auto &host = *static_cast<GtkTerminalHost *>(data);
+            if (!host.prompting && !host.stopping) gtk_widget_grab_focus(target);
+          }), this);
+          g_signal_connect(widget, "event", G_CALLBACK(+[](GtkWidget *target, GdkEvent *event, gpointer data) {
+            auto &host = *static_cast<GtkTerminalHost *>(data);
+            if (event->type == GDK_BUTTON_PRESS && !host.prompting && !host.stopping &&
+                !gtk_widget_has_focus(target)) gtk_widget_grab_focus(target);
+            return FALSE;
+          }), this);
           boxrig_gtk3_terminal_widget_set_key_router(widget,
               [](const boxrig_key_event *key, void *context) {
                 auto *host = static_cast<GtkTerminalHost *>(context);
@@ -240,7 +268,7 @@ public:
       terminal_runtime_refresh(runtime);
       return true;
     }
-    const auto &settings = std::get<LocalShellConnectionSettings>(source);
+    const auto settings = local_shell_connection_settings(std::get<SettingsStore>(source));
     terminal_runtime_request_input_settings(runtime, {});
     TerminalLocalCommand command{
         .arguments = settings.argv,
@@ -268,7 +296,7 @@ public:
   }
 
   void focus() override {
-    gtk_widget_grab_focus(GTK_WIDGET(terminal_runtime_widget(runtime)));
+    if (!stopping && !prompting) gtk_widget_grab_focus(GTK_WIDGET(terminal_runtime_widget(runtime)));
   }
 
   void stop() override {

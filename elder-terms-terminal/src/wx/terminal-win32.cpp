@@ -521,8 +521,8 @@ public:
     if (boxrig_ui_model_create(terminal, &model) != BOXRIG_UI_OK)
       return report_failure("UI model creation");
     std::optional<TerminalTransportRequest> request;
-    if (const auto *settings = std::get_if<LocalShellConnectionSettings>(&source)) {
-      if (!start_local(*settings)) return false;
+    if (const auto *settings = std::get_if<SettingsStore>(&source)) {
+      if (!start_local(local_shell_connection_settings(*settings))) return false;
       set_connected(true);
     } else {
       try {
