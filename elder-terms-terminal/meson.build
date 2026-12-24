@@ -1016,6 +1016,11 @@ if wxgtk_dep.found()
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-serial-selector', find_program('xvfb-run'),
       args: ['-a', wx_selector_test], timeout: 30)
+    wx_launcher_settings_test = executable('wx-launcher-settings-test',
+      wx_launcher_sources + ['../elder-terms/tests/wx-launcher-settings-test.cpp'],
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+    test('wx-launcher-settings', find_program('xvfb-run'),
+      args: ['-a', wx_launcher_settings_test], timeout: 30)
     wx_launcher_connect_enabled = executable('wx-launcher-connect-enabled',
       wx_launcher_sources + ['tests/wx-launcher-connect-enabled.cpp'],
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
