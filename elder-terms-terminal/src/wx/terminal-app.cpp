@@ -81,12 +81,24 @@ class TerminalApp final : public wxApp {
       terminal->focus();
       return;
     }
+    if (!terminal->moved()) {
+      if (panel->Reparent(frame)) {
+        if (!terminal->moved())
+          std::fputs("Cannot restore terminal layout\n", stderr);
+        next->Destroy();
+        frame->Layout();
+        terminal->focus();
+        return;
+      }
+      // The panel still belongs to next. Destroying it would also destroy
+      // the live native control. Keep that window and allow a further move.
+      std::fputs("Cannot return terminal to its previous window\n", stderr);
+    }
     auto *old = frame;
     old->GetSizer()->Detach(panel);
     frame = next;
     SetTopWindow(frame);
     frame->GetSizer()->Add(panel, 1, wxEXPAND);
-    terminal->moved();
     frame->Show();
     terminal->focus();
     old->Destroy();

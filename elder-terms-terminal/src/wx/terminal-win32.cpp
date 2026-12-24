@@ -329,24 +329,21 @@ public:
     if (component) (void)boxrig_win32_terminal_component_request_focus(component);
   }
 
-  void moved() override {
-    if (!component || stopping) return;
+  bool moved() override {
+    if (!component || stopping) return false;
     const auto current = boxrig_win32_terminal_component_owned_window(component);
     const auto target = static_cast<HWND>(parent->GetHandle());
     if (GetParent(current) != target &&
         boxrig_win32_terminal_component_reparent(component, target) != BOXRIG_UI_OK) {
-      report_failure("terminal reparent");
-      stop();
-      return;
+      return report_failure("terminal reparent");
     }
     if (!allocate() ||
         boxrig_win32_terminal_component_resynchronize_ime_placement(component) ==
             BOXRIG_WIN32_IME_PLACEMENT_ERROR) {
-      report_failure("terminal relocation");
-      stop();
-      return;
+      return report_failure("terminal relocation");
     }
     service();
+    return !stopping;
   }
 
   void stop() override {

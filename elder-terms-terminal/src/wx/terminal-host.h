@@ -19,8 +19,11 @@ struct TerminalHost {
   virtual ~TerminalHost() = default;
   /** Restores keyboard and IME input to the terminal. */
   virtual void focus() = 0;
-  /** Rebinds window-specific events after the panel changes parent. */
-  virtual void moved() = 0;
+  /**
+   * Rebinds the native display to the panel's current top-level window.
+   * @returns False to request rollback without disconnecting the shell.
+   */
+  virtual bool moved() = 0;
   /** Stops the shell. Completion is reported through the close callback. */
   virtual void stop() = 0;
   /** Copies the current selection to the system clipboard. */

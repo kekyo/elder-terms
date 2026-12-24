@@ -88,10 +88,11 @@ public:
     return terminal_runtime_connect_local(runtime, std::move(command));
   }
 
-  void moved() override {
+  bool moved() override {
     terminal_runtime_set_window(runtime, window(), GTK_BOX(box), true);
     terminal_runtime_prepare_resize(runtime);
     terminal_runtime_refresh(runtime);
+    return true;
   }
 
   void focus() override {
