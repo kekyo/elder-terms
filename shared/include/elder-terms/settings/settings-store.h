@@ -227,6 +227,20 @@ ELDER_TERMS_API void load_connection_rules_from_key_file(
     SettingsStore *store, GKeyFile *key_file, std::vector<std::string> *warnings);
 
 /**
+ * Writes the ordered connection macros to a key file.
+ * @param key_file Parsed INI file with the previous macro groups removed.
+ * @param store Source of validated macro rules.
+ */
+ELDER_TERMS_API void write_macro_rules_to_key_file(GKeyFile *key_file, const SettingsStore &store);
+
+/**
+ * Writes explicitly configured hyperlink preferences and ordered actions.
+ * @param key_file Parsed INI file with the previous hyperlink groups removed.
+ * @param store Source of validated link actions.
+ */
+ELDER_TERMS_API void write_hyperlink_rules_to_key_file(GKeyFile *key_file, const SettingsStore &store);
+
+/**
  * Returns the value for a setting, or fallback when the key is not registered.
  *
  * @param store Source settings store.

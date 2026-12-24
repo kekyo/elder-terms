@@ -49,16 +49,8 @@ SettingsSaveResult save_settings(const SettingsStore &store,
   for (const SettingEntry &entry : store.entries) {
     if (entry.loaded) set_key_file_value(key_file, entry);
   }
-  for (const MacroRule &rule : store.macro_rules) {
-    set_key_file_macro_rule(key_file, rule);
-  }
-  if (store.hyperlink_settings_configured) {
-    g_key_file_set_boolean(key_file, "hyperlink", "enabled",
-                           store.hyperlink_actions_enabled ? TRUE : FALSE);
-    for (const HyperlinkActionRule &rule : store.hyperlink_rules) {
-      set_key_file_hyperlink_rule(key_file, rule);
-    }
-  }
+  write_macro_rules_to_key_file(key_file, store);
+  write_hyperlink_rules_to_key_file(key_file, store);
 
   GError *error = nullptr;
   gsize length = 0;

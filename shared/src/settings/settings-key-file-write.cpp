@@ -44,7 +44,7 @@ void set_key_file_value(GKeyFile *key_file, const SettingEntry &entry) {
                          std::get<bool>(entry.value) ? TRUE : FALSE);
 }
 
-void set_key_file_macro_rule(GKeyFile *key_file, const MacroRule &rule) {
+static void set_key_file_macro_rule(GKeyFile *key_file, const MacroRule &rule) {
   const std::string group = "macro." + rule.id;
   g_key_file_set_string(key_file, group.c_str(), "regex", rule.pattern.c_str());
   if (const auto *send = std::get_if<MacroSendAction>(&rule.action)) {
@@ -62,7 +62,7 @@ void set_key_file_macro_rule(GKeyFile *key_file, const MacroRule &rule) {
                              arguments.data(), arguments.size());
 }
 
-void set_key_file_hyperlink_rule(GKeyFile *key_file, const HyperlinkActionRule &rule) {
+static void set_key_file_hyperlink_rule(GKeyFile *key_file, const HyperlinkActionRule &rule) {
   const std::string group = "hyperlink." + rule.id;
   g_key_file_set_string(key_file, group.c_str(), "source",
                         hyperlink_recognition_source_to_string(rule.recognition_source));
@@ -80,6 +80,22 @@ void set_key_file_hyperlink_rule(GKeyFile *key_file, const HyperlinkActionRule &
     g_key_file_set_string(key_file, group.c_str(), "path_validation",
                           hyperlink_path_validation_to_string(rule.path_validation));
     g_key_file_set_string(key_file, group.c_str(), "path", rule.path_template.c_str());
+  }
+}
+
+void write_macro_rules_to_key_file(GKeyFile *key_file, const SettingsStore &store) {
+  for (const MacroRule &rule : store.macro_rules) {
+    set_key_file_macro_rule(key_file, rule);
+  }
+}
+
+void write_hyperlink_rules_to_key_file(GKeyFile *key_file, const SettingsStore &store) {
+  if (store.hyperlink_settings_configured) {
+    g_key_file_set_boolean(key_file, "hyperlink", "enabled",
+                           store.hyperlink_actions_enabled ? TRUE : FALSE);
+    for (const HyperlinkActionRule &rule : store.hyperlink_rules) {
+      set_key_file_hyperlink_rule(key_file, rule);
+    }
   }
 }
 

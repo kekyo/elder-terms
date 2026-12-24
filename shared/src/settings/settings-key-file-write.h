@@ -16,8 +16,6 @@ namespace elder_terms {
 #endif
 
 ELDER_TERMS_SETTINGS_INTERNAL void set_key_file_value(GKeyFile *key_file, const SettingEntry &entry);
-ELDER_TERMS_SETTINGS_INTERNAL void set_key_file_macro_rule(GKeyFile *key_file, const MacroRule &rule);
-ELDER_TERMS_SETTINGS_INTERNAL void set_key_file_hyperlink_rule(GKeyFile *key_file, const HyperlinkActionRule &rule);
 
 #undef ELDER_TERMS_SETTINGS_INTERNAL
 
