@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "remote-win32.h"
+#include "serial-win32.h"
 #include "ssh-win32.h"
 #include "telnet-win32.h"
 #include "terminal-host.h"
@@ -18,7 +19,16 @@ TerminalTransportRequest load_win32_transport(const RemoteConnectionProfile &pro
     throw std::runtime_error("Cannot read connection file");
   std::unique_ptr<gchar, decltype(&g_free)> type(
       g_key_file_get_string(file.get(), "general", "type", nullptr), g_free);
-  if (!type || (std::string(type.get()) != "ssh" && std::string(type.get()) != "telnet")) throw std::runtime_error("Unsupported connection type");
+  const std::string kind = type ? type.get() : "";
+  std::vector<std::string> warnings;
+  if (kind == "serial") {
+    auto store = create_settings_store(serial_connection_setting_definitions());
+    load_settings_store_from_key_file(&store, file.get(), &warnings);
+    append_serial_connection_warnings(store, &warnings);
+    if (!warnings.empty()) throw std::runtime_error(warnings.front());
+    return make_win32_serial_request(serial_connection_settings(store));
+  }
+  if (kind != "ssh" && kind != "telnet") throw std::runtime_error("Unsupported connection type");
   if (g_key_file_has_key(file.get(), "ssh_proxy", "enabled", nullptr)) {
     GError *error = nullptr;
     const auto enabled = g_key_file_get_boolean(file.get(), "ssh_proxy", "enabled", &error);
@@ -27,8 +37,7 @@ TerminalTransportRequest load_win32_transport(const RemoteConnectionProfile &pro
       throw std::runtime_error("SSH proxy settings are not supported on Windows");
     }
   }
-  std::vector<std::string> warnings;
-  if (std::string(type.get()) == "telnet") {
+  if (kind == "telnet") {
     auto store = create_settings_store(telnet_connection_setting_definitions());
     load_settings_store_from_key_file(&store, file.get(), &warnings);
     append_telnet_connection_warnings(store, &warnings);

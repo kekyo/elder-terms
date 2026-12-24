@@ -26,6 +26,8 @@ class GtkTerminalHost final : public TerminalHost {
   std::shared_ptr<InlinePromptController> prompt;
   std::function<void()> closed;
   bool stopping = false;
+  bool serial_session = false;
+  std::uint64_t reported_closed_generation = 0;
 
   GtkWindow *window() const {
     return GTK_WINDOW(gtk_widget_get_toplevel(box));
@@ -88,15 +90,29 @@ public:
               .global_config_path = default_global_config_path(),
           }, 12.0);
       remote = terminal_connection_profile(loaded.store);
-      const bool destination_valid = remote &&
-          (remote->kind == TerminalConnectionKind::ssh
-               ? !std::get<SshConnectionSettings>(remote->settings).endpoint.address.empty()
-               : remote->kind == TerminalConnectionKind::telnet &&
-                 !std::get<TelnetConnectionSettings>(remote->settings).address.empty());
+      bool destination_valid = false;
+      if (remote) {
+        switch (remote->kind) {
+        case TerminalConnectionKind::ssh:
+          destination_valid = !std::get<SshConnectionSettings>(
+              remote->settings).endpoint.address.empty();
+          break;
+        case TerminalConnectionKind::telnet:
+          destination_valid = !std::get<TelnetConnectionSettings>(
+              remote->settings).address.empty();
+          break;
+        case TerminalConnectionKind::serial:
+          destination_valid = !std::get<SerialConnectionSettings>(
+              remote->settings).device.empty();
+          break;
+        case TerminalConnectionKind::local_shell: break;
+        }
+      }
       if (!loaded.loaded || !destination_valid) {
         std::fputs("Cannot open remote connection profile\n", stderr);
         return false;
       }
+      serial_session = remote->kind == TerminalConnectionKind::serial;
     }
     closed = std::move(on_close);
     box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -134,7 +150,9 @@ public:
     terminal_runtime_set_changed_callback(runtime, [](void *context) {
       auto *host = static_cast<GtkTerminalHost *>(context);
       const auto state = terminal_runtime_connection_state(host->runtime);
-      if (state.phase == TerminalConnectionPhase::closed) {
+      if (state.phase == TerminalConnectionPhase::closed &&
+          state.generation != host->reported_closed_generation) {
+        host->reported_closed_generation = state.generation;
         if (!state.cancelled &&
             (state.operation_error || !state.operation_error_message.empty())) {
           host->disconnect_reason = state.operation_error_message.empty()
@@ -143,7 +161,7 @@ public:
           std::fprintf(stderr, "Terminal connection failed: %s\n",
                        host->disconnect_reason.c_str());
         }
-        host->stop();
+        if (!host->serial_session) host->stop();
       }
     }, this);
     if (remote) {
@@ -160,9 +178,13 @@ public:
           ? make_ssh_transport_request(
                 std::get<SshConnectionSettings>(remote->settings),
                 remote->text_settings.encoding, callbacks, options)
-          : make_telnet_transport_request(
-                std::get<TelnetConnectionSettings>(remote->settings),
-                remote->text_settings.encoding, callbacks, options);
+          : remote->kind == TerminalConnectionKind::telnet
+              ? make_telnet_transport_request(
+                    std::get<TelnetConnectionSettings>(remote->settings),
+                    remote->text_settings.encoding, callbacks, options)
+              : make_serial_transport_request(
+                    std::get<SerialConnectionSettings>(remote->settings),
+                    remote->text_settings.encoding, callbacks);
       return terminal_runtime_connect_transport(runtime, std::move(request));
     }
     const auto &settings = std::get<LocalShellConnectionSettings>(source);

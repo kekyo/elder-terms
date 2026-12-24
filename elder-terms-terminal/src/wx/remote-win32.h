@@ -12,7 +12,7 @@ namespace elder_terms {
 struct RemoteConnectionProfile;
 
 /**
- * Loads a direct network profile for the Win32 terminal.
+ * Loads a network or serial profile for the Win32 terminal.
  * @param profile Connection file and optional test host-key database.
  * @return A factory for independent connections using the selected protocol.
  * @throws std::runtime_error for invalid or unsupported settings.

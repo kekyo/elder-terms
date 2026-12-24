@@ -790,6 +790,7 @@ serial_device_event_monitor_test = executable(
   [
     'tests/cpp/serial-device-event-monitor-test.cpp',
     '../shared/src/serial-device.cpp',
+    '../shared/src/serial-device-match.cpp',
     '../shared/src/serial-device-event-monitor.cpp',
   ],
   cpp_args: [
@@ -833,7 +834,7 @@ serial_line_monitor_test = executable(
 
 test('serial-line-monitor-test', serial_line_monitor_test)
 
-executable(
+serial_pty_helper = executable(
   'serial-pty-helper',
   'tests/cpp/serial-pty-helper.cpp',
 )
@@ -908,6 +909,8 @@ if wxgtk_dep.found()
       test('wx-terminal-telnet', find_program('xvfb-run'),
         args: ['-a', files('tests/wx-terminal-telnet.sh'), wx_terminal], timeout: 45)
     endif
+    test('wx-terminal-serial', find_program('xvfb-run'),
+      args: ['-a', files('tests/wx-terminal-serial.sh'), wx_terminal, serial_pty_helper], timeout: 45)
     test('wx-local-launcher', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-local-launcher.sh'), wx_terminal], timeout: 30)
     if find_program('/usr/sbin/sshd', required: false).found() and find_program('socat', required: false).found() and find_program('ssh-keygen', required: false).found()

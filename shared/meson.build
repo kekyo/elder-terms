@@ -138,6 +138,7 @@ elder_terms_shared_sources = elder_terms_shared_resources + elder_terms_noto_pre
   'src/ip-scanner.cpp',
   'src/ip-scan-name-resolver.cpp',
   'src/serial-device.cpp',
+  'src/serial-device-match.cpp',
   'src/serial-device-event-monitor.cpp',
   'src/settings/application-settings.cpp',
   'src/settings/ftp-settings.cpp',
