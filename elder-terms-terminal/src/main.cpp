@@ -56,6 +56,7 @@
 #include "terminal-bell.h"
 #include "../../shared/src/connection-runtime/titlebar-effects.h"
 #include "terminal-hyperlink-action.h"
+#include "terminal-command.h"
 #include "terminal-presentation.h"
 #include "terminal-renderer-status.h"
 #include "terminal-runtime.h"
@@ -198,38 +199,10 @@ static bool spawn_external_command(ApplicationState *state,
                                    const char *warning_context,
                                    const char *dialog_title,
                                    const char *accessible_id) {
-  if (command.find('\0') != std::string::npos ||
-      std::any_of(arguments.begin(), arguments.end(),
-                  [](const std::string &argument) {
-                    return argument.find('\0') != std::string::npos;
-                  })) {
-    show_external_command_error(state, warning_context, dialog_title,
-                                accessible_id,
-                                "command contains a NUL byte");
-    return false;
-  }
-
-  std::vector<gchar *> argv;
-  argv.reserve(arguments.size() + 2);
-  argv.push_back(command.data());
-  for (std::string &argument : arguments) {
-    argv.push_back(argument.data());
-  }
-  argv.push_back(nullptr);
-
-  GError *error = nullptr;
-  if (!g_spawn_async(nullptr, argv.data(), nullptr, G_SPAWN_SEARCH_PATH,
-                     nullptr, nullptr, nullptr, &error)) {
-    const std::string detail =
-        error == nullptr || error->message == nullptr
-            ? std::string("unknown spawn error")
-            : std::string(error->message);
-    g_clear_error(&error);
-    show_external_command_error(state, warning_context, dialog_title,
-                                accessible_id, detail);
-    return false;
-  }
-  return true;
+  const auto detail = elder_terms::spawn_terminal_command(std::move(command), std::move(arguments));
+  if (detail.empty()) return true;
+  show_external_command_error(state, warning_context, dialog_title, accessible_id, detail);
+  return false;
 }
 
 static void spawn_macro_command(ApplicationState *state, std::string command,

@@ -907,7 +907,7 @@ if wxgtk_dep.found()
     cpp_args: ['-I' + libxyzm_include_dir],
     link_with: libxyzm_async_static_library, dependencies: [cardio_dep])
   wx_terminal = executable('wx-terminal',
-    wx_shell_sources + ['src/wx/terminal-gtk.cpp',
+    wx_shell_sources + ['src/wx/terminal-gtk.cpp', 'src/terminal-log.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-window.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-local-list.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-file-profile.cpp',
@@ -938,6 +938,8 @@ if wxgtk_dep.found()
     wx_modem_test = executable('wx-modem-test', 'tests/cpp/wx-modem-transfer-test.cpp',
       cpp_args: ['-I' + libxyzm_include_dir], link_with: wx_modem, dependencies: [cardio_dep])
     test('wx-modem-stream', wx_modem_test)
+    test('wx-terminal-actions', find_program('xvfb-run'),
+      args: ['-a', files('tests/wx-terminal-actions.sh'), wx_terminal], timeout: 30)
     test('wx-terminal-profile', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-profile.sh'), wx_terminal], timeout: 30)
   endif

@@ -7,6 +7,8 @@
 #include "terminal-dispatcher.h"
 #include "terminal-shortcut.h"
 #include "modem-session.h"
+#include "../terminal-command.h"
+#include "../terminal-log.h"
 #include "../terminal-runtime.h"
 #include "../terminal-transports.h"
 #include "../../../shared/src/connection-runtime/inline-prompt.h"
@@ -28,6 +30,7 @@ class GtkTerminalHost final : public TerminalHost {
   GtkWidget *box = nullptr;
   GtkWidget *attachment = nullptr;
   TerminalRuntime *runtime = nullptr;
+  TerminalLogState *log = nullptr;
   WxTransferWindow *files = nullptr;
   wxWindow *panel = nullptr;
   int command_on_release = 0;
@@ -54,7 +57,45 @@ class GtkTerminalHost final : public TerminalHost {
     co_await stop_transfer_window(files);
     if (prompt) cancel_inline_prompt(prompt);
     co_await terminal_runtime_disconnect(runtime);
+    co_await stop_terminal_log_async(log);
     closed();
+  }
+
+  static void run_action(std::string command, std::vector<std::string> arguments) {
+    const auto error = spawn_terminal_command(std::move(command), std::move(arguments));
+    if (!error.empty()) std::fprintf(stderr, "Terminal action failed: %s\n", error.c_str());
+  }
+
+  void configure_actions(const SettingsStore &store) {
+    terminal_runtime_set_macro_rules(runtime, store.macro_rules,
+        transfer_text_send_follow_return_code(store), run_action,
+        [](std::string error) { std::fprintf(stderr, "Received macro: %s\n", error.c_str()); });
+    terminal_runtime_set_link_decorations(runtime, terminal_link_decorations(store));
+    terminal_runtime_set_hyperlink_rules(runtime, store.hyperlink_actions_enabled,
+        effective_hyperlink_action_rules(store), [](TerminalHyperlinkResolution result) {
+          if (result.action) run_action(std::move(result.action->command), std::move(result.action->arguments));
+          else std::fprintf(stderr, "Hyperlink: %s\n", result.error.c_str());
+        });
+    const auto settings = terminal_log_settings(store);
+    if (!settings.enabled) return;
+    log = create_terminal_log({
+        .settings = settings,
+        .now = {},
+        .active = [this](bool active) {
+          indicators[activity_indicator_index(ActivityIndicatorId::log)] = active;
+          if (signal) signal(TerminalSignal::connection);
+        },
+        .warning = {},
+    });
+    terminal_runtime_set_output_callback(runtime, [this](auto raw, auto cooked) {
+      // The first PTY output may precede the frame observing the connection.
+      if (!connected && !stopping) {
+        const auto state = terminal_runtime_connection_state(runtime);
+        if (state.phase == TerminalConnectionPhase::connected && state.carrier_connected)
+          set_terminal_log_connection_active(log, true);
+      }
+      write_terminal_log(log, raw, cooked);
+    });
   }
 
   cardio::promise<SshUserPromptResponse> ask_ssh(
@@ -96,14 +137,16 @@ public:
   ~GtkTerminalHost() override {
     if (prompt) cancel_inline_prompt(prompt);
     if (runtime) destroy_terminal_runtime(runtime);
+    destroy_terminal_log(log);
   }
 
   bool start(wxWindow &parent, const TerminalSource &source,
              std::function<void()> on_close) {
     panel = &parent;
     std::optional<TerminalConnectionProfile> remote;
+    SettingsStore remote_store;
     if (const auto *profile = std::get_if<RemoteConnectionProfile>(&source)) {
-      const auto loaded = load_settings(
+      auto loaded = load_settings(
           SettingsLoadOptions{
               .config_path = profile->path,
               .startup_config_path = std::nullopt,
@@ -134,12 +177,11 @@ public:
         return false;
       }
       serial_session = remote->kind == TerminalConnectionKind::serial;
-      cursor = terminal_cursor_settings(loaded.store);
-      preserve_window = terminal_font_zoom_mode(loaded.store) == TerminalFontZoomMode::preserve_window;
-    } else {
-      cursor = terminal_cursor_settings(std::get<SettingsStore>(source));
-      preserve_window = terminal_font_zoom_mode(std::get<SettingsStore>(source)) == TerminalFontZoomMode::preserve_window;
+      remote_store = std::move(loaded.store);
     }
+    const auto &store = remote ? remote_store : std::get<SettingsStore>(source);
+    cursor = terminal_cursor_settings(store);
+    preserve_window = terminal_font_zoom_mode(store) == TerminalFontZoomMode::preserve_window;
     closed = std::move(on_close);
     box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     auto *native = new wxNativeWindow(&parent, wxID_ANY, box);
@@ -158,8 +200,9 @@ public:
     }
     gtk_widget_show_all(box);
     runtime = create_terminal_runtime(window(), content(), GTK_BOX(attachment),
-                                      TerminalAmbiguousWidth::narrow);
+                                      terminal_ambiguous_width(store));
     if (!runtime) return false;
+    configure_actions(store);
     terminal_runtime_set_host_callbacks(runtime, {
         .attached = [this](BoxrigGtk3TerminalWidget *widget) {
           auto style = boxrig_ui_cursor_style_default();
@@ -185,8 +228,9 @@ public:
           boxrig_gtk3_terminal_widget_set_key_router(widget,
               [](const boxrig_key_event *key, void *context) {
                 auto *host = static_cast<GtkTerminalHost *>(context);
-                return route_terminal_shortcut(*host->panel, *key, host->command_on_release)
-                    ? BOXRIG_INPUT_KEY_ROUTE_APPLICATION : BOXRIG_INPUT_KEY_ROUTE_TERMINAL;
+                if (route_terminal_shortcut(*host->panel, *key, host->command_on_release))
+                  return BOXRIG_INPUT_KEY_ROUTE_APPLICATION;
+                return terminal_runtime_route_selection_key(host->runtime, *key);
               }, this);
         },
         .title = [this](std::string title) {
@@ -248,6 +292,7 @@ public:
       }
       const auto state = terminal_runtime_connection_state(host->runtime);
       host->set_connected(state.phase == TerminalConnectionPhase::connected && state.carrier_connected);
+      set_terminal_log_connection_active(host->log, host->connected);
       if (state.phase == TerminalConnectionPhase::closed &&
           state.generation != host->reported_closed_generation) {
         host->reported_closed_generation = state.generation;
@@ -307,8 +352,8 @@ public:
       terminal_runtime_refresh(runtime);
       return true;
     }
-    const auto settings = local_shell_connection_settings(std::get<SettingsStore>(source));
-    terminal_runtime_request_input_settings(runtime, {});
+    const auto settings = local_shell_connection_settings(store);
+    terminal_runtime_request_input_settings(runtime, terminal_text_settings(store, TerminalConnectionKind::local_shell));
     TerminalLocalCommand command{
         .arguments = settings.argv,
         .terminal_type = settings.terminal_type,

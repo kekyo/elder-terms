@@ -1,0 +1,74 @@
+#!/bin/bash
+# Check the effects of the settings passed from the launcher to a live PTY.
+set -euo pipefail
+temp=$(mktemp -d)
+app=
+cleanup() {
+  if [[ -n $app ]]; then kill "$app" 2>/dev/null || :; fi
+  cat "$temp/stderr" >&2
+  rm -rf -- "$temp"
+}
+trap cleanup EXIT
+export NO_AT_BRIDGE=1 OUT="$temp" GTK_THEME=Adwaita GDK_BACKEND=x11 GDK_SCALE=1 GDK_DPI_SCALE=1
+mkdir "$temp/connections"
+cat >"$temp/peer" <<'PEER'
+#!/bin/bash
+set -eu
+stty raw -echo
+stty size > "$OUT/grid"
+printf 'CHALLENGE TEST\r\n'
+read -r reply
+printf '%s\n' "$reply" > "$OUT/reply"
+printf '\033[2J\033[H\033]8;;probe://item/17\033\\Open the test item\033]8;;\033\\\033]2;profile-link\007'
+read -r -n1 key
+printf 'END-OF-LOG\r\n'
+PEER
+cat > "$temp/open" <<'ACTION'
+#!/bin/bash
+printf '%s\n' "$@" > "$OUT/action"
+ACTION
+chmod +x "$temp"/{peer,open}
+cat > "$temp/connections/Profile.ini" <<INI
+[general]
+type=local
+[local]
+command_line=$temp/peer
+[log]
+enabled=true
+base_directory=$temp
+file_name_format=output.log
+mode=raw
+[transfer]
+text_send_follow_return_code=false
+[macro.reply]
+regex=^CHALLENGE (?<value>[A-Z]+)$
+send=ACK \${value}\\n
+[hyperlink]
+enabled=true
+[hyperlink.probe]
+regex=^probe://item/(?<item>[0-9]+)$
+command=$temp/open
+arguments=--item;\${item};two words;
+INI
+"$1" --launcher "$temp" 2>"$temp/stderr" &
+app=$!
+find_window() {
+  timeout 7 xdotool search --sync --onlyvisible --all --pid "$app" --name "^$1$" | head -1
+}
+launcher=$(find_window 'Profile - elder-terms')
+xdotool windowfocus --sync "$launcher" key F5
+terminal=$(find_window profile-link) || { echo 'No reply from the configured macro' >&2; exit 1; }
+grep -qx 'ACK TEST' "$temp/reply"
+xdotool windowfocus --sync "$terminal" mousemove --window "$terminal" 48 58
+xdotool keydown ctrl click 1 keyup ctrl
+for attempt in {1..80}; do
+  if [[ -s $temp/action ]]; then break; fi
+  sleep .03
+done
+diff -u <(printf '%s\n' --item 17 'two words') "$temp/action"
+xdotool key q
+xdotool windowfocus --sync "$launcher" key ctrl+q
+wait "$app"
+app=
+grep -q 'CHALLENGE TEST' "$temp/output.log"
+grep -q 'END-OF-LOG' "$temp/output.log"
