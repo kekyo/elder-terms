@@ -17,7 +17,6 @@
 #include <cardio.h>
 #include <wx/window.h>
 #include <wx/frame.h>
-#include <wx/frame.h>
 #include <wx/textdlg.h>
 #include <wx/utils.h>
 
@@ -218,6 +217,7 @@ class Win32TerminalHost final : public TerminalHost {
   static boxrig_input_mouse_route route_mouse(const boxrig_mouse_event *event,
       const boxrig_ui_hit_test_result *hit, void *context) {
     auto &host = *static_cast<Win32TerminalHost *>(context);
+    if (route_terminal_pointer(*host.parent, *event)) return BOXRIG_INPUT_MOUSE_ROUTE_APPLICATION;
     auto *view = boxrig_win32_terminal_component_view(host.component);
     if (event->action == BOXRIG_MOUSE_PRESS) {
       host.selecting = false;
@@ -546,6 +546,19 @@ public:
             static_cast<HWND>(parent->GetHandle()), model, &component_config, &component) != BOXRIG_UI_OK)
       return report_failure("terminal child creation");
     if (!allocate(parent->GetDPI())) return report_failure("terminal allocation");
+    auto cursor = boxrig_ui_cursor_style_default();
+    cursor.shape = BOXRIG_UI_CURSOR_SHAPE_BLOCK;
+    cursor.presentation = BOXRIG_UI_CURSOR_PRESENTATION_FOCUSED;
+    if (boxrig_ui_view_set_cursor_style(boxrig_win32_terminal_component_view(component), &cursor) != BOXRIG_UI_OK)
+      return report_failure("terminal cursor");
+    zoom = [this](bool increase) {
+      bool changed = false;
+      const auto result = boxrig_win32_terminal_component_visual_zoom(component,
+          increase ? BOXRIG_FONT_ZOOM_INCREASE : BOXRIG_FONT_ZOOM_DECREASE,
+          boxrig_font_visual_step_policy_default(), &changed);
+      if (result != BOXRIG_UI_OK) report_failure("terminal zoom");
+      else if (changed) request_frame(this);
+    };
     if (boxrig_win32_terminal_component_set_visible(component, true) != BOXRIG_UI_OK)
       return report_failure("terminal visibility");
     if (boxrig_win32_terminal_component_set_key_router(component, route_key, this) != BOXRIG_UI_OK)

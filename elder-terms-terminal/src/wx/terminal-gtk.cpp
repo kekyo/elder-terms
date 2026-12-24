@@ -37,11 +37,18 @@ class GtkTerminalHost final : public TerminalHost {
   bool stopping = false;
   bool serial_session = false;
   bool prompting = false;
+  bool preserve_window = false;
   TerminalCursorSettings cursor{TerminalCursorShape::block, true};
   std::uint64_t reported_closed_generation = 0;
 
   GtkWindow *window() const {
     return GTK_WINDOW(gtk_widget_get_toplevel(box));
+  }
+
+  GtkBox *content() const {
+    // Include the menu, tab strip and status line in preserve-grid resizes.
+    auto *root = gtk_bin_get_child(GTK_BIN(window()));
+    return GTK_BOX(GTK_IS_BOX(root) ? root : box);
   }
 
   cardio::promise<void> disconnect() {
@@ -129,8 +136,10 @@ public:
       }
       serial_session = remote->kind == TerminalConnectionKind::serial;
       cursor = terminal_cursor_settings(loaded.store);
+      preserve_window = terminal_font_zoom_mode(loaded.store) == TerminalFontZoomMode::preserve_window;
     } else {
       cursor = terminal_cursor_settings(std::get<SettingsStore>(source));
+      preserve_window = terminal_font_zoom_mode(std::get<SettingsStore>(source)) == TerminalFontZoomMode::preserve_window;
     }
     closed = std::move(on_close);
     box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -149,7 +158,7 @@ public:
       prompt = create_inline_prompt_controller(widgets);
     }
     gtk_widget_show_all(box);
-    runtime = create_terminal_runtime(window(), GTK_BOX(box), GTK_BOX(attachment),
+    runtime = create_terminal_runtime(window(), content(), GTK_BOX(attachment),
                                       TerminalAmbiguousWidth::narrow);
     if (!runtime) return false;
     terminal_runtime_set_host_callbacks(runtime, {
@@ -185,8 +194,17 @@ public:
           if (title_changed) title_changed(title);
         },
         .bell = [this] { if (signal) signal(TerminalSignal::bell); },
+        .mouse = [this](const boxrig_mouse_event *event, const boxrig_ui_hit_test_result *) {
+          return route_terminal_pointer(*panel, *event) ? BOXRIG_INPUT_MOUSE_ROUTE_APPLICATION :
+                                                        BOXRIG_INPUT_MOUSE_ROUTE_TERMINAL;
+        },
         .transfer_runner = run_modem_session,
     });
+    zoom = [this](bool increase) {
+      const auto status = terminal_runtime_visual_zoom(runtime,
+          increase ? BOXRIG_FONT_ZOOM_INCREASE : BOXRIG_FONT_ZOOM_DECREASE, preserve_window);
+      if (status != BOXRIG_UI_OK) g_warning("Terminal zoom: %d", status);
+    };
     start_modem = [this](TerminalTransferRequest request) {
       return !stopping && terminal_runtime_start_transfer(runtime, std::move(request));
     };
@@ -289,7 +307,7 @@ public:
   }
 
   bool moved() override {
-    terminal_runtime_set_window(runtime, window(), GTK_BOX(box), true);
+    terminal_runtime_set_window(runtime, window(), content(), true);
     terminal_runtime_prepare_resize(runtime);
     terminal_runtime_refresh(runtime);
     return true;

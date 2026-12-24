@@ -1045,6 +1045,8 @@ if wxgtk_dep.found()
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-terminal-refuse', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-refuse.sh'), wx_refuse], timeout: 30)
+    test('wx-terminal-zoom', find_program('xvfb-run'),
+      args: ['-a', files('tests/wx-terminal-zoom.sh'), wx_terminal], timeout: 30)
     test('wx-terminal-tabs', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-tabs.sh'), wx_terminal], timeout: 60)
     test('wx-terminal-compact', find_program('xvfb-run'),

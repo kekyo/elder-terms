@@ -21,4 +21,12 @@ namespace elder_terms {
 bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event,
                              int &command_on_release);
 
+/**
+ * Routes application pointer gestures before terminal mouse reporting.
+ * @param parent The panel containing the terminal.
+ * @param event Native pointer input provided by boxrig.
+ * @return True when the host consumes the event.
+ */
+bool route_terminal_pointer(wxWindow &parent, const boxrig_mouse_event &event);
+
 }

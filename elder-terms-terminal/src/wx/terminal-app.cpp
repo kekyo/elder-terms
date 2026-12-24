@@ -39,6 +39,18 @@ static constexpr int next_tab = wxID_HIGHEST + 5;
 static constexpr int compact_mode = wxID_HIGHEST + 6;
 static constexpr int open_files = wxID_HIGHEST + 2;
 
+bool route_terminal_pointer(wxWindow &parent, const boxrig_mouse_event &event) {
+  if (event.modifiers != BOXRIG_MODIFIER_CONTROL ||
+      (event.button != BOXRIG_MOUSE_BUTTON_WHEEL_UP && event.button != BOXRIG_MOUSE_BUTTON_WHEEL_DOWN))
+    return false;
+  // A visual zoom can change metrics only after boxrig finishes the frame.
+  if (event.action == BOXRIG_MOUSE_PRESS) {
+    const int id = event.button == BOXRIG_MOUSE_BUTTON_WHEEL_UP ? wxID_ZOOM_IN : wxID_ZOOM_OUT;
+    wxQueueEvent(wxGetTopLevelParent(&parent), new wxCommandEvent(wxEVT_MENU, id));
+  }
+  return true;
+}
+
 bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event,
                              int &command_on_release) {
   int id = wxID_NONE;
@@ -62,6 +74,10 @@ bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event,
   }
   if (event.key == BOXRIG_KEY_F6 && !event.modifiers) id = move_terminal;
   if (event.key == BOXRIG_KEY_F7 && !event.modifiers) id = compact_mode;
+  if (event.modifiers == BOXRIG_MODIFIER_CONTROL) {
+    if (key == '=' || key == '+' || event.key == BOXRIG_KEY_KP_ADD) id = wxID_ZOOM_IN;
+    if (key == '-' || event.key == BOXRIG_KEY_KP_SUBTRACT) id = wxID_ZOOM_OUT;
+  }
   if (event.modifiers == (BOXRIG_MODIFIER_CONTROL | BOXRIG_MODIFIER_SHIFT)) {
     if (key == 'c') id = wxID_COPY;
     if (key == 'v') id = wxID_PASTE;
@@ -430,6 +446,10 @@ class TerminalApp final : public wxApp {
         break;
       case wxID_COPY: tab->terminal->copy(); break;
       case wxID_PASTE: tab->terminal->paste(); break;
+      case wxID_ZOOM_IN:
+      case wxID_ZOOM_OUT:
+        if (tab->terminal->zoom) tab->terminal->zoom(id == wxID_ZOOM_IN);
+        break;
       default: event.Skip(); break;
     }
   }

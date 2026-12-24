@@ -65,6 +65,8 @@ struct TerminalHost {
   std::function<bool(TerminalTransferRequest)> start_modem;
   /** Requests cancellation without closing the terminal. */
   std::function<void()> cancel_modem;
+  /** Applies one visual font step after native input processing returns. */
+  std::function<void(bool increase)> zoom;
   /** Explanation to display after a transport error, empty on a normal exit. */
   std::string disconnect_reason;
   virtual ~TerminalHost() = default;
