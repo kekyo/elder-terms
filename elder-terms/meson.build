@@ -20,8 +20,6 @@ configure_file(
   configuration: elder_terms_launcher_configuration,
 )
 
-wxgtk_dep = dependency('wxwidgets', version: '>=3.2', modules: ['core', 'base'],
-  required: get_option('wxgtk'))
 launcher_host_sources = ['src/main-window.cpp']
 launcher_host_args = ['-I' + gestament_include_dir]
 launcher_host_deps = [elder_terms_dep, elder_terms_launcher_gtk_dep]

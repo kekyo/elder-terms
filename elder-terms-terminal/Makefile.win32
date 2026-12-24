@@ -1,0 +1,47 @@
+# elder-terms: A terminal application, inspired by personal computing in the 1990s.
+# Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
+# Under MIT.
+# https://github.com/kekyo/elder-terms/
+
+.DEFAULT_GOAL := all
+CXX = x86_64-w64-mingw32-g++
+WX_PREFIX ?= /usr/x86_64-w64-mingw32
+WX_CONFIG ?= $(WX_PREFIX)/bin/wx-config
+BOXRIG_PREFIX ?= ../deps/boxrig/build/win32-sdk
+CARDIO_LIB_DIR ?= ../deps/cardio/build/win32/shared
+BUILD_DIR ?= ../.build/win32-terminal
+
+CPPFLAGS += -DUNICODE -D_UNICODE -DCARDIO_SHARED_LIB=1
+CPPFLAGS += $(shell $(WX_CONFIG) --cxxflags)
+CPPFLAGS += -I$(BOXRIG_PREFIX)/include -I../deps/cardio/include
+CXXFLAGS += -std=c++20 -Wall -Wextra -Werror
+LDFLAGS += -L$(BOXRIG_PREFIX)/lib -L$(CARDIO_LIB_DIR)
+LDLIBS += $(shell $(WX_CONFIG) --libs core,base) -lcardio
+LDLIBS += -Wl,--start-group -lboxrig-win32 -lboxrig-session -lboxrig-ui -lboxrig -Wl,--end-group
+LDLIBS += -limm32 -lgdi32 -lcomctl32 -lole32 -luuid -lshell32 -luser32
+
+SOURCES := src/wx/terminal-app.cpp src/wx/terminal-win32.cpp
+OBJECTS := $(addprefix $(BUILD_DIR)/,$(SOURCES:.cpp=.o))
+APPLICATION := $(BUILD_DIR)/elder-terms-terminal-win32.exe
+
+-include $(OBJECTS:.o=.d)
+
+.PHONY: all
+all: $(APPLICATION)
+
+$(BUILD_DIR)/src/wx/%.o: src/wx/%.cpp Makefile.win32
+	mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(APPLICATION): $(OBJECTS)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+# Use DLLs from the same cross toolchain as the import libraries.
+.PHONY: stage test
+stage: $(APPLICATION)
+	cp $(WX_PREFIX)/bin/wxbase32u_gcc_custom.dll $(WX_PREFIX)/bin/wxmsw32u_core_gcc_custom.dll $(BUILD_DIR)/
+	cp $(CARDIO_LIB_DIR)/libcardio.dll $(BUILD_DIR)/
+	cp $(shell $(CXX) -print-file-name=libstdc++-6.dll) $(shell $(CXX) -print-file-name=libgcc_s_seh-1.dll) $(BUILD_DIR)/
+
+test: stage
+	ELDER_TERMS_WIN32_DIR="$(abspath $(BUILD_DIR))" ../node_modules/.bin/vitest run tests/wx-terminal-win32.test.ts

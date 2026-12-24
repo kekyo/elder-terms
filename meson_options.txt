@@ -37,5 +37,5 @@ option(
   'wxgtk',
   type: 'feature',
   value: 'disabled',
-  description: 'Host the Linux launcher in wxWidgets using the GTK3 backend',
+  description: 'Host the Linux launcher in wxGTK and build the local terminal prototype',
 )

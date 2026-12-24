@@ -1,0 +1,327 @@
+// elder-terms: A terminal application, inspired by personal computing in the 1990s.
+// Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
+// Under MIT.
+// https://github.com/kekyo/elder-terms/
+
+#include "terminal-host.h"
+#include "terminal-shortcut.h"
+
+#include <boxrig/win32.h>
+#include <boxrig/win32/session.h>
+#include <cardio.h>
+#include <wx/window.h>
+#include <wx/frame.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <utility>
+
+namespace elder_terms {
+
+class Win32TerminalHost final : public TerminalHost {
+  wxWindow *parent = nullptr;
+  std::function<void()> closed;
+  std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+  cardio::dispatcher_group group;
+  cardio::dispatcher_host_win32_auto dispatcher{group};
+  cardio::cancellation_source cancellation;
+  std::optional<cardio::promise<void>> activity_watch;
+  std::optional<cardio::promise<void>> process_watch;
+  boxrig_terminal *terminal = nullptr;
+  boxrig_ui_model *model = nullptr;
+  boxrig_win32_pty *pty = nullptr;
+  boxrig_win32_pty_session *session = nullptr;
+  boxrig_win32_terminal_component *component = nullptr;
+  bool stopping = false;
+  bool servicing = false;
+  bool selecting = false;
+  unsigned int watches_pending = 2;
+
+  static bool report_failure(const char *stage) {
+    std::fprintf(stderr, "elder-terms-terminal: %s failed (Win32 error %lu)\n",
+        stage, static_cast<unsigned long>(GetLastError()));
+    return false;
+  }
+
+  void finish_if_stopped() {
+    if (stopping && watches_pending == 0 && closed) {
+      auto notify = std::move(closed);
+      notify();
+    }
+  }
+
+  static boxrig_input_key_route route_key(const boxrig_key_event *event, void *context) {
+    auto *host = static_cast<Win32TerminalHost *>(context);
+    return route_terminal_shortcut(*host->parent, *event)
+        ? BOXRIG_INPUT_KEY_ROUTE_APPLICATION : BOXRIG_INPUT_KEY_ROUTE_TERMINAL;
+  }
+
+  static boxrig_input_mouse_route route_mouse(const boxrig_mouse_event *event,
+      const boxrig_ui_hit_test_result *hit, void *context) {
+    auto &host = *static_cast<Win32TerminalHost *>(context);
+    auto *view = boxrig_win32_terminal_component_view(host.component);
+    if (event->action == BOXRIG_MOUSE_PRESS) {
+      host.selecting = false;
+      if (event->button != BOXRIG_MOUSE_BUTTON_LEFT ||
+          !hit->inside_grid || !hit->text_position_valid ||
+          (boxrig_terminal_mouse_reporting_enabled(host.terminal) &&
+           !(event->modifiers & BOXRIG_MODIFIER_SHIFT)))
+        return BOXRIG_INPUT_MOUSE_ROUTE_TERMINAL;
+      const auto kind = event->click_count >= 3 ? BOXRIG_UI_SELECTION_LINE :
+          event->click_count == 2 ? BOXRIG_UI_SELECTION_WORD : BOXRIG_UI_SELECTION_CHARACTER;
+      host.selecting = boxrig_ui_view_begin_selection(view, kind, hit) == BOXRIG_UI_OK;
+      return BOXRIG_INPUT_MOUSE_ROUTE_APPLICATION;
+    }
+    if (!host.selecting) return BOXRIG_INPUT_MOUSE_ROUTE_TERMINAL;
+    if (event->action == BOXRIG_MOUSE_RELEASE ||
+        !(event->pressed_buttons & BOXRIG_MOUSE_BUTTON_MASK_LEFT))
+      host.selecting = false;
+    // A scroll or resize can invalidate the anchor while dragging.
+    if (hit->inside_grid && hit->text_position_valid &&
+        boxrig_ui_view_update_selection(view, hit) != BOXRIG_UI_OK)
+      host.selecting = false;
+    return BOXRIG_INPUT_MOUSE_ROUTE_APPLICATION;
+  }
+
+  static void request_frame(void *context) {
+    auto *host = static_cast<Win32TerminalHost *>(context);
+    auto alive = host->alive;
+    host->parent->CallAfter([host, alive] {
+      if (*alive && !host->stopping) host->service();
+    });
+  }
+
+  bool allocate() {
+    if (!component || !parent) return false;
+    const auto size = parent->GetClientSize();
+    if (size.x <= 0 || size.y <= 0) return true;
+    boxrig_ui_component_allocation allocation{};
+    allocation.width = static_cast<unsigned int>(size.x);
+    allocation.height = static_cast<unsigned int>(size.y);
+    allocation.window_state = BOXRIG_UI_WINDOW_EMBEDDED;
+    boxrig_ui_layout_result layout{};
+    return boxrig_win32_terminal_component_allocate(component, &allocation, &layout) == BOXRIG_UI_OK;
+  }
+
+  bool service_layout() {
+    boxrig_ui_layout_action action{};
+    while (boxrig_win32_terminal_component_take_layout_action(component, &action)) {
+      if (action.kind == BOXRIG_UI_LAYOUT_ACTION_GRID_RESIZE) {
+        if (boxrig_win32_pty_session_resize(session, action.value.grid_resize.rows,
+                action.value.grid_resize.columns) != BOXRIG_SESSION_OK ||
+            boxrig_win32_terminal_component_complete_grid_resize(
+                component, action.revision, true) != BOXRIG_UI_OK) return false;
+      } else if (action.kind == BOXRIG_UI_LAYOUT_ACTION_CONTENT_SIZE) {
+        bool applied = false;
+        boxrig_ui_layout_result layout{};
+        if (boxrig_win32_terminal_component_complete_size_command(
+                component, action.revision, BOXRIG_UI_SIZE_ACCEPTED,
+                action.value.content_size.width, action.value.content_size.height,
+                &applied, &layout) != BOXRIG_UI_OK) return false;
+      }
+    }
+    return true;
+  }
+
+  void service() {
+    if (stopping || servicing || !session || !component) return;
+    servicing = true;
+    bool more = false;
+    bool peer_closed = false;
+    bool failed = false;
+    for (int count = 0; count < 8; ++count) {
+      boxrig_session_dispatch_result dispatch{};
+      boxrig_ui_component_frame_result frame{};
+      if (boxrig_win32_pty_session_dispatch(session, &dispatch) != BOXRIG_SESSION_OK ||
+          boxrig_ui_model_synchronize(model) != BOXRIG_UI_OK ||
+          !service_layout() ||
+          boxrig_win32_terminal_component_frame(component, &frame) != BOXRIG_UI_OK) {
+        report_failure("terminal dispatch, layout or frame");
+        failed = true;
+        break;
+      }
+      boxrig_host_item item{};
+      while (boxrig_terminal_host_item_peek(terminal, &item)) {
+        if (item.type == BOXRIG_HOST_ITEM_TITLE && item.payload) {
+          auto *window = dynamic_cast<wxFrame *>(wxGetTopLevelParent(parent));
+          if (window) window->SetTitle(wxString::FromUTF8(
+              reinterpret_cast<const char *>(item.payload), item.payload_length));
+        }
+        if (boxrig_terminal_host_item_consume(terminal) != BOXRIG_STATUS_OK) {
+          report_failure("host item consumption");
+          failed = true;
+          break;
+        }
+      }
+      if (failed) break;
+      peer_closed = dispatch.peer_closed;
+      more = frame.additional_dispatch ||
+          (boxrig_win32_pty_session_interests(session) &
+              BOXRIG_SESSION_INTEREST_DISPATCH) != 0;
+      if (peer_closed || !more) break;
+    }
+    servicing = false;
+    if (failed || peer_closed) {
+      stop();
+    } else if (more) {
+      request_frame(this);
+    }
+  }
+
+  cardio::promise<void> watch_activity() {
+    try {
+      while (!stopping) {
+        auto *handle = boxrig_win32_pty_session_activity_handle(session);
+        const auto event = co_await cardio::from_win32_handle(handle, cancellation.get_cancellation());
+        if (event == cardio::win32_handle_event::signaled && !stopping) service();
+      }
+    } catch (const cardio::canceled_exception &) {
+      // The host owns the wait and cancels it before releasing the session.
+    } catch (...) {
+      if (!stopping) {
+        report_failure("session activity wait");
+        stop();
+      }
+    }
+    --watches_pending;
+    finish_if_stopped();
+  }
+
+  cardio::promise<void> watch_process() {
+    try {
+      const auto event = co_await cardio::from_win32_handle(
+          boxrig_win32_pty_process_handle(pty), cancellation.get_cancellation());
+      // ConPTY can keep the output pipe open even after cmd.exe has exited.
+      if (event == cardio::win32_handle_event::signaled && !stopping) stop();
+    } catch (const cardio::canceled_exception &) {
+      // The process handle remains owned by the pseudoconsole.
+    } catch (...) {
+      if (!stopping) {
+        report_failure("process wait");
+        stop();
+      }
+    }
+    --watches_pending;
+    finish_if_stopped();
+  }
+
+  void clipboard(boxrig_ui_view_action_kind kind) {
+    const boxrig_ui_view_action action{kind, BOXRIG_UI_CLIPBOARD_TARGET_CLIPBOARD};
+    const auto status = boxrig_win32_terminal_component_apply_view_action(component, &action);
+    if (status != BOXRIG_UI_OK && status != BOXRIG_UI_UNAVAILABLE) {
+      report_failure("clipboard action");
+      stop();
+    }
+    if (!stopping) focus();
+  }
+
+public:
+  ~Win32TerminalHost() override {
+    *alive = false;
+    (void)cancellation.cancel();
+    activity_watch.reset();
+    process_watch.reset();
+    group.shutdown();
+    boxrig_win32_terminal_component_destroy(component);
+    boxrig_win32_pty_session_destroy(session);
+    boxrig_win32_pty_destroy(pty);
+    boxrig_ui_model_destroy(model);
+    boxrig_terminal_destroy(terminal);
+  }
+
+  bool start(wxWindow &window, std::function<void()> on_close) {
+    parent = &window;
+    closed = std::move(on_close);
+    auto terminal_config = boxrig_terminal_config_default();
+    terminal_config.rows = 24;
+    terminal_config.columns = 80;
+    const auto session_config = boxrig_session_config_default();
+    auto component_config = boxrig_win32_terminal_component_config_default();
+    if (boxrig_terminal_create(&terminal_config, &terminal) != BOXRIG_STATUS_OK)
+      return report_failure("terminal creation");
+    if (boxrig_ui_model_create(terminal, &model) != BOXRIG_UI_OK)
+      return report_failure("UI model creation");
+    if (boxrig_win32_pty_spawn(L"cmd.exe", 24, 80, &pty) != 0)
+      return report_failure("cmd.exe ConPTY spawn");
+    if (boxrig_win32_pty_session_create(terminal, pty, &session_config, &session) != BOXRIG_SESSION_OK)
+      return report_failure("ConPTY session creation");
+    if (boxrig_win32_terminal_component_create_child(GetModuleHandleW(nullptr),
+            static_cast<HWND>(parent->GetHandle()), model, &component_config, &component) != BOXRIG_UI_OK)
+      return report_failure("terminal child creation");
+    if (!allocate()) return report_failure("terminal allocation");
+    if (boxrig_win32_terminal_component_set_visible(component, true) != BOXRIG_UI_OK)
+      return report_failure("terminal visibility");
+    if (boxrig_win32_terminal_component_set_key_router(component, route_key, this) != BOXRIG_UI_OK)
+      return report_failure("terminal key router");
+    if (boxrig_win32_terminal_component_set_mouse_router(component, route_mouse, this) != BOXRIG_UI_OK)
+      return report_failure("terminal mouse router");
+    if (boxrig_win32_terminal_component_set_frame_request_callback(
+            component, request_frame, this) != BOXRIG_UI_OK)
+      return report_failure("terminal frame callback");
+    auto token = alive;
+    parent->Bind(wxEVT_SIZE, [this, token](wxSizeEvent &event) {
+      if (*token && !stopping && !allocate()) {
+        report_failure("terminal resize");
+        stop();
+      }
+      event.Skip();
+    });
+    // Native text, paste and IME commits can queue terminal output without
+    // requesting a repaint. Flush it after wx has dispatched the input batch.
+    parent->Bind(wxEVT_IDLE, [this, token](wxIdleEvent &event) {
+      const std::uint8_t *bytes = nullptr;
+      if (*token && !stopping && boxrig_terminal_output_peek(terminal, &bytes))
+        service();
+      event.Skip();
+    });
+    activity_watch.emplace(watch_activity());
+    process_watch.emplace(watch_process());
+    service();
+    return true;
+  }
+
+  void focus() override {
+    if (component) (void)boxrig_win32_terminal_component_request_focus(component);
+  }
+
+  void moved() override {
+    if (!component || stopping) return;
+    const auto current = boxrig_win32_terminal_component_owned_window(component);
+    const auto target = static_cast<HWND>(parent->GetHandle());
+    if (GetParent(current) != target &&
+        boxrig_win32_terminal_component_reparent(component, target) != BOXRIG_UI_OK) {
+      report_failure("terminal reparent");
+      stop();
+      return;
+    }
+    if (!allocate() ||
+        boxrig_win32_terminal_component_resynchronize_ime_placement(component) ==
+            BOXRIG_WIN32_IME_PLACEMENT_ERROR) {
+      report_failure("terminal relocation");
+      stop();
+      return;
+    }
+    service();
+  }
+
+  void stop() override {
+    if (stopping) return;
+    stopping = true;
+    (void)cancellation.cancel();
+    finish_if_stopped();
+  }
+
+  void copy() override { clipboard(BOXRIG_UI_VIEW_ACTION_COPY); }
+  void paste() override { clipboard(BOXRIG_UI_VIEW_ACTION_PASTE); }
+};
+
+std::unique_ptr<TerminalHost> create_terminal_host(wxWindow &parent, std::function<void()> closed) {
+  auto host = std::make_unique<Win32TerminalHost>();
+  if (!host->start(parent, std::move(closed))) return {};
+  return host;
+}
+
+}

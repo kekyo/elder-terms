@@ -249,6 +249,9 @@ cardio_dep = declare_dependency(
   ],
 )
 
+wxgtk_dep = dependency('wxwidgets', version: '>=3.2', modules: ['core', 'base'],
+  required: get_option('wxgtk'))
+
 subdir('shared')
 subdir('elder-terms')
 subdir('elder-terms-file-transfer')

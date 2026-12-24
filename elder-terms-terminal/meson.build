@@ -514,7 +514,7 @@ boxrig_png_isolation_test = executable('boxrig-png-isolation-test',
 )
 test('boxrig-png-isolation-test', boxrig_png_isolation_test)
 
-executable(
+clipboard_read_helper = executable(
   'clipboard-read-helper',
   'tests/cpp/clipboard-read-helper.cpp',
   dependencies: [gtk_dep],
@@ -888,4 +888,17 @@ if get_option('build_tests')
   terminal_dock_resume_test = executable('terminal-dock-resume-test',
     'tests/cpp/terminal-dock-resume-test.cpp')
   test('terminal-dock-resume-test', terminal_dock_resume_test)
+endif
+
+if wxgtk_dep.found()
+  wx_terminal = executable('wx-terminal',
+    ['src/wx/terminal-app.cpp', 'src/wx/terminal-gtk.cpp'],
+    dependencies: [boxrig_runtime_dep, wxgtk_dep])
+  if get_option('build_tests') and find_program('xvfb-run', required: false).found() and find_program('xdotool', required: false).found() and find_program('xprop', required: false).found()
+    test('wx-terminal-move', find_program('xvfb-run'),
+      args: ['-a', files('tests/wx-terminal.sh'), wx_terminal], timeout: 30)
+    test('wx-terminal-clipboard', find_program('xvfb-run'),
+      args: ['-a', files('tests/wx-terminal-clipboard.sh'), wx_terminal,
+             clipboard_write_helper, clipboard_read_helper], timeout: 30)
+  endif
 endif
