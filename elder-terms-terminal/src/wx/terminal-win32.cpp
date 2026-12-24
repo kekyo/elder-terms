@@ -5,7 +5,7 @@
 
 #include "terminal-host.h"
 #include "terminal-shortcut.h"
-#include "ssh-win32.h"
+#include "remote-win32.h"
 
 #include <elder-terms/settings/local-session-settings.h>
 #include <boxrig/win32.h>
@@ -383,9 +383,9 @@ public:
       if (!start_local(*settings)) return false;
     } else {
       try {
-        request = make_win32_ssh_request(std::get<RemoteConnectionProfile>(source));
+        request = load_win32_transport(std::get<RemoteConnectionProfile>(source));
       } catch (const std::exception &error) {
-        std::fprintf(stderr, "Cannot load SSH connection: %s\n", error.what());
+        std::fprintf(stderr, "Cannot load remote connection: %s\n", error.what());
         return false;
       }
     }

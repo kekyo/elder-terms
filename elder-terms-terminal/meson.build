@@ -44,7 +44,7 @@ boxrig_runtime_library = static_library('elder-terms-terminal-runtime',
    'src/terminal-text-send.cpp', 'src/terminal-text-send-runner.cpp',
    'src/terminal-transfer.cpp', 'src/terminal-transfer-runner.cpp',
    'src/terminal-zmodem-auto-start.cpp',
-   'src/terminal-sessions/terminal-text-stream.cpp', 'src/terminal-telnet-transport.cpp', 'src/terminal-ssh-transport.cpp',
+   'src/terminal-sessions/terminal-text-stream.cpp', 'src/terminal-telnet-transport.cpp', 'src/telnet-channel.cpp', 'src/terminal-ssh-transport.cpp',
    'src/terminal-serial-transport.cpp', 'src/terminal-sessions/serial-session/serial-termios.cpp',
    'src/terminal-sessions/serial-session/serial-line-monitor.cpp',
    'src/terminal-sessions/telnet-session/telnet-protocol.cpp'],
@@ -904,6 +904,10 @@ if wxgtk_dep.found()
       args: ['-a', files('tests/wx-terminal-profile.sh'), wx_terminal], timeout: 30)
   endif
   if get_option('build_tests') and find_program('xvfb-run', required: false).found() and find_program('xdotool', required: false).found() and find_program('xprop', required: false).found()
+    if find_program('socat', required: false).found()
+      test('wx-terminal-telnet', find_program('xvfb-run'),
+        args: ['-a', files('tests/wx-terminal-telnet.sh'), wx_terminal], timeout: 45)
+    endif
     test('wx-local-launcher', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-local-launcher.sh'), wx_terminal], timeout: 30)
     if find_program('/usr/sbin/sshd', required: false).found() and find_program('socat', required: false).found() and find_program('ssh-keygen', required: false).found()

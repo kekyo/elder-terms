@@ -1,0 +1,95 @@
+#!/bin/bash
+# A TELNET channel must retain its peer and input after a native frame move.
+set -euo pipefail
+
+binary=$1
+wine_mode=false
+[[ $binary == *.exe ]] && wine_mode=true
+temp=$(mktemp -d)
+server_pid=
+terminal_pid=
+cleanup() {
+  if [[ -n $terminal_pid ]]; then kill "$terminal_pid" 2>/dev/null || :; fi
+  if [[ -n $server_pid ]]; then kill -- "-$server_pid" 2>/dev/null || :; fi
+  rm -rf -- "$temp"
+}
+trap cleanup EXIT
+
+cat > "$temp/server" <<SERVER
+#!/bin/bash
+printf '\033]2;telnet-ready\007'
+echo \$\$ > "$temp/session-pid"
+LC_ALL=C stdbuf -o0 tr -cd '\040-\176\r\n' | while IFS= read -r -d \$'\\r' line; do
+  if [[ -n \$line ]]; then printf '%s\n' "\$line" >> "$temp/input"; fi
+done
+SERVER
+chmod 700 "$temp/server"
+setsid socat -d -d TCP-LISTEN:0,bind=127.0.0.1,reuseaddr,fork \
+  "EXEC:$temp/server" 2> "$temp/server.log" &
+server_pid=$!
+port=
+for _ in {1..200}; do
+  port=$(sed -n 's/.*listening on AF=2 127\.0\.0\.1:\([0-9][0-9]*\).*/\1/p' "$temp/server.log" | head -1)
+  [[ -n $port ]] && break
+  kill -0 "$server_pid" 2>/dev/null || { cat "$temp/server.log" >&2; exit 1; }
+  sleep 0.05
+done
+[[ -n $port ]]
+cat > "$temp/telnet.ini" <<PROFILE
+[general]
+type=telnet
+[telnet]
+address=127.0.0.1
+port=$port
+terminal_type=xterm-256color
+PROFILE
+
+profile_path=$temp/telnet.ini
+if $wine_mode; then profile_path=Z:$profile_path; fi
+export NO_AT_BRIDGE=1
+if $wine_mode; then
+  wine "$binary" -c "$profile_path" > "$temp/terminal.out" 2> "$temp/terminal.err" &
+else
+  "$binary" -c "$profile_path" > "$temp/terminal.out" 2> "$temp/terminal.err" &
+fi
+terminal_pid=$!
+window=
+for _ in {1..300}; do
+  window=$(xdotool search --onlyvisible --name '^telnet-ready$' 2>/dev/null | head -1 || :)
+  [[ -n $window ]] && break
+  kill -0 "$terminal_pid" 2>/dev/null || { cat "$temp/terminal.err" >&2; exit 1; }
+  sleep 0.05
+done
+[[ -n $window ]]
+xdotool windowfocus --sync "$window"
+xdotool type --clearmodifiers before
+xdotool key Return
+for _ in {1..200}; do
+  [[ -f $temp/input && $(cat "$temp/input") == before ]] && break
+  sleep 0.05
+done
+[[ $(cat "$temp/input") == before ]]
+session_pid=$(cat "$temp/session-pid")
+coproc ORIGINAL { xprop -spy -id "$window" WM_NAME; }
+original_pid=$ORIGINAL_PID
+read -r _ <&"${ORIGINAL[0]}"
+xdotool key --clearmodifiers F6
+wait "$original_pid"
+window=$(xdotool search --sync --onlyvisible --name '^telnet-ready$' | head -1)
+xdotool windowfocus --sync "$window"
+xdotool type --clearmodifiers after
+xdotool key Return
+for _ in {1..200}; do
+  [[ -f $temp/input && $(wc -l < "$temp/input") == 2 ]] && break
+  sleep 0.05
+done
+diff -u <(printf 'before\nafter\n') "$temp/input"
+[[ $(cat "$temp/session-pid") == "$session_pid" ]]
+xdotool key --clearmodifiers ctrl+shift+w
+wait "$terminal_pid"
+terminal_pid=
+for _ in {1..200}; do
+  kill -0 "$session_pid" 2>/dev/null || break
+  sleep 0.05
+done
+! kill -0 "$session_pid" 2>/dev/null

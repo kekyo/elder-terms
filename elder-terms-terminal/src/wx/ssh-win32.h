@@ -6,17 +6,17 @@
 #pragma once
 
 #include "../terminal-transport.h"
+#include <elder-terms/settings/ssh-settings.h>
 
 namespace elder_terms {
 
-struct RemoteConnectionProfile;
-
 /**
- * Loads a direct SSH profile for the Win32 terminal.
- * @param profile Connection file and optional test host-key database.
+ * Creates a direct SSH connection factory for the Windows terminal.
+ * @param settings SSH host, identity file and requested terminal type.
+ * @param known_hosts Host-key file, or empty for the user's default.
  * @return A factory for independent connections to a previously verified host.
- * @throws std::runtime_error for invalid or unsupported settings.
  */
-TerminalTransportRequest make_win32_ssh_request(const RemoteConnectionProfile &profile);
+TerminalTransportRequest make_win32_ssh_request(const SshConnectionSettings &settings,
+                                                 const std::string &known_hosts);
 
 }

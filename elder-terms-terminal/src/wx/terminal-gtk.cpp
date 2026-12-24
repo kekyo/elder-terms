@@ -88,10 +88,13 @@ public:
               .global_config_path = default_global_config_path(),
           }, 12.0);
       remote = terminal_connection_profile(loaded.store);
-      if (!loaded.loaded || !remote ||
-          remote->kind != TerminalConnectionKind::ssh ||
-          std::get<SshConnectionSettings>(remote->settings).endpoint.address.empty()) {
-        std::fputs("Cannot open SSH connection profile\n", stderr);
+      const bool destination_valid = remote &&
+          (remote->kind == TerminalConnectionKind::ssh
+               ? !std::get<SshConnectionSettings>(remote->settings).endpoint.address.empty()
+               : remote->kind == TerminalConnectionKind::telnet &&
+                 !std::get<TelnetConnectionSettings>(remote->settings).address.empty());
+      if (!loaded.loaded || !destination_valid) {
+        std::fputs("Cannot open remote connection profile\n", stderr);
         return false;
       }
     }
@@ -133,11 +136,13 @@ public:
       const auto state = terminal_runtime_connection_state(host->runtime);
       if (state.phase == TerminalConnectionPhase::closed) {
         if (!state.cancelled &&
-            (state.operation_error || !state.operation_error_message.empty()))
+            (state.operation_error || !state.operation_error_message.empty())) {
+          host->disconnect_reason = state.operation_error_message.empty()
+              ? g_strerror(state.operation_error)
+              : state.operation_error_message;
           std::fprintf(stderr, "Terminal connection failed: %s\n",
-                       state.operation_error_message.empty()
-                           ? g_strerror(state.operation_error)
-                           : state.operation_error_message.c_str());
+                       host->disconnect_reason.c_str());
+        }
         host->stop();
       }
     }, this);
@@ -151,10 +156,13 @@ public:
       const auto &profile = std::get<RemoteConnectionProfile>(source);
       AuthenticatedSshTransportOptions options{
           profile.known_hosts_file, {}, remote->ssh_proxy};
-      auto request = make_ssh_transport_request(
-          std::get<SshConnectionSettings>(remote->settings),
-          remote->text_settings.encoding, std::move(callbacks),
-          std::move(options));
+      auto request = remote->kind == TerminalConnectionKind::ssh
+          ? make_ssh_transport_request(
+                std::get<SshConnectionSettings>(remote->settings),
+                remote->text_settings.encoding, callbacks, options)
+          : make_telnet_transport_request(
+                std::get<TelnetConnectionSettings>(remote->settings),
+                remote->text_settings.encoding, callbacks, options);
       return terminal_runtime_connect_transport(runtime, std::move(request));
     }
     const auto &settings = std::get<LocalShellConnectionSettings>(source);
