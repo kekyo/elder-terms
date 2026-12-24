@@ -1053,6 +1053,8 @@ if wxgtk_dep.found()
       args: ['-a', files('tests/wx-terminal-compact.sh'), wx_terminal], timeout: 30)
     test('wx-terminal-move', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal.sh'), wx_terminal], timeout: 30)
+    test('wx-terminal-menus', find_program('xvfb-run'),
+      args: ['-a', files('tests/wx-terminal-menus.sh'), wx_terminal, clipboard_write_helper], timeout: 30)
     test('wx-terminal-clipboard', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-clipboard.sh'), wx_terminal,
              clipboard_write_helper, clipboard_read_helper], timeout: 30)

@@ -18,6 +18,8 @@
 #include <filesystem>
 #include <optional>
 #include <wx/app.h>
+#include <wx/accel.h>
+#include <wx/msgdlg.h>
 #include <wx/button.h>
 #include <wx/choice.h>
 #include <wx/dialog.h>
@@ -39,7 +41,25 @@ static constexpr int next_tab = wxID_HIGHEST + 5;
 static constexpr int compact_mode = wxID_HIGHEST + 6;
 static constexpr int open_files = wxID_HIGHEST + 2;
 
+static constexpr int application_menu = wxID_HIGHEST + 7;
+static constexpr int transfer_menu = wxID_HIGHEST + 8;
+static constexpr int context_menu = wxID_HIGHEST + 9;
+static constexpr int copy_link = wxID_HIGHEST + 10;
+static constexpr int send_break = wxID_HIGHEST + 11;
+
+void request_terminal_menu(wxFrame &frame, TerminalMenu menu) {
+  wxQueueEvent(&frame, new wxCommandEvent(wxEVT_MENU,
+      menu == TerminalMenu::application ? application_menu : transfer_menu));
+}
+
 bool route_terminal_pointer(wxWindow &parent, const boxrig_mouse_event &event) {
+  if (event.button == BOXRIG_MOUSE_BUTTON_RIGHT &&
+      (event.action == BOXRIG_MOUSE_PRESS || event.action == BOXRIG_MOUSE_RELEASE)) {
+    // Wait until the matching release can no longer dismiss the menu.
+    if (event.action == BOXRIG_MOUSE_RELEASE)
+      wxQueueEvent(wxGetTopLevelParent(&parent), new wxCommandEvent(wxEVT_MENU, context_menu));
+    return true;
+  }
   if (event.modifiers != BOXRIG_MODIFIER_CONTROL ||
       (event.button != BOXRIG_MOUSE_BUTTON_WHEEL_UP && event.button != BOXRIG_MOUSE_BUTTON_WHEEL_DOWN))
     return false;
@@ -270,7 +290,7 @@ class TerminalApp final : public wxApp {
     group->compact = compact;
     group->status->Show(!compact);
     if (group->caption.compact) group->caption.compact(compact);
-    group->frame->GetMenuBar()->Check(compact_mode, compact);
+    if (auto *menu = group->frame->GetMenuBar()) menu->Check(compact_mode, compact);
     group->frame->Layout();
   }
 
@@ -284,13 +304,15 @@ class TerminalApp final : public wxApp {
     }
     auto *window = group->frame;
     show_activity(tab);
-    auto *menu = window->GetMenuBar();
     const bool live = tab->terminal && !tab->stopping;
-    for (int id : {move_terminal, int(wxID_COPY), int(wxID_PASTE)}) menu->Enable(id, live);
-    menu->Enable(next_tab, group->tabs.size() > 1);
-    menu->SetLabel(move_terminal, group->tabs.size() == 1 && !group->origin.expired() ?
-        _("Return to previous window\tF6") : _("Move to new window\tF6"));
-    if (is_remote(*tab)) menu->Enable(wxID_REFRESH, !tab->terminal && !tab->stopping);
+    if (auto *menu = window->GetMenuBar()) {
+      for (int id : {move_terminal, int(wxID_COPY), int(wxID_PASTE)}) menu->Enable(id, live);
+      menu->Enable(next_tab, group->tabs.size() > 1);
+      menu->SetLabel(move_terminal, move_label(group));
+      if (is_remote(*tab)) menu->Enable(wxID_REFRESH, !tab->terminal && !tab->stopping);
+    }
+    if (group->caption.transfer)
+      group->caption.transfer(live && (tab->terminal->show_files || tab->terminal->start_modem));
     window->Layout();
     if (!window->IsShown()) window->Show();
     if (live) tab->terminal->focus();
@@ -421,11 +443,66 @@ class TerminalApp final : public wxApp {
     select(group, tab);
   }
 
+  static wxString move_label(const GroupPtr &group) {
+    return group->tabs.size() == 1 && !group->origin.expired() ?
+        _("Return to previous window\tF6") : _("Move to new window\tF6");
+  }
+
+  void popup(const GroupPtr &group, const TabPtr &tab, int which) {
+    auto *host = tab->terminal.get();
+    const bool live = host && !tab->stopping;
+    wxMenu menu;
+    if (which == context_menu) {
+      if (!live) return;
+      menu.Append(wxID_COPY, _("&Copy\tCtrl+Shift+C"))->Enable(!host->can_copy || host->can_copy());
+      menu.Append(copy_link, _("Copy &Link"))->Enable(static_cast<bool>(host->copy_link));
+      menu.Append(wxID_PASTE, _("&Paste\tCtrl+Shift+V"));
+      menu.AppendSeparator();
+      menu.Append(send_break, _("Send &BREAK"))->Enable(host->can_break && host->can_break());
+    } else if (which == transfer_menu) {
+      if (!live || (!host->show_files && !host->start_modem)) return;
+      if (host->show_files) menu.Append(open_files, _("Open SFTP\tCtrl+Shift+F"));
+      if (host->start_modem) menu.Append(open_modem, _("Modem transfer...\tCtrl+Shift+M"));
+    } else {
+      menu.Append(new_tab, _("&New tab with this connection\tCtrl+Shift+T"));
+      menu.Append(next_tab, _("Next tab (Ctrl+Tab)"))->Enable(group->tabs.size() > 1);
+      menu.Append(move_terminal, move_label(group))->Enable(live);
+      menu.AppendCheckItem(compact_mode, _("&Compact mode\tF7"))->Check(group->compact);
+      menu.AppendSeparator();
+      menu.Append(wxID_ZOOM_IN, _("Zoom in"))->Enable(live);
+      menu.Append(wxID_ZOOM_OUT, _("Zoom out"))->Enable(live);
+      menu.Append(wxID_COPY, _("Copy\tCtrl+Shift+C"))->Enable(live && (!host->can_copy || host->can_copy()));
+      menu.Append(wxID_PASTE, _("Paste\tCtrl+Shift+V"))->Enable(live);
+      if (is_remote(*tab))
+        menu.Append(wxID_REFRESH, _("Reconnect\tCtrl+Shift+R"))->Enable(!host && !tab->stopping);
+      menu.AppendSeparator();
+      menu.Append(wxID_ABOUT, _("About elder-terms"));
+      menu.Append(wxID_CLOSE, _("Close tab\tCtrl+Shift+W"));
+    }
+    const int choice = group->frame->GetPopupMenuSelectionFromUser(menu);
+    // A remote session may have ended while the popup ran its nested loop.
+    if (group->retired || group->closing || group->selected != tab || tab->stopping) return;
+    if (tab->terminal) tab->terminal->focus();
+    if (choice != wxID_NONE) {
+      wxCommandEvent selected(wxEVT_MENU, choice);
+      command(group, selected);
+    }
+  }
+
   void command(const GroupPtr &group, wxCommandEvent &event) {
     if (group->closing || group->retired) return;
     const auto tab = group->selected;
     if (!tab) return;
     const auto id = event.GetId();
+    if (id == context_menu || id == application_menu || id == transfer_menu) {
+      popup(group, tab, id);
+      return;
+    }
+    if (id == wxID_ABOUT) {
+      wxMessageBox(_("A terminal application inspired by personal computing in the 1990s."),
+                   _("About elder-terms"), wxOK | wxICON_INFORMATION, group->frame);
+      return;
+    }
     if (id == compact_mode) { set_compact(group, !group->compact); return; }
     if (id == next_tab) {
       const auto position = std::find(group->tabs.begin(), group->tabs.end(), tab);
@@ -443,6 +520,12 @@ class TerminalApp final : public wxApp {
       case open_modem: modem_transfer(tab); break;
       case open_files:
         if (tab->terminal->show_files) tab->terminal->show_files();
+        break;
+      case copy_link:
+        if (tab->terminal->copy_link) tab->terminal->copy_link();
+        break;
+      case send_break:
+        if (tab->terminal->send_break) tab->terminal->send_break();
         break;
       case wxID_COPY: tab->terminal->copy(); break;
       case wxID_PASTE: tab->terminal->paste(); break;
@@ -486,6 +569,18 @@ class TerminalApp final : public wxApp {
     group->strip->Hide();
     window->GetSizer()->Add(group->strip, 0, wxEXPAND);
     create_status(group);
+#ifdef __WXGTK__
+    // Keep window shortcuts available to native inputs and disconnected tabs
+    // that have no boxrig key router.
+    const wxAcceleratorEntry shortcuts[] = {
+        {wxACCEL_NORMAL, WXK_F6, move_terminal},
+        {wxACCEL_NORMAL, WXK_F7, compact_mode},
+        {wxACCEL_CTRL | wxACCEL_SHIFT, 'W', wxID_CLOSE},
+        {wxACCEL_CTRL | wxACCEL_SHIFT, 'T', new_tab},
+        {wxACCEL_CTRL | wxACCEL_SHIFT, 'R', wxID_REFRESH},
+    };
+    window->SetAcceleratorTable(wxAcceleratorTable(std::size(shortcuts) - !remote, shortcuts));
+#else
     auto *menu = new wxMenu();
     menu->Append(new_tab, _("New tab with this connection\tCtrl+Shift+T"));
     // GTK does not accept Tab as a menu accelerator. The focused terminal
@@ -512,6 +607,7 @@ class TerminalApp final : public wxApp {
     auto *bar = new wxMenuBar();
     bar->Append(menu, _("Terminal"));
     window->SetMenuBar(bar);
+#endif
     window->Bind(wxEVT_MENU, [this, group](wxCommandEvent &event) { command(group, event); });
     window->Bind(wxEVT_CLOSE_WINDOW, [this, group](wxCloseEvent &) {
       if (group->closing || group->retired) return;

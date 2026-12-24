@@ -67,6 +67,14 @@ struct TerminalHost {
   std::function<void()> cancel_modem;
   /** Applies one visual font step after native input processing returns. */
   std::function<void(bool increase)> zoom;
+  /** Whether the current selection can be copied. */
+  std::function<bool()> can_copy;
+  /** Copies the link under the pointer when the context menu was requested. */
+  std::function<void()> copy_link;
+  /** Checks transport support for a BREAK signal. */
+  std::function<bool()> can_break;
+  /** Requests one BREAK signal. */
+  std::function<void()> send_break;
   /** Explanation to display after a transport error, empty on a normal exit. */
   std::string disconnect_reason;
   virtual ~TerminalHost() = default;

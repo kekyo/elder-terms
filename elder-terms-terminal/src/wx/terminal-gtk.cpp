@@ -194,12 +194,29 @@ public:
           if (title_changed) title_changed(title);
         },
         .bell = [this] { if (signal) signal(TerminalSignal::bell); },
-        .mouse = [this](const boxrig_mouse_event *event, const boxrig_ui_hit_test_result *) {
+        .mouse = [this](const boxrig_mouse_event *event, const boxrig_ui_hit_test_result *hit) {
+          if (event->button == BOXRIG_MOUSE_BUTTON_RIGHT && event->action == BOXRIG_MOUSE_RELEASE) {
+            copy_link = {};
+            if (auto text = terminal_runtime_link_text(runtime, *hit)) {
+              copy_link = [text = std::move(*text)] {
+                gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), text.c_str(), -1);
+              };
+            }
+          }
           return route_terminal_pointer(*panel, *event) ? BOXRIG_INPUT_MOUSE_ROUTE_APPLICATION :
                                                         BOXRIG_INPUT_MOUSE_ROUTE_TERMINAL;
         },
         .transfer_runner = run_modem_session,
     });
+    can_copy = [this] {
+      boxrig_ui_selection selection{};
+      auto *view = boxrig_gtk3_terminal_widget_view(terminal_runtime_widget(runtime));
+      return boxrig_ui_view_get_selection(view, &selection) && !selection.stale &&
+          (selection.shape == BOXRIG_UI_SELECTION_RECTANGULAR ?
+           selection.row_count && selection.visual_column_count : selection.range_valid);
+    };
+    can_break = [this] { return terminal_runtime_can_send_break(runtime); };
+    send_break = [this] { terminal_runtime_send_break(runtime, {}); };
     zoom = [this](bool increase) {
       const auto status = terminal_runtime_visual_zoom(runtime,
           increase ? BOXRIG_FONT_ZOOM_INCREASE : BOXRIG_FONT_ZOOM_DECREASE, preserve_window);

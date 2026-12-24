@@ -11,8 +11,25 @@ class wxFrame;
 
 namespace elder_terms {
 
+/** Requests a menu from a title bar button after native dispatch. */
+enum class TerminalMenu {
+  /** Window, clipboard and tab operations. */
+  application,
+  /** File transfer operations supported by the current transport. */
+  transfer
+};
+
+/**
+ * Defers opening the requested menu to the owning wx frame.
+ * @param frame Frame receiving the command.
+ * @param menu Group of commands to present.
+ */
+void request_terminal_menu(wxFrame &frame, TerminalMenu menu);
+
 /** Optional enhancements to the window manager's standard title bar. */
 struct TerminalCaption {
+  /** Shows the file transfer button only for a capable terminal. */
+  std::function<void(bool)> transfer;
   /** Match the title bar height to the compact view. */
   std::function<void(bool)> compact;
   /** Announce a received data burst on the selected terminal. */

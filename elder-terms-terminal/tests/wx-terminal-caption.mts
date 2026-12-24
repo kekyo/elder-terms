@@ -26,9 +26,9 @@ const size = stride * 128;
 const heights: number[] = [];
 const tones = new Set<number>();
 for (let offset = 0; offset + size <= frames.length; offset += size) {
-  let row = 40;
+  let row = 24;
   while (row < 128 && frames[offset + row * stride] >= 64) ++row;
-  if (row === 40 || row === 128) continue;
+  if (row === 24 || row === 128) continue;
   heights.push(row);
   tones.add(frames.readUIntBE(offset + 16 * stride, 3));
 }
