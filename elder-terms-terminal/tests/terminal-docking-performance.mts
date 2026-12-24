@@ -16,20 +16,29 @@ interface Measurements {
   bulkMicroseconds: number[];
 }
 
-const binary = fileURLToPath(
+const wxBinary = process.env.ELDER_WX_TERMINAL;
+const binary =
+  wxBinary ??
+  fileURLToPath(
+    new URL(
+      '../../.build/elder-terms-terminal/elder-terms-terminal',
+      import.meta.url
+    )
+  );
+const script = fileURLToPath(
   new URL(
-    '../../.build/elder-terms-terminal/elder-terms-terminal',
+    wxBinary
+      ? './wx-terminal-performance.sh'
+      : './terminal-docking-performance.sh',
     import.meta.url
   )
-);
-const script = fileURLToPath(
-  new URL('./terminal-docking-performance.sh', import.meta.url)
 );
 const mode = process.argv[2] === '--local' ? 'local' : 'ssh';
 const directory = await mkdtemp(join(tmpdir(), 'elder-terms-dock-perf-'));
 const peer = join(directory, 'peer.sh');
 const peerJs = join(directory, 'peer.mjs');
 const metrics = join(directory, 'measurements.ndjson');
+const resume = join(directory, 'input-gap.json');
 const quote = (value: string): string => `'${value.split("'").join("'\\''")}'`;
 let fixture: Awaited<ReturnType<typeof startSshLatencyFixture>> | undefined;
 let failed = false;
@@ -60,10 +69,20 @@ const dsr = () => {
   if (!/^\\x1b\\[\\d+;\\d+R$/.test(response)) throw new Error('Invalid DSR: ' + JSON.stringify(response));
 };
 writeFileSync(${JSON.stringify(join(directory, 'ready'))}, String(process.pid));
+if (${Boolean(wxBinary)}) writeSync(1, '\\x1b]2;peer-' + process.pid + '\\x07');
 for (;;) {
   let command = '';
-  for (let byte = readByte(); byte !== 13 && byte !== 10; byte = readByte())
+  for (let byte = readByte(); byte !== 13 && byte !== 10; byte = readByte()) {
+    // No line editing: the raw peer timestamps both keys as they arrive.
+    if (command === '' && byte === 120) {
+      const start = process.hrtime.bigint();
+      if (readByte() !== 121) throw new Error('Unexpected input across detach');
+      const ms = Number(process.hrtime.bigint() - start) / 1000000;
+      writeFileSync(${JSON.stringify(resume)}, JSON.stringify({ pid: process.pid, ms }));
+      continue;
+    }
     command += String.fromCharCode(byte);
+  }
   if (!command.startsWith('bench-')) continue;
   const measure = (action) => {
     const start = process.hrtime.bigint();
@@ -128,7 +147,14 @@ for (;;) {
     };
     const baselineDsr = median(rows[0].dsrMicroseconds.slice(4));
     const baselineBulk = median(rows[0].bulkMicroseconds.slice(1));
+    const gap = JSON.parse(await readFile(resume, 'utf8')) as {
+      pid: number;
+      ms: number;
+    };
+    if (gap.pid !== rows[0].pid || !(gap.ms > 0))
+      throw new Error('The same shell must receive both keys around detach');
     console.log(`Same ${mode} shell PID:`, rows[0].pid);
+    console.log('Key-to-key interval around detach (ms):', gap.ms);
     console.log(
       '64 KiB samples disable terminal line wrapping. Warm-up samples are excluded.'
     );

@@ -110,12 +110,5 @@ merged() {
 }
 wait_until merged
 benchmark "$local_window" docked
-xdotool windowactivate --sync "$local_window" key ctrl+shift+u
-undocked() {
-  local candidate
-  candidate=$(window Remote || true)
-  [[ -n $candidate && $candidate != "$local_window" ]] &&
-    xdotool getwindowname "$candidate" >/dev/null 2>&1
-}
-wait_until undocked
-benchmark "$(window Remote)" undocked
+other=$("$(dirname "$0")/terminal-docking-input.sh" "$local_window" ctrl+shift+u "elder-terms .* Remote$")
+benchmark "$other" undocked
