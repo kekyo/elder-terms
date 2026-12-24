@@ -5,7 +5,6 @@
 
 #include <elder-terms/settings/nfs-settings.h>
 #include "validation-issues.h"
-#include <elder-terms/settings/general-settings.h>
 #include <algorithm>
 #include <charconv>
 #include <iconv.h>
@@ -178,7 +177,7 @@ NfsConnectionSettings nfs_connection_settings(const SettingsStore &store) {
     result.validation_errors.push_back("[nfs] " + entry.definition.key.name + " (" +
         (source == SettingValueSource::global ? "global" : "connection") + "): " + entry.validation_error);
   }
-  if (general_connection_kind(store) == ConnectionKind::nfs && result.address.empty())
+  if (setting_string_value_or_default(store, make_setting_key("general", "type"), "") == "nfs" && result.address.empty())
     add_validation_issue(result, {nfs_setting_key("address")}, "NFS server address is required");
   if (result.version != "4.0" && !result.discover_exports && result.export_path.empty() && result.known_exports.empty())
     add_validation_issue(result, {nfs_setting_key("discover_exports"), nfs_setting_key("export_path"), nfs_setting_key("known_exports")},

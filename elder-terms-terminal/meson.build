@@ -944,6 +944,8 @@ if wxgtk_dep.found()
       args: ['-a', files('tests/wx-ftp-launcher.sh'), wx_terminal], timeout: 40)
     test('wx-http-launcher', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-http-launcher.sh'), wx_terminal], timeout: 55)
+    test('wx-nfs-launcher', find_program('xvfb-run'),
+      args: ['-a', files('tests/wx-nfs-launcher.sh'), wx_terminal], timeout: 55)
     test('wx-smb-launcher', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-smb-launcher.sh'), wx_terminal], timeout: 55)
     if find_program('podman', required: false).found()

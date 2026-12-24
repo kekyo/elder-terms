@@ -6,6 +6,7 @@
 #include "connection-catalog.h"
 #include <elder-terms/settings/http-settings.h>
 #include <elder-terms/settings/smb-settings.h>
+#include <elder-terms/settings/nfs-settings.h>
 
 #include <algorithm>
 #include <memory>
@@ -133,7 +134,7 @@ static ConnectionSaveResult save_connection_profile(
   ConnectionSaveResult result;
   if (kind != "local" && kind != "ssh" && kind != "telnet" &&
       kind != "serial" && kind != "ftp" && kind != "http" &&
-      kind != "webdav" && kind != "smb") {
+      kind != "webdav" && kind != "smb" && kind != "nfs") {
     add_error(&result, "unsupported connection type");
     return result;
   }
@@ -228,6 +229,15 @@ static ConnectionSaveResult save_connection_profile(
         g_key_file_set_int64(file.get(), kind.c_str(), key.c_str(), *value);
       else if (const auto *value = std::get_if<bool>(&entry.value))
         g_key_file_set_boolean(file.get(), kind.c_str(), key.c_str(), *value);
+      else if (const auto *values =
+                   std::get_if<std::vector<std::string>>(&entry.value)) {
+        std::vector<const gchar *> strings;
+        strings.reserve(values->size() + 1);
+        for (const auto &value : *values) strings.push_back(value.c_str());
+        strings.push_back(nullptr);
+        g_key_file_set_string_list(file.get(), kind.c_str(), key.c_str(),
+                                   strings.data(), values->size());
+      }
       else {
         add_error(&result, "unsupported connection setting type: " + key);
         return result;
@@ -250,6 +260,13 @@ static ConnectionSaveResult save_connection_profile(
   }
   if (kind == "smb") {
     const auto connection = smb_connection_settings(store);
+    if (!connection.validation_errors.empty()) {
+      add_error(&result, connection.validation_errors.front());
+      return result;
+    }
+  }
+  if (kind == "nfs") {
+    const auto connection = nfs_connection_settings(store);
     if (!connection.validation_errors.empty()) {
       add_error(&result, connection.validation_errors.front());
       return result;

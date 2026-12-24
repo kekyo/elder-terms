@@ -14,6 +14,7 @@
 #include <elder-terms/settings/http-settings.h>
 #include <elder-terms/settings/webdav-settings.h>
 #include <elder-terms/settings/smb-settings.h>
+#include <elder-terms/settings/nfs-settings.h>
 #include <elder-terms/settings/serial-settings.h>
 #include <elder-terms/settings/ssh-settings.h>
 #include <elder-terms/settings/telnet-settings.h>
@@ -49,7 +50,7 @@ static std::string remote_kind(const std::filesystem::path &path) {
   const std::string value = kind.get();
   return value == "ssh" || value == "telnet" || value == "serial" ||
       value == "ftp" || value == "http" || value == "webdav" ||
-      value == "smb" ? value : "";
+      value == "smb" || value == "nfs" ? value : "";
 }
 
 static std::vector<SettingDefinition> kind_definitions(const std::string &kind) {
@@ -60,6 +61,7 @@ static std::vector<SettingDefinition> kind_definitions(const std::string &kind) 
   if (kind == "http") return http_connection_setting_definitions();
   if (kind == "webdav") return webdav_connection_setting_definitions();
   if (kind == "smb") return smb_connection_setting_definitions();
+  if (kind == "nfs") return nfs_connection_setting_definitions();
   return local_shell_connection_setting_definitions();
 }
 
@@ -161,6 +163,20 @@ class LocalLauncher final : public wxFrame {
       {smb_setting_key("require_encryption")},
       {smb_setting_key("connect_timeout_seconds")},
       {smb_setting_key("idle_timeout_seconds")}}};
+  std::array<Field, 18> nfs_fields{{
+      {nfs_setting_key("version")}, {nfs_setting_key("address")},
+      {nfs_setting_key("nfs_port")}, {nfs_setting_key("mount_port")},
+      {nfs_setting_key("require_reserved_port")},
+      {nfs_setting_key("export_path")}, {nfs_setting_key("known_exports")},
+      {nfs_setting_key("discover_exports")},
+      {nfs_setting_key("namespace_path")},
+      {nfs_setting_key("known_namespace_paths")},
+      {nfs_setting_key("discover_namespace")},
+      {nfs_setting_key("filename_encoding")},
+      {nfs_setting_key("local_directory")}, {nfs_setting_key("uid")},
+      {nfs_setting_key("gid")}, {nfs_setting_key("supplementary_gids")},
+      {nfs_setting_key("connect_timeout_seconds")},
+      {nfs_setting_key("request_timeout_seconds")}}};
   bool dirty = false;
   std::string selected_kind = "local";
 
@@ -172,6 +188,7 @@ class LocalLauncher final : public wxFrame {
     if (selected_kind == "http") return 6;
     if (selected_kind == "webdav") return 7;
     if (selected_kind == "smb") return 8;
+    if (selected_kind == "nfs") return 9;
     return 1;
   }
 
@@ -192,6 +209,8 @@ class LocalLauncher final : public wxFrame {
       for (auto &field : webdav_fields) fields.push_back(&field);
     else if (selected_kind == "smb")
       for (auto &field : smb_fields) fields.push_back(&field);
+    else if (selected_kind == "nfs")
+      for (auto &field : nfs_fields) fields.push_back(&field);
     return fields;
   }
 
@@ -227,6 +246,14 @@ class LocalLauncher final : public wxFrame {
       field.text->ChangeValue(wxString::Format("%lld", static_cast<long long>(*number)));
     else if (const auto *flag = std::get_if<bool>(&value))
       field.text->ChangeValue(*flag ? "true" : "false");
+    else if (const auto *values = std::get_if<std::vector<std::string>>(&value)) {
+      std::string lines;
+      for (const auto &item : *values) {
+        if (!lines.empty()) lines += '\n';
+        lines += item;
+      }
+      field.text->ChangeValue(wxString::FromUTF8(lines));
+    }
     else
       field.text->ChangeValue(wxString::FromUTF8(std::get<std::string>(value)));
     field.reset->Enable(setting_has_explicit_value(store, field.key));
@@ -237,7 +264,14 @@ class LocalLauncher final : public wxFrame {
     auto *sizer = page.GetSizer();
     sizer->Add(new wxStaticText(&page, wxID_ANY, label), 0, wxALL, gap);
     auto *line = new wxBoxSizer(wxHORIZONTAL);
-    field.text = new wxTextCtrl(&page, wxID_ANY);
+    const bool multiple = field.key.section == "nfs" &&
+        (field.key.name == "known_exports" ||
+         field.key.name == "known_namespace_paths" ||
+         field.key.name == "supplementary_gids");
+    field.text = new wxTextCtrl(&page, wxID_ANY, wxEmptyString,
+                                wxDefaultPosition, wxDefaultSize,
+                                multiple ? wxTE_MULTILINE : 0);
+    if (multiple) field.text->SetMinSize(wxSize(-1, FromDIP(56)));
     field.reset = new wxButton(&page, wxID_ANY, _("Inherit"));
     line->Add(field.text, 1, wxALIGN_CENTER_VERTICAL);
     line->Add(field.reset, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
@@ -285,7 +319,8 @@ class LocalLauncher final : public wxFrame {
                             selected_kind == "ftp" ? 4 :
                             selected_kind == "http" ? 5 :
                             selected_kind == "webdav" ? 6 :
-                            selected_kind == "smb" ? 7 : 0;
+                            selected_kind == "smb" ? 7 :
+                            selected_kind == "nfs" ? 8 : 0;
     connection_kind->SetSelection(kind_index);
     connection_kind->Enable(index == wxNOT_FOUND);
     pages->SetSelection(kind_page());
@@ -362,6 +397,17 @@ class LocalLauncher final : public wxFrame {
         if (text == "true" || text == "false")
           accepted = set_explicit_setting_value(candidate, field->key,
                                                 text == "true");
+      } else if (std::holds_alternative<std::vector<std::string>>(previous)) {
+        std::vector<std::string> values;
+        for (std::size_t start = 0; start < text.size();) {
+          const auto end = text.find('\n', start);
+          auto value = text.substr(start, end == std::string::npos ? end : end - start);
+          if (!value.empty() && value.back() == '\r') value.pop_back();
+          if (!value.empty()) values.push_back(std::move(value));
+          if (end == std::string::npos) break;
+          start = end + 1;
+        }
+        accepted = set_explicit_setting_value(candidate, field->key, values);
       } else {
         accepted = set_explicit_setting_value(candidate, field->key, text);
       }
@@ -443,6 +489,7 @@ public:
     auto *http = new wxScrolledWindow(pages);
     auto *webdav = new wxScrolledWindow(pages);
     auto *smb = new wxScrolledWindow(pages);
+    auto *nfs = new wxScrolledWindow(pages);
     auto *form = new wxBoxSizer(wxVERTICAL);
     const auto gap = FromDIP(8);
     form->Add(new wxStaticText(general, wxID_ANY, _("Connection name")), 0, wxALL, gap);
@@ -451,12 +498,12 @@ public:
     form->Add(new wxStaticText(general, wxID_ANY, _("Connection type")), 0, wxALL, gap);
     connection_kind = new wxChoice(general, wxID_ANY);
     for (const auto &label : {_("Local"), _("SSH"), _("Telnet"), _("Serial"),
-                              _("FTP/FTPS"), _("HTTP/HTTPS"), _("WebDAV"), _("SMB 2/3")})
+                          _("FTP/FTPS"), _("HTTP/HTTPS"), _("WebDAV"), _("SMB 2/3"), _("NFS")})
       connection_kind->Append(label);
     form->Add(connection_kind, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
     general->SetSizer(form);
     local->SetSizer(new wxBoxSizer(wxVERTICAL));
-    for (auto *page : {ssh, telnet, serial, ftp, http, webdav, smb}) {
+    for (auto *page : {ssh, telnet, serial, ftp, http, webdav, smb, nfs}) {
       page->SetSizer(new wxBoxSizer(wxVERTICAL));
       page->SetScrollRate(0, FromDIP(12));
     }
@@ -513,6 +560,23 @@ public:
         _("Connection timeout (seconds)"), _("Idle timeout (seconds)")};
     for (std::size_t i = 0; i < smb_fields.size(); ++i)
       add_field(*smb, smb_fields[i], smb_labels[i]);
+    const std::array<wxString, 18> nfs_labels{
+        _("NFS version (2, 3, 4.0)"), _("Server address"),
+        _("NFS port (0 for automatic)"), _("MOUNT port (0 for automatic)"),
+        _("Require reserved source port (true, false)"),
+        _("Initial export path (NFS 2/3)"),
+        _("Known export paths (one per line)"),
+        _("Discover exports (true, false)"),
+        _("Initial namespace path (NFS 4.0)"),
+        _("Known namespace paths (one per line)"),
+        _("Discover namespace (true, false)"),
+        _("Filename encoding"), _("Initial local directory"),
+        _("User ID (-1 for current user)"),
+        _("Group ID (-1 for current group)"),
+        _("Supplementary group IDs (one per line)"),
+        _("Connection timeout (seconds)"), _("Request timeout (seconds)")};
+    for (std::size_t i = 0; i < nfs_fields.size(); ++i)
+      add_field(*nfs, nfs_fields[i], nfs_labels[i]);
     ssh->FitInside();
     telnet->FitInside();
     serial->FitInside();
@@ -520,6 +584,7 @@ public:
     http->FitInside();
     webdav->FitInside();
     smb->FitInside();
+    nfs->FitInside();
     pages->AddPage(general, _("General"));
     pages->AddPage(local, _("Local"));
     pages->AddPage(ssh, _("SSH"));
@@ -529,6 +594,7 @@ public:
     pages->AddPage(http, _("HTTP/HTTPS"));
     pages->AddPage(webdav, _("WebDAV"));
     pages->AddPage(smb, _("SMB 2/3"));
+    pages->AddPage(nfs, _("NFS"));
     split->SetMinimumPaneSize(FromDIP(100));
     split->SplitVertically(list, pages, FromDIP(175));
     main->Add(split, 1, wxEXPAND | wxALL, gap);
@@ -604,7 +670,7 @@ public:
       selected_kind = selection == 1 ? "ssh" : selection == 2 ? "telnet" :
                       selection == 3 ? "serial" : selection == 4 ? "ftp" :
                       selection == 5 ? "http" : selection == 6 ? "webdav" :
-                      selection == 7 ? "smb" : "local";
+                      selection == 7 ? "smb" : selection == 8 ? "nfs" : "local";
       std::string reason;
       if (selected_kind == "local") store = create_local_shell_profile(inherited);
       else load_remote_store(&store, selected_kind,

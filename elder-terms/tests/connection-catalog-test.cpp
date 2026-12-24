@@ -8,6 +8,7 @@
 #include <elder-terms/settings/http-settings.h>
 #include <elder-terms/settings/webdav-settings.h>
 #include <elder-terms/settings/smb-settings.h>
+#include <elder-terms/settings/nfs-settings.h>
 
 #include <elder-terms/settings/local-session-settings.h>
 #include <elder-terms/settings/ssh-settings.h>
@@ -321,6 +322,38 @@ static void test_smb_profile_save_and_version_validation() {
   std::filesystem::remove_all(directory);
 }
 
+static void test_nfs_profile_save_and_export_validation() {
+  const auto directory = temporary_directory();
+  auto store = elder_terms::create_settings_store(
+      elder_terms::nfs_connection_setting_definitions());
+  expect(elder_terms::set_explicit_setting_value(
+             &store, elder_terms::nfs_setting_key("address"),
+             std::string("server.example")) &&
+             elder_terms::set_explicit_setting_value(
+                 &store, elder_terms::nfs_setting_key("discover_exports"), false),
+         "NFS fields should accept individually valid values");
+  expect(!elder_terms::save_remote_connection_profile(
+              directory, std::nullopt, "NFS", "nfs", store).saved,
+         "NFS without discovery or a configured export must not save");
+  expect(elder_terms::set_explicit_setting_value(
+             &store, elder_terms::nfs_setting_key("known_exports"),
+             std::vector<std::string>{"/data", "/研究"}) &&
+             elder_terms::set_explicit_setting_value(
+                 &store, elder_terms::nfs_setting_key("supplementary_gids"),
+                 std::vector<std::string>{"10", "20"}),
+         "NFS lists should accept valid paths and group IDs");
+  const auto saved = elder_terms::save_remote_connection_profile(
+      directory, std::nullopt, "NFS", "nfs", store);
+  expect(saved.saved, "NFS profile should save");
+  const auto contents = read_file(saved.path);
+  expect(contents.find("type=nfs") != std::string::npos &&
+             contents.find("discover_exports=false") != std::string::npos &&
+             contents.find("known_exports=/data;/研究;") != std::string::npos &&
+             contents.find("supplementary_gids=10;20;") != std::string::npos,
+         "NFS lists and discovery setting must persist");
+  std::filesystem::remove_all(directory);
+}
+
 int main() {
   test_save_local_preserves_unedited_values();
   test_rejects_collision_traversal_and_nonlocal();
@@ -333,4 +366,5 @@ int main() {
   test_http_and_webdav_profiles_preserve_existing_values();
   test_http_profile_rejects_page_outside_base_url();
   test_smb_profile_save_and_version_validation();
+  test_nfs_profile_save_and_export_validation();
 }
