@@ -8,6 +8,9 @@
 #include "../file-transfer/remote-file-client.h"
 #include <nfsc/libnfs.h>
 #include <nfsc/libnfs-raw.h>
+#ifdef _WIN32
+#include "../../../shared/src/connection-runtime/win32-network.h"
+#endif
 #include <functional>
 #include <span>
 #include <set>
@@ -16,6 +19,10 @@ namespace elder_terms {
 
 /** Owns one event-loop-only libnfs context and all outstanding callbacks. */
 struct NfsRpcSession {
+#ifdef _WIN32
+  /** Keeps Winsock active through libnfs context destruction. */
+  WinsockRuntime network;
+#endif
   /** High-level context, null for raw RPC sessions. */
   nfs_context *nfs = nullptr;
   /** RPC context; owned by nfs when nfs is nonnull. */

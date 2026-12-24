@@ -4,14 +4,25 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "nfs-rpc.h"
+#ifndef _WIN32
 #include <poll.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#endif
 #include <cerrno>
 #include <cstring>
 #include <string_view>
+#include <glib.h>
 
 namespace elder_terms {
+
+#ifdef _WIN32
+// libnfs 5.0.2 uses this errno value when its Windows compatibility layer
+// reports an expired server handle.
+static constexpr int nfs_stale_error = 116;
+#else
+static constexpr int nfs_stale_error = ESTALE;
+#endif
 
 static std::string readable_nfs_error(std::string_view message) {
   // Library diagnostics can embed original filename bytes. Only this display
@@ -130,12 +141,17 @@ static void check_nfs_source_port(const NfsRpcSession &session) {
   if (fd < 0) return; // The connect entry point has not created its socket yet.
   sockaddr_storage address{};
   socklen_t length = sizeof(address);
+#ifdef _WIN32
+  if (getsockname(static_cast<SOCKET>(fd), reinterpret_cast<sockaddr *>(&address), &length) != 0)
+    throw RemoteFileError("Cannot inspect NFS source port: " + std::to_string(WSAGetLastError()), true);
+#else
   if (getsockname(fd, reinterpret_cast<sockaddr *>(&address), &length) != 0)
     throw RemoteFileError("Cannot inspect NFS source port: " + std::string(std::strerror(errno)), true);
+#endif
   std::uint16_t port;
-  if (address.ss_family == AF_INET && length >= sizeof(sockaddr_in))
+  if (address.ss_family == AF_INET && static_cast<std::size_t>(length) >= sizeof(sockaddr_in))
     port = ntohs(reinterpret_cast<const sockaddr_in *>(&address)->sin_port);
-  else if (address.ss_family == AF_INET6 && length >= sizeof(sockaddr_in6))
+  else if (address.ss_family == AF_INET6 && static_cast<std::size_t>(length) >= sizeof(sockaddr_in6))
     port = ntohs(reinterpret_cast<const sockaddr_in6 *>(&address)->sin6_port);
   else throw RemoteFileError("Cannot inspect NFS source port: unsupported socket address", true);
   if (port == 0 || port >= IPPORT_RESERVED)
@@ -156,15 +172,21 @@ static cardio::promise<void> wait_nfs_async(const std::shared_ptr<NfsRpcSession>
       // libnfs may replace its socket while discovering RPC ports or mounting.
       // Check each socket before its next service call can send RPC requests.
       check_nfs_source_port(*session);
+      int events = 0;
+#ifdef _WIN32
+      const auto ready = co_await wait_win32_socket(static_cast<SOCKET>(fd),
+          wanted & (POLLIN | POLLOUT), waiting.source.get_cancellation());
+      events = ready & (POLLIN | POLLOUT | POLLERR | POLLHUP);
+#else
       auto interest = cardio::fd_event::none;
       if (wanted & POLLIN) interest |= cardio::fd_event::read;
       if (wanted & POLLOUT) interest |= cardio::fd_event::write;
       const auto ready = co_await cardio::from_fd(fd, interest, waiting.source.get_cancellation());
-      int events = 0;
       if ((ready & cardio::fd_event::read) != cardio::fd_event::none) events |= POLLIN;
       if ((ready & cardio::fd_event::write) != cardio::fd_event::none) events |= POLLOUT;
       if ((ready & cardio::fd_event::error) != cardio::fd_event::none) events |= POLLERR;
       if ((ready & cardio::fd_event::hangup) != cardio::fd_event::none) events |= POLLHUP;
+#endif
       const int status = session->nfs ? nfs_service(session->nfs, events) : rpc_service(session->rpc, events);
       if (status < 0) throw RemoteFileError(readable_nfs_error(rpc_get_error(session->rpc)), true);
     }
@@ -247,7 +269,7 @@ cardio::promise<void> connect_nfs_raw_async(std::shared_ptr<NfsRpcSession> sessi
 void check_nfs_result(const NfsRpcResult &result, const char *operation) {
   if (result.status >= 0) return;
   const int error = -result.status;
-  const bool lost = error == ECONNRESET || error == ENOTCONN || error == EPIPE || error == ETIMEDOUT || error == ESTALE;
+  const bool lost = error == ECONNRESET || error == ENOTCONN || error == EPIPE || error == ETIMEDOUT || error == nfs_stale_error;
   throw RemoteFileError(std::string("NFS ") + operation + ": " + readable_nfs_error(result.message), lost);
 }
 

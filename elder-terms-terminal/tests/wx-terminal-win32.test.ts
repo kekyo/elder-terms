@@ -69,6 +69,7 @@ it.runIf(directory)(
           'libsmb2.dll',
           'elder-terms-smb1-worker.exe',
           'libdsm.dll',
+          'libnfs.dll',
           'libtasn1-6.dll',
           'libwinpthread-1.dll',
           'libz-1.dll',

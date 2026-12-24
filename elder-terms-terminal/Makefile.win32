@@ -16,6 +16,7 @@ SETTINGS_DIR ?= $(abspath ../.build/win32-settings)
 SSH_TEST_SERVER ?= ../.build/elder-terms-terminal/ssh-channel-connection-test
 FTP_TEST_SERVER ?= ../.build/elder-terms-file-transfer/ftp-test-server
 SMB2_PREFIX ?= $(abspath ../.build/win32-smb2)
+NFS_PREFIX ?= $(abspath ../.build/win32-nfs)
 DSM_DEPS ?= $(GLIB_PREFIX)
 DSM_PREFIX ?= $(abspath ../.build/win32-dsm/libdsm/sdk)
 WORKER := $(BUILD_DIR)/elder-terms-smb1-worker.exe
@@ -51,6 +52,8 @@ OBJECTS += $(BUILD_DIR)/launcher/wx-local-launcher.o $(BUILD_DIR)/launcher/conne
 OBJECTS += $(BUILD_DIR)/ssh-settings.o $(BUILD_DIR)/telnet-settings.o $(BUILD_DIR)/telnet-channel.o $(BUILD_DIR)/telnet-protocol.o $(BUILD_DIR)/ssh-proxy-settings.o
 OBJECTS += $(BUILD_DIR)/serial-settings.o $(BUILD_DIR)/serial-device-match.o
 OBJECTS += $(BUILD_DIR)/nfs-settings.o
+OBJECTS += $(addprefix $(BUILD_DIR)/files/nfs/,nfs-client.o nfs-rpc.o nfs-name.o nfs-v2.o)
+LDLIBS += -L$(NFS_PREFIX)/lib -lnfs
 LDLIBS += -liconv
 APPLICATION := $(BUILD_DIR)/elder-terms-terminal-win32.exe
 
@@ -72,6 +75,7 @@ $(BUILD_DIR)/transfer/%.o: ../elder-terms-file-transfer/src/file-transfer/%.cpp 
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_DIR)/files/smb/%.o: CPPFLAGS += -D_WINDOWS -I$(SMB2_PREFIX)/include
+$(BUILD_DIR)/files/nfs/%.o: CPPFLAGS += -D_WINDOWS -I$(NFS_PREFIX)/include
 $(BUILD_DIR)/files/%.o: ../elder-terms-file-transfer/src/%.cpp Makefile.win32
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
@@ -113,6 +117,7 @@ stage: $(APPLICATION) $(WORKER)
 	cp $(GLIB_PREFIX)/bin/libxml2-16.dll $(BUILD_DIR)/
 	cp $(SMB2_PREFIX)/bin/libsmb2.dll $(BUILD_DIR)/
 	cp $(DSM_PREFIX)/bin/libdsm.dll $(DSM_DEPS)/bin/libtasn1-6.dll $(BUILD_DIR)/
+	cp $(NFS_PREFIX)/bin/libnfs.dll $(BUILD_DIR)/
 	cp $(RUNTIME_PREFIX)/bin/libwinpthread-1.dll $(RUNTIME_PREFIX)/bin/libz-1.dll $(BUILD_DIR)/
 	cp $(shell $(CXX) -print-file-name=libstdc++-6.dll) $(shell $(CXX) -print-file-name=libgcc_s_seh-1.dll) $(BUILD_DIR)/
 
@@ -192,3 +197,28 @@ $(WORKER): $(BUILD_DIR)/files/smb/smb1-worker.o
 
 test-smb1: stage
 	timeout 120 xvfb-run -a tests/wx-terminal-smb.sh "$(abspath $(APPLICATION))" 1
+
+# 5.0.2 exposes nfs_create_async. Newer releases change the public API.
+# Pass C diagnostics to GCC only, not to windres. The generated XDR stubs
+# assign unused buffer pointers. win32_compat.c copies strlen(src)+1 bytes
+# into an allocation of precisely that size, including the terminator.
+.PHONY: nfs-sdk test-nfs
+nfs-sdk:
+	mkdir -p $(NFS_PREFIX)
+	curl -fsSL https://github.com/sahlberg/libnfs/archive/refs/tags/libnfs-5.0.2.tar.gz -o $(NFS_PREFIX)/source.tar.gz
+	echo "637e56643b19da9fba98f06847788c4dad308b723156a64748041035dcdf9bd3  $(NFS_PREFIX)/source.tar.gz" | sha256sum -c -
+	tar -C $(NFS_PREFIX) -xzf $(NFS_PREFIX)/source.tar.gz
+	cmake -S $(NFS_PREFIX)/libnfs-libnfs-5.0.2 -B $(NFS_PREFIX)/build -G Ninja \
+	  -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
+	  -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres \
+	  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$(abspath $(NFS_PREFIX)) \
+	  -DBUILD_SHARED_LIBS=ON -DENABLE_TESTS=OFF -DENABLE_DOCUMENTATION=OFF \
+	  -DENABLE_UTILS=OFF -DENABLE_EXAMPLES=OFF -DC_ACCEPTS_WALL=OFF \
+	  '-DCMAKE_C_FLAGS=-include sys/stat.h -Wall -Werror -Wno-unused-but-set-variable -Wno-stringop-truncation'
+	cmake --build $(NFS_PREFIX)/build
+	cmake --install $(NFS_PREFIX)/build
+
+test-nfs: stage
+	set -e; for version in 2 3 4; do \
+		ELDER_NFS_WX_TERMINAL="$(abspath $(APPLICATION))" node ../elder-terms-file-transfer/tests/nfs/run-vm.mts --ui-window-only --ui-version=$$version; \
+	done

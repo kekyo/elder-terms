@@ -919,10 +919,14 @@ if wxgtk_dep.found()
       '../elder-terms-file-transfer/src/smb/smb-client.cpp',
       '../elder-terms-file-transfer/src/smb/smb-share-list.cpp',
       '../elder-terms-file-transfer/src/smb/smb1-client.cpp',
+      '../elder-terms-file-transfer/src/nfs/nfs-client.cpp',
+      '../elder-terms-file-transfer/src/nfs/nfs-rpc.cpp',
+      '../elder-terms-file-transfer/src/nfs/nfs-name.cpp',
+      '../elder-terms-file-transfer/src/nfs/nfs-v2.cpp',
       '../elder-terms-file-transfer/src/tls/certificate-policy.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-job.cpp'],
     dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep,
-                   file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep, libsmb2_dep])
+                   file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep, libsmb2_dep, nfs_dep])
   if get_option('build_tests') and find_program('xvfb-run', required: false).found()
     test('wx-terminal-profile', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-profile.sh'), wx_terminal], timeout: 30)
@@ -954,6 +958,15 @@ if wxgtk_dep.found()
           args: ['-a', files('tests/wx-terminal-smb.sh'), wx_terminal, version],
           depends: wx_smb1_worker, is_parallel: false, timeout: 120)
       endforeach
+      if find_program('qemu-system-x86_64', required: false).found() and import('fs').exists('/dev/kvm')
+        foreach version : ['2', '3', '4']
+          test('wx-nfs' + version, find_program('node'),
+            args: [files('../elder-terms-file-transfer/tests/nfs/run-vm.mts'),
+                   '--ui-window-only', '--ui-version=' + version],
+            env: ['ELDER_NFS_WX_TERMINAL=' + wx_terminal.full_path()],
+            depends: wx_terminal, is_parallel: false, timeout: 300)
+        endforeach
+      endif
     endif
     foreach scenario : [['http', 'download'], ['http', 'cancel'], ['https', 'approve'],
                         ['https', 'cancel'], ['https', 'reject'], ['webdav', 'roundtrip'],

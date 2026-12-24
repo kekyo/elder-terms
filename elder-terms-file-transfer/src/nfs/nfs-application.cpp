@@ -4,7 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "nfs-application.h"
-#include "nfs-client.h"
+#include "nfs-options.h"
 #include "nfs-ssh-proxy.h"
 #include "../file-transfer/file-transfer-window.h"
 #include "../file-transfer/file-transfer-paths.h"
@@ -55,25 +55,7 @@ static cardio::promise<void> start_application_async(NfsApplication *state) {
   std::string failure;
   const auto cancellation = state->stopping.get_cancellation();
   try {
-    if (!state->connection.validation_errors.empty()) throw std::invalid_argument(state->connection.validation_errors.front());
-    NfsClientOpenOptions options;
-    options.address = state->connection.address;
-    options.version = state->connection.version == "4.0" ? 4 : state->connection.version == "2" ? 2 : 3;
-    options.nfs_port = static_cast<int>(state->connection.nfs_port);
-    options.mount_port = static_cast<int>(state->connection.mount_port);
-    options.require_reserved_port = state->connection.require_reserved_port;
-    options.filename_encoding = state->connection.filename_encoding;
-    options.known_exports = state->connection.known_exports;
-    if (!state->connection.export_path.empty()) options.known_exports.push_back(state->connection.export_path);
-    options.discover_exports = state->connection.discover_exports;
-    options.known_namespace_paths = state->connection.known_namespace_paths;
-    if (!state->connection.namespace_path.empty()) options.known_namespace_paths.push_back(state->connection.namespace_path);
-    options.discover_namespace = state->connection.discover_namespace;
-    options.uid = state->connection.uid;
-    options.gid = state->connection.gid;
-    options.supplementary_gids = state->connection.supplementary_gids;
-    options.connect_timeout_ms = static_cast<int>(state->connection.connect_timeout_seconds * 1000);
-    options.request_timeout_ms = static_cast<int>(state->connection.request_timeout_seconds * 1000);
+    auto options = nfs_open_options(state->connection);
     TerminalSessionCallbacks callbacks{};
     callbacks.ssh_prompt = [state](const SshUserPrompt &prompt, cardio::cancellation signal) {
       return prompt_file_transfer_ssh_async(state->window, prompt, signal);

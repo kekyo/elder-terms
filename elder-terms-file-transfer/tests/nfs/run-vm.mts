@@ -16,7 +16,11 @@ import { withSshGateway } from '../../../shared/tests/ssh-proxy-test-helper.mjs'
 const directory = fileURLToPath(new URL('.', import.meta.url));
 const root = resolve(directory, '../../..');
 const vmDirectory = resolve(root, '.build/nfs-vm');
-const evidence = resolve(root, '.build/nfs-evidence');
+const wxTerminal = process.env.ELDER_NFS_WX_TERMINAL;
+const evidence = resolve(
+  root,
+  wxTerminal ? '.build/nfs-wx-evidence' : '.build/nfs-evidence'
+);
 const driver =
   process.env.ELDER_NFS_PROBE ?? resolve(root, '.build/nfs/nfs-probe');
 const clientDriver = resolve(dirname(driver), 'nfs-client-test');
@@ -190,6 +194,32 @@ if (!process.argv.includes('--isolated')) {
         );
       }
       await writeFile(resolve(evidence, `server-v${version}.txt`), state);
+      if (uiOnly && wxTerminal) {
+        const output = await run(
+          'xvfb-run',
+          [
+            '-a',
+            resolve(root, 'elder-terms-terminal/tests/wx-terminal-nfs.sh'),
+            wxTerminal,
+            String(version),
+            resolve(vmDirectory, 'id_ed25519'),
+            `http://127.0.0.1:${controlAddress.port}`,
+          ],
+          120000
+        );
+        process.stdout.write(output);
+        assert.deepEqual(
+          [
+            ...new Set(
+              observer.calls
+                .filter((call) => call.program === 100003)
+                .map((call) => call.version)
+            ),
+          ],
+          [version]
+        );
+        continue;
+      }
       if (uiOnly) {
         const output = await run(
           process.execPath,

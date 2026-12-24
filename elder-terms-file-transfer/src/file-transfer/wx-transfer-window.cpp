@@ -159,7 +159,8 @@ class WxTransferWindow final : public wxFrame {
     bool committed = false;
     bool reconnect = false;
     try {
-      if (!client) {
+      const bool opening = !client;
+      if (opening) {
         auto connecting = open(stop);
         client = co_await connecting;
         if (!client) throw std::runtime_error("File service unavailable");
@@ -167,7 +168,9 @@ class WxTransferWindow final : public wxFrame {
       if (action == Action::refresh) {
         if (!identity) identity = co_await client->resolve_input_path_async(
             remote.address->GetValue().utf8_string(), stop);
-        const auto previous = snapshot.canonical_path;
+        // Identities belong to one connection. Reopening the same export can
+        // produce a different identity even when the path has not changed.
+        const auto previous = opening ? std::string() : snapshot.canonical_path;
         co_await load(*identity, !previous.empty(), stop);
         if (!previous.empty() && previous != snapshot.canonical_path)
           SetTitle(remote.address->GetValue() + " - " + service);

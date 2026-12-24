@@ -20,8 +20,16 @@
 #include <cstring>
 #include <map>
 #include <utility>
+#include <glib.h>
 
 namespace elder_terms {
+
+#ifdef _WIN32
+// libnfs 5.0.2 documents O_NOFOLLOW and uses this value in its Windows build.
+static constexpr int nfs_no_follow = 00400000;
+#else
+static constexpr int nfs_no_follow = O_NOFOLLOW;
+#endif
 
 static std::atomic<std::uint64_t> next_generation{1};
 
@@ -144,23 +152,40 @@ struct NfsResolveCancellation {
 
 static cardio::promise<std::vector<std::string>> resolve_addresses_async(
     const std::string &host, int timeout_ms, cardio::cancellation cancellation) {
+#ifndef _WIN32
   auto resolver = std::shared_ptr<GResolver>(g_resolver_get_default(), g_object_unref);
+#endif
   NfsResolveCancellation deadline{cardio::cancellations::timeout(timeout_ms)};
   NfsResolveCancellation stopped{cardio::cancellations::any(cancellation, deadline.source.get_cancellation())};
+#ifndef _WIN32
   auto lookup = cardio::gio::submit<GList *>(
       [&](GCancellable *stop, GAsyncReadyCallback callback, gpointer data) {
         g_resolver_lookup_by_name_async(resolver.get(), host.c_str(), stop, callback, data);
       }, [](GObject *source, GAsyncResult *result, GError **error) {
         return g_resolver_lookup_by_name_finish(G_RESOLVER(source), result, error);
       }, stopped.source.get_cancellation());
+#endif
   std::vector<std::string> result;
   try {
+#ifdef _WIN32
+    WinsockRuntime network;
+    auto addresses = std::move(co_await resolve_win32_endpoints(host, 0, stopped.source.get_cancellation()));
+    for (auto *address = addresses.get(); address; address = address->ai_next) {
+      if (address->ai_family != AF_INET && address->ai_family != AF_INET6) continue;
+      char numeric[NI_MAXHOST]{};
+      if (getnameinfo(address->ai_addr, static_cast<socklen_t>(address->ai_addrlen),
+                      numeric, sizeof(numeric), nullptr, 0, NI_NUMERICHOST) != 0)
+        throw RemoteFileError("Cannot format NFS server address", true);
+      result.emplace_back(numeric);
+    }
+#else
     auto addresses = std::unique_ptr<GList, decltype(&g_resolver_free_addresses)>(co_await lookup, g_resolver_free_addresses);
     for (auto *node = addresses.get(); node; node = node->next) {
       auto *text = g_inet_address_to_string(G_INET_ADDRESS(node->data));
       result.emplace_back(text);
       g_free(text);
     }
+#endif
   } catch (...) {
     cancellation.throw_if_cancellation_requested();
     if (deadline.source.get_cancellation().is_cancellation_requested())
@@ -195,7 +220,11 @@ static cardio::promise<std::optional<nfs_stat_64>> stat_native(
 static RemoteFileType file_type(std::uint64_t mode) {
   if (S_ISREG(mode)) return RemoteFileType::regular;
   if (S_ISDIR(mode)) return RemoteFileType::directory;
+#ifdef _WIN32
+  if ((mode & 0170000) == 0120000) return RemoteFileType::symbolic_link;
+#else
   if (S_ISLNK(mode)) return RemoteFileType::symbolic_link;
+#endif
   return RemoteFileType::other;
 }
 
@@ -268,7 +297,7 @@ struct NfsWriter final : RemoteFileWriter {
     attempted = true;
     const auto result = co_await execute_nfs_async(session, [&](auto cb, auto data) {
       creation = RemoteFileCreationState::unknown;
-      const int status = nfs_create_async(session->nfs, path.c_str(), O_EXCL | O_WRONLY | O_NOFOLLOW,
+      const int status = nfs_create_async(session->nfs, path.c_str(), O_EXCL | O_WRONLY | nfs_no_follow,
           permissions & 0777, cb, data);
       if (status < 0) creation = RemoteFileCreationState::not_created;
       return status;
@@ -724,7 +753,7 @@ struct NfsServer final : RemoteFileClient {
     reader->session = session;
     reader->chunk_limit = exports.at(target.root).limits->read;
     check_nfs_result(co_await execute_nfs_async(session, [&](auto cb, auto data) {
-      return nfs_open_async(session->nfs, target.native.c_str(), O_RDONLY | O_NOFOLLOW, cb, data);
+      return nfs_open_async(session->nfs, target.native.c_str(), O_RDONLY | nfs_no_follow, cb, data);
     }, [&](int, void *data) {
       reader->handle = static_cast<nfsfh *>(data);
       session->handles.insert(reader->handle);
