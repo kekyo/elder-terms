@@ -121,9 +121,104 @@ static void add_error(ConnectionSaveResult *result,
   result->warnings.push_back("Warning: " + message);
 }
 
+static bool set_entry_value(GKeyFile *file, const SettingEntry &entry) {
+  const auto &section = entry.definition.key.section;
+  const auto &key = entry.definition.key.name;
+  if (const auto *value = std::get_if<std::string>(&entry.value))
+    g_key_file_set_string(file, section.c_str(), key.c_str(), value->c_str());
+  else if (const auto *value = std::get_if<gint64>(&entry.value))
+    g_key_file_set_int64(file, section.c_str(), key.c_str(), *value);
+  else if (const auto *value = std::get_if<gdouble>(&entry.value))
+    g_key_file_set_double(file, section.c_str(), key.c_str(), *value);
+  else if (const auto *value = std::get_if<bool>(&entry.value))
+    g_key_file_set_boolean(file, section.c_str(), key.c_str(), *value);
+  else if (const auto *values = std::get_if<std::vector<std::string>>(&entry.value)) {
+    std::vector<const gchar *> strings;
+    strings.reserve(values->size() + 1);
+    for (const auto &value : *values) strings.push_back(value.c_str());
+    strings.push_back(nullptr);
+    g_key_file_set_string_list(file, section.c_str(), key.c_str(),
+                               strings.data(), values->size());
+  } else return false;
+  return true;
+}
+
 static bool has_parent_component(const std::filesystem::path &path) {
   return std::find(path.begin(), path.end(), std::filesystem::path("..")) !=
          path.end();
+}
+
+static bool update_connection_rules(GKeyFile *file, const SettingsStore &store,
+                                    ConnectionSaveResult *result) {
+  if (!store.macro_rules_dirty && !store.hyperlink_settings_dirty) return true;
+  SettingsStore previous;
+  std::vector<std::string> warnings;
+  load_connection_rules_from_key_file(&previous, file, &warnings);
+  SettingsStore changed;
+  if (store.macro_rules_dirty) {
+    for (const auto &old_rule : previous.macro_rules) {
+      const auto found = std::find_if(store.macro_rules.begin(), store.macro_rules.end(),
+          [&old_rule](const MacroRule &rule) { return rule.id == old_rule.id; });
+      if (found == store.macro_rules.end())
+        g_key_file_remove_group(file, ("macro." + old_rule.id).c_str(), nullptr);
+    }
+    for (const auto &rule : store.macro_rules) {
+      std::string reason;
+      if (!macro_rule_is_valid(rule, &reason)) {
+        add_error(result, "invalid macro " + rule.id + ": " + reason);
+        return false;
+      }
+      const auto old = std::find_if(previous.macro_rules.begin(), previous.macro_rules.end(),
+          [&rule](const MacroRule &candidate) { return candidate.id == rule.id; });
+      if (old != previous.macro_rules.end() && *old == rule) continue;
+      const auto group = "macro." + rule.id;
+      if (old == previous.macro_rules.end() && g_key_file_has_group(file, group.c_str())) {
+        add_error(result, "macro identifier already exists: " + rule.id);
+        return false;
+      }
+      for (const auto *key : {"regex", "send", "command", "arguments"})
+        g_key_file_remove_key(file, group.c_str(), key, nullptr);
+      changed.macro_rules.push_back(rule);
+    }
+    write_macro_rules_to_key_file(file, changed);
+  }
+  if (store.hyperlink_settings_dirty) {
+    for (const auto &old_rule : previous.hyperlink_rules) {
+      const auto found = std::find_if(store.hyperlink_rules.begin(),
+          store.hyperlink_rules.end(), [&old_rule](const HyperlinkActionRule &rule) {
+            return rule.id == old_rule.id;
+          });
+      if (found == store.hyperlink_rules.end())
+        g_key_file_remove_group(file, ("hyperlink." + old_rule.id).c_str(), nullptr);
+    }
+    if (!store.hyperlink_settings_configured)
+      g_key_file_remove_group(file, "hyperlink", nullptr);
+    for (const auto &rule : store.hyperlink_rules) {
+      std::string reason;
+      if (!hyperlink_action_rule_is_valid(rule, &reason)) {
+        add_error(result, "invalid hyperlink " + rule.id + ": " + reason);
+        return false;
+      }
+      const auto old = std::find_if(previous.hyperlink_rules.begin(),
+          previous.hyperlink_rules.end(), [&rule](const HyperlinkActionRule &candidate) {
+            return candidate.id == rule.id;
+          });
+      if (old != previous.hyperlink_rules.end() && *old == rule) continue;
+      const auto group = "hyperlink." + rule.id;
+      if (old == previous.hyperlink_rules.end() && g_key_file_has_group(file, group.c_str())) {
+        add_error(result, "hyperlink identifier already exists: " + rule.id);
+        return false;
+      }
+      for (const auto *key : {"source", "regex", "command", "arguments",
+                              "whole_token", "path_validation", "path"})
+        g_key_file_remove_key(file, group.c_str(), key, nullptr);
+      changed.hyperlink_rules.push_back(rule);
+    }
+    changed.hyperlink_actions_enabled = store.hyperlink_actions_enabled;
+    changed.hyperlink_settings_configured = store.hyperlink_settings_configured;
+    write_hyperlink_rules_to_key_file(file, changed);
+  }
+  return true;
 }
 
 static ConnectionSaveResult save_connection_profile(
@@ -228,24 +323,7 @@ static ConnectionSaveResult save_connection_profile(
     }
     if (original_path && !entry.dirty) continue;
     if (entry.loaded) {
-      if (const auto *value = std::get_if<std::string>(&entry.value))
-        g_key_file_set_string(file.get(), section.c_str(), key.c_str(), value->c_str());
-      else if (const auto *value = std::get_if<gint64>(&entry.value))
-        g_key_file_set_int64(file.get(), section.c_str(), key.c_str(), *value);
-      else if (const auto *value = std::get_if<gdouble>(&entry.value))
-        g_key_file_set_double(file.get(), section.c_str(), key.c_str(), *value);
-      else if (const auto *value = std::get_if<bool>(&entry.value))
-        g_key_file_set_boolean(file.get(), section.c_str(), key.c_str(), *value);
-      else if (const auto *values =
-                   std::get_if<std::vector<std::string>>(&entry.value)) {
-        std::vector<const gchar *> strings;
-        strings.reserve(values->size() + 1);
-        for (const auto &value : *values) strings.push_back(value.c_str());
-        strings.push_back(nullptr);
-        g_key_file_set_string_list(file.get(), section.c_str(), key.c_str(),
-                                   strings.data(), values->size());
-      }
-      else {
+      if (!set_entry_value(file.get(), entry)) {
         add_error(&result, "unsupported connection setting type: " + key);
         return result;
       }
@@ -293,6 +371,7 @@ static ConnectionSaveResult save_connection_profile(
     auto id = std::unique_ptr<gchar, decltype(&g_free)>(g_uuid_string_random(), g_free);
     g_key_file_set_string(file.get(), "general", "connection_id", id.get());
   }
+  if (!update_connection_rules(file.get(), store, &result)) return result;
 
   const auto filename = utf8_from_path(target);
   gsize length = 0;
@@ -340,6 +419,70 @@ ConnectionSaveResult save_remote_connection_profile(
     return result;
   }
   return save_connection_profile(directory, original_path, name, kind, store);
+}
+
+ConnectionSaveResult save_global_settings_profile(
+    const std::filesystem::path &path, const SettingsStore &store) {
+  ConnectionSaveResult result;
+  std::error_code path_error;
+  if (path.empty() || std::filesystem::is_symlink(path, path_error) || path_error) {
+    add_error(&result, "invalid global settings path");
+    return result;
+  }
+  std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> file(
+      g_key_file_new(), g_key_file_unref);
+  GError *error = nullptr;
+  const auto filename = utf8_from_path(path);
+  const auto flags = static_cast<GKeyFileFlags>(
+      G_KEY_FILE_KEEP_COMMENTS | G_KEY_FILE_KEEP_TRANSLATIONS);
+  if (!g_key_file_load_from_file(file.get(), filename.c_str(), flags, &error)) {
+    const bool missing = g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_NOENT);
+    if (!missing) {
+      add_error(&result, "failed to load global settings: " +
+          std::string(error && error->message ? error->message : "unknown error"));
+      g_clear_error(&error);
+      return result;
+    }
+    g_clear_error(&error);
+  }
+  for (const auto &entry : store.entries) {
+    if (!entry.dirty) continue;
+    const auto &key = entry.definition.key;
+    if (!entry.validation_error.empty() || entry.invalid_raw_value) {
+      add_error(&result, "invalid global setting: [" + key.section + "] " + key.name);
+      return result;
+    }
+    if (entry.loaded && !set_entry_value(file.get(), entry)) {
+      add_error(&result, "unsupported global setting type: " + key.name);
+      return result;
+    }
+    if (!entry.loaded)
+      g_key_file_remove_key(file.get(), key.section.c_str(), key.name.c_str(), nullptr);
+  }
+  gsize length = 0;
+  auto data = std::unique_ptr<gchar, decltype(&g_free)>(
+      g_key_file_to_data(file.get(), &length, &error), g_free);
+  if (error || !data) {
+    add_error(&result, "failed to serialize global settings");
+    g_clear_error(&error);
+    return result;
+  }
+  std::filesystem::create_directories(path.parent_path(), path_error);
+  if (path_error) {
+    add_error(&result, "failed to create settings directory: " + path_error.message());
+    return result;
+  }
+  if (!g_file_set_contents_full(filename.c_str(), data.get(),
+                                static_cast<gssize>(length),
+                                G_FILE_SET_CONTENTS_CONSISTENT, 0600, &error)) {
+    add_error(&result, "failed to save global settings: " +
+        std::string(error && error->message ? error->message : "unknown error"));
+    g_clear_error(&error);
+    return result;
+  }
+  result.saved = true;
+  result.path = path;
+  return result;
 }
 
 } // namespace elder_terms

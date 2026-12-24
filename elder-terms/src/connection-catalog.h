@@ -101,4 +101,8 @@ ConnectionSaveResult save_remote_connection_profile(
     const std::string &name, const std::string &kind,
     const SettingsStore &store);
 
+/** Saves edited application defaults while retaining unknown INI keys. */
+ConnectionSaveResult save_global_settings_profile(
+    const std::filesystem::path &path, const SettingsStore &store);
+
 } // namespace elder_terms

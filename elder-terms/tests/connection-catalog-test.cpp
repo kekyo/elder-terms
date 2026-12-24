@@ -13,12 +13,16 @@
 #include <elder-terms/settings/local-session-settings.h>
 #include <elder-terms/settings/ssh-settings.h>
 #include <elder-terms/settings/serial-settings.h>
+#include <elder-terms/settings/terminal-settings.h>
 
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <glib.h>
 
@@ -199,6 +203,84 @@ static void test_shared_connection_settings_are_saved_and_inherited() {
   expect(saved.saved && contents.find("width=") == std::string::npos &&
              contents.find("custom=keep") != std::string::npos,
          "clearing terminal width should remove only its override");
+  std::filesystem::remove_all(directory);
+}
+
+static void test_connection_macro_and_link_rules_are_saved() {
+  const auto directory = temporary_directory();
+  auto store = elder_terms::create_settings_store(
+      elder_terms::local_shell_connection_setting_definitions());
+  const elder_terms::MacroRule macro{
+      .id = "reply", .pattern = "^hello$",
+      .action = elder_terms::MacroSendAction{"world"}};
+  const elder_terms::HyperlinkActionRule link{
+      .id = "example", .recognition_source = elder_terms::HyperlinkRecognitionSource::terminal_text,
+      .pattern = "^example$", .command = "xdg-open", .arguments = {"${0}"}};
+  elder_terms::set_macro_rules(&store, {macro});
+  elder_terms::set_hyperlink_actions(&store, true, {link});
+  const auto saved = elder_terms::save_local_connection_profile(
+      directory, std::nullopt, "Rules", store);
+  expect(saved.saved, "connection rules should save");
+  const auto contents = read_file(saved.path);
+  expect(contents.find("[macro.reply]") != std::string::npos &&
+             contents.find("send=world") != std::string::npos &&
+             contents.find("[hyperlink.example]") != std::string::npos &&
+             contents.find("command=xdg-open") != std::string::npos,
+         "macro and hyperlink rules should be serialized");
+  auto file = std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)>(
+      g_key_file_new(), g_key_file_unref);
+  expect(g_key_file_load_from_file(file.get(), saved.path.string().c_str(),
+                                   G_KEY_FILE_NONE, nullptr),
+         "saved rule profile should load");
+  auto restored = elder_terms::create_settings_store(
+      elder_terms::local_shell_connection_setting_definitions());
+  std::vector<std::string> warnings;
+  elder_terms::load_connection_rules_from_key_file(&restored, file.get(), &warnings);
+  expect(warnings.empty() && restored.macro_rules == std::vector{macro} &&
+             restored.hyperlink_rules == std::vector{link},
+         "rules should round-trip without losing details");
+  write_file(saved.path, "# Retain rule comment\n[general]\ntype=local\n"
+                         "[local]\n[macro.reply]\nregex=^hello$\nsend=world\n"
+                         "custom_macro=keep\n[hyperlink]\nenabled=true\n"
+                         "[hyperlink.example]\nsource=terminal-text\nregex=^example$\n"
+                         "command=xdg-open\narguments=${0};\nwhole_token=false\n"
+                         "custom_link=keep\n");
+  auto amended = restored;
+  elder_terms::set_macro_rules(&amended, {macro, {
+      .id = "second", .pattern = "^second$",
+      .action = elder_terms::MacroSendAction{"done"}}});
+  elder_terms::set_hyperlink_actions(&amended, true, {link, {
+      .id = "second", .recognition_source = elder_terms::HyperlinkRecognitionSource::terminal_text,
+      .pattern = "^second$", .command = "xdg-open", .arguments = {"${0}"}}});
+  const auto updated = elder_terms::save_local_connection_profile(
+      directory, saved.path, "Rules", amended);
+  const auto updated_contents = read_file(saved.path);
+  expect(updated.saved &&
+             updated_contents.find("custom_macro=keep") != std::string::npos &&
+             updated_contents.find("custom_link=keep") != std::string::npos &&
+             updated_contents.find("# Retain rule comment") != std::string::npos &&
+             updated_contents.find("[macro.second]") != std::string::npos &&
+             updated_contents.find("[hyperlink.second]") != std::string::npos,
+         "adding rules should preserve untouched rule groups");
+  std::filesystem::remove_all(directory);
+}
+
+static void test_global_settings_keep_unknown_keys() {
+  const auto directory = temporary_directory();
+  const auto path = directory / "global.ini";
+  write_file(path, "# Keep global comment\n[terminal]\nwidth=91\ncustom=keep\n");
+  auto store = elder_terms::create_settings_store(
+      elder_terms::terminal_setting_definitions(
+          elder_terms::default_terminal_display_settings(14)));
+  expect(elder_terms::set_explicit_setting_value(
+             &store, elder_terms::make_setting_key("terminal", "width"),
+             static_cast<gint64>(120)), "width draft should be valid");
+  const auto saved = elder_terms::save_global_settings_profile(path, store);
+  const auto contents = read_file(path);
+  expect(saved.saved && contents.find("width=120") != std::string::npos &&
+             contents.find("custom=keep") != std::string::npos &&
+             contents.find("# Keep global comment") != std::string::npos,
+         "global edit should preserve unrelated keys and comments");
   std::filesystem::remove_all(directory);
 }
 
@@ -393,6 +475,8 @@ int main() {
   test_new_profile_omits_inherited_values();
   test_clear_local_override_restores_inheritance();
   test_shared_connection_settings_are_saved_and_inherited();
+  test_connection_macro_and_link_rules_are_saved();
+  test_global_settings_keep_unknown_keys();
   test_remote_save_preserves_keys_and_rejects_wrong_kind();
   test_new_remote_profile_validates_and_keeps_inheritance();
   test_ftp_profile_preserves_existing_values();

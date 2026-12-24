@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "../src/wx-local-launcher.h"
+#include "../src/wx-launcher-global.h"
 
 #include <chrono>
 #include <cstdio>
@@ -14,6 +15,7 @@
 #include <wx/button.h>
 #include <wx/choice.h>
 #include <wx/frame.h>
+#include <wx/listbox.h>
 #include <wx/notebook.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
@@ -66,6 +68,10 @@ public:
       global << "[terminal]\nwidth=132\n";
       std::ofstream local(root / "connections" / "Local.ini");
       local << "[general]\ntype=local\n[local]\ncommand_line=/bin/sh\n";
+      local << "[macro.reply]\nregex=^hello$\nsend=world\n"
+               "[hyperlink]\nenabled=true\n"
+               "[hyperlink.example]\nsource=terminal-text\nregex=^example$\n"
+               "command=xdg-open\narguments=${0};\n";
     }
     auto *launcher = elder_terms::create_local_launcher(root,
         [](const elder_terms::SettingsStore &) { return true; },
@@ -117,6 +123,40 @@ public:
     const std::string restored_contents(std::istreambuf_iterator<char>(restored), {});
     const bool reset_to_global = width && width->GetValue() == "132" &&
         restored_contents.find("width=") == std::string::npos;
+    auto *macro_list = dynamic_cast<wxListBox *>(find_named(notebook, "macro-rule-list"));
+    auto *link_list = dynamic_cast<wxListBox *>(find_named(notebook, "hyperlink-rule-list"));
+    auto *macro_id = dynamic_cast<wxTextCtrl *>(find_named(notebook, "macro-rule-id"));
+    const bool rules_loaded = macro_list && link_list && macro_list->GetCount() == 1 &&
+        link_list->GetCount() == 1 && macro_list->GetString(0) == "reply" &&
+        link_list->GetString(0) == "example";
+    if (macro_list && macro_id) {
+      macro_list->SetSelection(0);
+      wxCommandEvent selected(wxEVT_LISTBOX, macro_list->GetId());
+      selected.SetEventObject(macro_list);
+      macro_list->GetEventHandler()->ProcessEvent(selected);
+      macro_id->SetValue("renamed");
+      launcher->GetEventHandler()->ProcessEvent(save);
+    }
+    std::ifstream rules_file(root / "connections" / "Local.ini");
+    const std::string rule_contents(std::istreambuf_iterator<char>(rules_file), {});
+    const bool rule_saved = rule_contents.find("[macro.renamed]") != std::string::npos &&
+        rule_contents.find("[macro.reply]") == std::string::npos &&
+        rule_contents.find("[hyperlink.example]") != std::string::npos;
+    elder_terms::WxLauncherGlobalDialog global_dialog(launcher, root / "global.ini");
+    auto *global_width = dynamic_cast<wxTextCtrl *>(
+        find_named(&global_dialog, "global-terminal-width"));
+    CallAfter([&global_dialog, global_width] {
+      if (global_width) global_width->SetValue("101");
+      auto *save_button = global_dialog.FindWindow(wxID_SAVE);
+      wxCommandEvent save_global(wxEVT_BUTTON, wxID_SAVE);
+      save_global.SetEventObject(save_button);
+      save_button->GetEventHandler()->ProcessEvent(save_global);
+    });
+    const auto global_result = global_dialog.ShowModal();
+    std::ifstream global_file(root / "global.ini");
+    const std::string global_contents(std::istreambuf_iterator<char>(global_file), {});
+    const bool global_saved = global_width && global_result == wxID_SAVE &&
+        global_contents.find("width=101") != std::string::npos;
     launcher->Destroy();
     std::filesystem::remove_all(root);
     if (!aligned) std::fputs("General labels and controls are not aligned in rows\n", stderr);
@@ -124,8 +164,12 @@ public:
       std::fputs("Relevant settings tabs or controls are missing\n", stderr);
     if (!inherited || !persisted || !reset_to_global)
       std::fputs("Shared setting inheritance or save failed\n", stderr);
+    if (!rules_loaded || !rule_saved)
+      std::fputs("Macro or hyperlink rule edit failed\n", stderr);
+    if (!global_saved) std::fputs("Application settings edit failed\n", stderr);
     std::exit(aligned && common_pages && connection_pages && inherited &&
-              persisted && reset_to_global ? 0 : 1);
+              persisted && reset_to_global && rules_loaded && rule_saved &&
+              global_saved ? 0 : 1);
   }
 };
 

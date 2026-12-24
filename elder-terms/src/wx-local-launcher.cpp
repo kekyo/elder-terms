@@ -5,6 +5,8 @@
 
 #include "wx-local-launcher.h"
 #include "wx-launcher-desktop.h"
+#include "wx-launcher-rules.h"
+#include "wx-launcher-global.h"
 #include "wx-serial-ports.h"
 #include "connection-catalog.h"
 #include "../../elder-terms-terminal/src/wx/terminal-host.h"
@@ -245,6 +247,8 @@ class LocalLauncher final : public wxFrame {
       {nfs_setting_key("connect_timeout_seconds")},
       {nfs_setting_key("request_timeout_seconds")}}};
   std::deque<Field> shared_fields;
+  WxLauncherRules *macro_editor = nullptr;
+  WxLauncherRules *link_editor = nullptr;
   bool dirty = false;
   std::string selected_kind = "local";
   std::unique_ptr<WxLauncherDesktop> desktop;
@@ -427,6 +431,8 @@ class LocalLauncher final : public wxFrame {
     if (selected_kind == "serial") refresh_serial_ports();
 #endif
     for (auto *field : active_fields()) show_field(*field);
+    macro_editor->load(store);
+    link_editor->load(store);
     const bool valid = reason.empty();
     const bool repairable = std::any_of(store.entries.begin(), store.entries.end(),
         [](const SettingEntry &entry) { return !entry.validation_error.empty(); });
@@ -533,6 +539,12 @@ class LocalLauncher final : public wxFrame {
         focus_field(field->text);
         return false;
       }
+    }
+    wxString rule_reason;
+    if (!macro_editor->apply(candidate, &rule_reason) ||
+        !link_editor->apply(candidate, &rule_reason)) {
+      error(rule_reason);
+      return false;
     }
     return true;
   }
@@ -782,6 +794,12 @@ public:
       add_shared(*proxy, definition.key);
     for (const auto &definition : sftp_connection_setting_definitions())
       add_shared(*sftp, definition.key);
+    macro_editor = new WxLauncherRules(macros, true, [this] { changed(); });
+    macros->GetSizer()->AddSpacer(1);
+    macros->GetSizer()->Add(macro_editor, 1, wxEXPAND | wxRIGHT, gap);
+    link_editor = new WxLauncherRules(links, false, [this] { changed(); });
+    links->GetSizer()->AddSpacer(1);
+    links->GetSizer()->Add(link_editor, 1, wxEXPAND | wxRIGHT, gap);
     general->FitInside();
     ssh->FitInside();
     telnet->FitInside();
@@ -873,6 +891,11 @@ public:
         case wxID_SAVE: apply(true); break;
         case wxID_OPEN: apply(false); break;
         case wxID_REFRESH: if (confirm_discard()) reload(); break;
+        case wxID_PREFERENCES: {
+          WxLauncherGlobalDialog dialog(this, directory.parent_path() / "global.ini");
+          if (dialog.ShowModal() == wxID_SAVE && !dirty) reload();
+          break;
+        }
         case wxID_EXIT:
           if (confirm_discard()) Close(true);
           break;
@@ -915,6 +938,8 @@ public:
       if (selected_kind == "serial") refresh_serial_ports();
 #endif
       for (auto *field : active_fields()) show_field(*field);
+      macro_editor->load(store);
+      link_editor->load(store);
       pages->Enable(reason.empty());
       save->Enable(reason.empty());
       open->Enable(reason.empty());
