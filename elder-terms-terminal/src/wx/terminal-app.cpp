@@ -10,11 +10,14 @@
 #include <elder-terms/settings/local-session-settings.h>
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 #include <wx/app.h>
+#include <wx/button.h>
 #include <wx/frame.h>
 #include <wx/menu.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
+#include <wx/stattext.h>
 
 namespace elder_terms {
 
@@ -42,6 +45,7 @@ class TerminalApp final : public wxApp {
   wxFrame *frame = nullptr;
   wxPanel *panel = nullptr;
   std::unique_ptr<TerminalHost> terminal;
+  std::optional<RemoteConnectionProfile> remote;
   bool stopping = false;
 
   wxFrame *create_frame() {
@@ -51,12 +55,18 @@ class TerminalApp final : public wxApp {
     menu->Append(move_terminal, _("Move to new window\tF6"));
     menu->Append(wxID_COPY, _("Copy\tCtrl+Shift+C"));
     menu->Append(wxID_PASTE, _("Paste\tCtrl+Shift+V"));
+    if (remote) menu->Append(wxID_REFRESH, _("Reconnect\tCtrl+Shift+R"))->Enable(false);
     menu->Append(wxID_CLOSE, _("Close\tCtrl+Shift+W"));
     auto *bar = new wxMenuBar();
     bar->Append(menu, _("Terminal"));
     window->SetMenuBar(bar);
-    window->Bind(wxEVT_MENU, [this](wxCommandEvent &event) {
-      if (stopping) return;
+    window->Bind(wxEVT_MENU, [this, window](wxCommandEvent &event) {
+      if (stopping || frame != window) return;
+      if (!terminal) {
+        if (event.GetId() == wxID_REFRESH && remote) retry();
+        else if (event.GetId() == wxID_CLOSE) frame->Close();
+        return;
+      }
       switch (event.GetId()) {
         case move_terminal: move(); break;
         case wxID_COPY: terminal->copy(); break;
@@ -65,12 +75,58 @@ class TerminalApp final : public wxApp {
         default: event.Skip(); break;
       }
     });
-    window->Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &) {
-      if (stopping) return;
+    window->Bind(wxEVT_CLOSE_WINDOW, [this, window](wxCloseEvent &) {
+      if (stopping || frame != window) return;
       stopping = true;
-      terminal->stop();
+      if (terminal) terminal->stop();
+      else close_frame();
     });
     return window;
+  }
+
+  void close_frame() {
+    frame->Destroy();
+    frame = nullptr;
+    panel = nullptr;
+    if (launcher) {
+      SetTopWindow(launcher);
+      launcher->Show();
+      launcher->Raise();
+    }
+  }
+
+  void disconnected(const std::string &reason) {
+    frame->SetTitle(_("Disconnected") + " - elder-terms");
+    auto *menu = frame->GetMenuBar();
+    for (int id : {move_terminal, int(wxID_COPY), int(wxID_PASTE)}) menu->Enable(id, false);
+    menu->Enable(wxID_REFRESH, true);
+    frame->GetSizer()->Clear(true);
+    panel = new wxPanel(frame);
+    auto *content = new wxBoxSizer(wxVERTICAL);
+    const auto gap = panel->FromDIP(12);
+    auto *message = new wxStaticText(panel, wxID_ANY, reason.empty() ?
+        _("The remote connection has closed.") : wxString::FromUTF8(reason));
+    message->Wrap(frame->GetClientSize().x - 2 * gap);
+    content->Add(message, 0, wxALL, gap);
+    auto *button = new wxButton(panel, wxID_REFRESH, _("Reconnect"));
+    button->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { retry(); });
+    content->Add(button, 0, wxLEFT | wxRIGHT, gap);
+    panel->SetSizer(content);
+    frame->GetSizer()->Add(panel, 1, wxEXPAND);
+    frame->Layout();
+    button->SetFocus();
+    stopping = false;
+  }
+
+  void retry() {
+    if (terminal || stopping || !remote) return;
+    auto *previous = frame;
+    const auto source = *remote;
+    if (open_terminal(source)) previous->Destroy();
+    else {
+      frame = previous;
+      disconnected("Cannot reopen the connection. Check the saved settings.");
+    }
   }
 
   void move() {
@@ -108,24 +164,22 @@ class TerminalApp final : public wxApp {
 
   bool open_terminal(const TerminalSource &source) {
     stopping = false;
+    if (const auto *profile = std::get_if<RemoteConnectionProfile>(&source)) remote = *profile;
+    else remote.reset();
     frame = create_frame();
     // Native terminal controls own Tab and Return, including IME commits.
     panel = new wxPanel(frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0);
     frame->GetSizer()->Add(panel, 1, wxEXPAND);
     frame->SetClientSize(frame->FromDIP(wxSize(800, 500)));
     terminal = create_terminal_host(*panel, source, [this] {
+      const bool offer_retry = remote.has_value() && !stopping;
       stopping = true;
       // The final I/O completion can still be using the host on its stack.
-      CallAfter([this] {
+      CallAfter([this, offer_retry] {
+        const auto reason = terminal->disconnect_reason;
         terminal.reset();
-        frame->Destroy();
-        frame = nullptr;
-        panel = nullptr;
-        if (launcher) {
-          SetTopWindow(launcher);
-          launcher->Show();
-          launcher->Raise();
-        }
+        if (offer_retry) disconnected(reason);
+        else close_frame();
       });
     });
     if (!terminal) {

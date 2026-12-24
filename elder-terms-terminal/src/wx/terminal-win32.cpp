@@ -249,6 +249,7 @@ class Win32TerminalHost final : public TerminalHost {
       }
     } catch (const std::exception &error) {
       if (!stopping) {
+        disconnect_reason = error.what();
         std::fprintf(stderr, "Remote write failed: %s\n", error.what());
         stop();
       }
@@ -273,8 +274,10 @@ class Win32TerminalHost final : public TerminalHost {
         service();
       }
     } catch (const std::exception &error) {
-      if (!stopping)
+      if (!stopping) {
+        disconnect_reason = error.what();
         std::fprintf(stderr, "Remote connection failed: %s\n", error.what());
+      }
     }
     stop();
     if (remote_write) co_await *remote_write;

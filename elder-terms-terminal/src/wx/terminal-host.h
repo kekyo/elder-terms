@@ -29,6 +29,8 @@ using TerminalSource = std::variant<LocalShellConnectionSettings, RemoteConnecti
 
 /** A live shell with a native display owned by the current UI thread. */
 struct TerminalHost {
+  /** Explanation to display after a transport error, empty on a normal exit. */
+  std::string disconnect_reason;
   virtual ~TerminalHost() = default;
   /** Restores keyboard and IME input to the terminal. */
   virtual void focus() = 0;

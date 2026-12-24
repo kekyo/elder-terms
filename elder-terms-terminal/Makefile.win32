@@ -76,3 +76,4 @@ test: stage
 
 test-ssh: stage
 	timeout 60 xvfb-run -a tests/wx-terminal-ssh.sh "$(abspath $(APPLICATION))"
+	timeout 60 xvfb-run -a node tests/wx-terminal-win32-ssh-retry.mts "$(abspath $(APPLICATION))"
