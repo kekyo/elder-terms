@@ -9,6 +9,7 @@
 #include "../../../elder-terms/src/connection-catalog.h"
 #include "../../../elder-terms-file-transfer/src/file-transfer/wx-file-profile.h"
 #include "terminal-shortcut.h"
+#include "../../../shared/src/connection-runtime/indicator-tint.h"
 
 #include <elder-terms/settings/local-session-settings.h>
 #include <algorithm>
@@ -130,6 +131,7 @@ class TerminalApp final : public wxApp {
     bool sent = false;
     bool received = false;
     bool bell = false;
+    wxBitmapBundle custom_on, custom_off;
     wxEvtHandler notifications;
     wxTimer pulse{&notifications};
   };
@@ -146,7 +148,6 @@ class TerminalApp final : public wxApp {
     };
     wxBitmapBundle off, on;
     std::array<Lamp, activity_indicator_count()> lamps;
-    bool serial = false;
     std::vector<TabPtr> tabs;
     TabPtr selected;
     std::weak_ptr<Group> origin;
@@ -259,23 +260,17 @@ class TerminalApp final : public wxApp {
     if (group->selected != tab) return;
     if (group->frame->GetTitle() != title) group->frame->SetTitle(title);
     const auto &host = tab->terminal;
-    const bool serial = host && host->serial_session;
     for (const auto id : activity_indicator_ids) {
       const auto index = activity_indicator_index(id);
       auto &lamp = group->lamps[index];
-      if (activity_indicator_is_serial_line(id) && group->serial != serial)
-        group->status->GetSizer()->Show(lamp.column, serial);
       const bool active = id == ActivityIndicatorId::conn ? host && host->connected :
           id == ActivityIndicatorId::sd ? tab->sent :
           id == ActivityIndicatorId::rd ? tab->received : host && host->indicators[index];
       if (lamp.active != active) {
         lamp.active = active;
-        lamp.icon->SetBitmap(active ? group->on : group->off);
+        const auto &custom = active ? tab->custom_on : tab->custom_off;
+        lamp.icon->SetBitmap(custom.IsOk() ? custom : active ? group->on : group->off);
       }
-    }
-    if (group->serial != serial) {
-      group->serial = serial;
-      group->status->Layout();
     }
   }
 
@@ -322,6 +317,16 @@ class TerminalApp final : public wxApp {
       item->panel->Show(item == tab);
     }
     auto *window = group->frame;
+    const auto &host = tab->terminal;
+    for (const auto id : activity_indicator_ids) {
+      auto &lamp = group->lamps[activity_indicator_index(id)];
+      const bool visible = (!host || host->show_indicators) &&
+          (!activity_indicator_is_serial_line(id) || (host && host->serial_session));
+      group->status->GetSizer()->Show(lamp.column, visible);
+      lamp.active = false;
+      lamp.icon->SetBitmap(tab->custom_off.IsOk() ? tab->custom_off : group->off);
+    }
+    group->status->Layout();
     show_activity(tab);
     const bool live = tab->terminal && !tab->stopping;
     if (auto *menu = window->GetMenuBar()) {
@@ -434,6 +439,14 @@ class TerminalApp final : public wxApp {
       });
     });
     if (!tab->terminal) return false;
+    if (const auto *store = std::get_if<SettingsStore>(&tab->source))
+      tab->terminal->configure_indicators(*store);
+    const auto tinted = [](const std::optional<RgbColor> &color) {
+      // Both custom states use the brighter template, just as in the GTK view.
+      return color ? lamp("green-on.png", color) : wxBitmapBundle{};
+    };
+    tab->custom_on = tinted(tab->terminal->on_color);
+    tab->custom_off = tinted(tab->terminal->off_color);
     tab->terminal->signal = [weak](TerminalSignal signal) {
       if (auto item = weak.lock()) notify(item, signal);
     };
@@ -556,11 +569,13 @@ class TerminalApp final : public wxApp {
     }
   }
 
-  static wxBitmapBundle lamp(const wxString &file) {
+  static wxBitmapBundle lamp(const wxString &file, const std::optional<RgbColor> &color = {}) {
     if (!wxImage::FindHandler(wxBITMAP_TYPE_PNG)) wxImage::AddHandler(new wxPNGHandler());
     const auto directory = wxFileName(wxStandardPaths::Get().GetExecutablePath()).GetPath();
     const wxImage image(wxFileName(directory, file).GetFullPath(), wxBITMAP_TYPE_PNG);
     if (!image.IsOk()) return {};
+    if (color) tint_indicator(image.GetData(), image.GetWidth(), image.GetHeight(),
+                              image.GetWidth() * 3, 3, *color);
     return wxBitmapBundle::FromBitmaps(
         wxBitmap(image.Scale(18, 18, wxIMAGE_QUALITY_HIGH)),
         wxBitmap(image.Scale(36, 36, wxIMAGE_QUALITY_HIGH)));

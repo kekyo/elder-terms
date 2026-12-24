@@ -215,6 +215,7 @@ public:
       }
       serial_session = remote->kind == TerminalConnectionKind::serial;
       remote_store = std::move(loaded.store);
+      configure_indicators(remote_store);
     }
     const auto &store = remote ? remote_store : std::get<SettingsStore>(source);
     starting_shell = !remote;

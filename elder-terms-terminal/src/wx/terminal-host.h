@@ -7,6 +7,7 @@
 
 #include "../terminal-transfer.h"
 #include "../../../shared/src/connection-runtime/activity-indicator-id.h"
+#include <elder-terms/settings/general-settings.h>
 #include <elder-terms/settings/local-session-settings.h>
 #include <filesystem>
 #include <functional>
@@ -51,6 +52,21 @@ struct TerminalHost {
   bool serial_session = false;
   /** Persistent states supplied by the transport and stream logger. */
   std::array<bool, activity_indicator_count()> indicators{};
+  /** Appearance of the status lamps for this connection. */
+  bool show_indicators = true;
+  /** Optional replacement for the original green lamp. */
+  std::optional<RgbColor> on_color;
+  /** Optional replacement for the original unlit lamp. */
+  std::optional<RgbColor> off_color;
+  /**
+   * Reads lamp visibility and tints from the resolved profile.
+   * @param store Effective connection settings.
+   */
+  void configure_indicators(const SettingsStore &store) {
+    show_indicators = general_show_indicators(store);
+    on_color = general_indicator_color(store);
+    off_color = general_indicator_off_color(store);
+  }
   /** Observes activity on the GUI thread, including inactive tabs. */
   std::function<void(TerminalSignal)> signal;
   /**

@@ -31,6 +31,8 @@ chmod +x "$temp"/{peer,open}
 cat > "$temp/connections/Profile.ini" <<INI
 [general]
 type=local
+indicator_color=#ff0000
+indicator_off_color=#0000ff
 [local]
 command_line=$temp/peer
 [terminal]
@@ -67,6 +69,18 @@ grep -qx 'ACK TEST' "$temp/reply"
 diff -u <(echo "19 69") "$temp/grid"
 eval "$(xdotool getwindowgeometry --shell "$terminal")"
 (( HEIGHT > 19 * 20 && WIDTH > 69 * 10 ))
+# A quiet logging connection shows two active and two inactive lamps.
+export MAGICK_THREAD_LIMIT=1
+if command -v import >/dev/null; then
+  for attempt in {1..16}; do
+    import -window "$terminal" -crop "152x46+$((WIDTH-152))+$((HEIGHT-46))" "$temp/lamps.png"
+    if node "$(dirname "$0")/wx-terminal-colors.mts" "$temp/lamps.png"; then break; fi
+    if (( attempt == 16 )); then
+      echo 'The status lamps did not reflect the configured colors and logging state' >&2
+      exit 1
+    fi
+  done
+fi
 xdotool windowfocus --sync "$terminal" mousemove --window "$terminal" 48 58
 xdotool keydown ctrl click 1 keyup ctrl
 for attempt in {1..80}; do
