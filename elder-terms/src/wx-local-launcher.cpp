@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "wx-local-launcher.h"
+#include "wx-launcher-desktop.h"
 #include "wx-serial-ports.h"
 #include "connection-catalog.h"
 #include "../../elder-terms-terminal/src/wx/terminal-host.h"
@@ -183,6 +184,7 @@ class LocalLauncher final : public wxFrame {
       {nfs_setting_key("request_timeout_seconds")}}};
   bool dirty = false;
   std::string selected_kind = "local";
+  std::unique_ptr<WxLauncherDesktop> desktop;
 
   int kind_page() const {
     if (selected_kind == "ssh") return 2;
@@ -679,6 +681,8 @@ public:
     menu->Append(wxID_EXIT, _("Quit\tCtrl+Q"));
     auto *bar = new wxMenuBar();
     bar->Append(menu, _("Connections"));
+    desktop = create_wx_launcher_desktop(*this, *bar,
+                                         directory.parent_path() / "global.ini");
     SetMenuBar(bar);
     SetMinClientSize(FromDIP(wxSize(500, 260)));
     SetClientSize(FromDIP(wxSize(760, 440)));
@@ -693,13 +697,20 @@ public:
         case wxID_SAVE: apply(true); break;
         case wxID_OPEN: apply(false); break;
         case wxID_REFRESH: if (confirm_discard()) reload(); break;
-        case wxID_EXIT: Close(); break;
+        case wxID_EXIT:
+          if (confirm_discard()) Close(true);
+          break;
         default: event.Skip(); break;
       }
     };
     Bind(wxEVT_MENU, action);
     Bind(wxEVT_BUTTON, action);
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &event) {
+      if (event.CanVeto() && desktop && desktop->hide_on_close()) {
+        Hide();
+        event.Veto();
+        return;
+      }
       if (event.CanVeto() && !confirm_discard()) event.Veto();
       else event.Skip();
     });
@@ -736,12 +747,18 @@ public:
     if (profiles.empty()) focus_field(name);
     else list->SetFocus();
   }
+
+  void show_on_startup() {
+    if (!desktop->start_hidden()) Show();
+  }
 };
 
 wxFrame *create_local_launcher(const std::filesystem::path &root,
     std::function<bool(const LocalShellConnectionSettings &)> connect_local,
     std::function<bool(const RemoteConnectionProfile &)> connect_remote) {
-  return new LocalLauncher(root, std::move(connect_local), std::move(connect_remote));
+  auto *launcher = new LocalLauncher(root, std::move(connect_local), std::move(connect_remote));
+  launcher->show_on_startup();
+  return launcher;
 }
 
 }

@@ -330,7 +330,10 @@ public:
           [this](const LocalShellConnectionSettings &settings) { return open_terminal(settings); },
           [this](const RemoteConnectionProfile &profile) { return open_terminal(profile); });
       SetTopWindow(launcher);
-      launcher->Show();
+      launcher->Bind(wxEVT_DESTROY, [this](wxWindowDestroyEvent &event) {
+        if (event.GetEventObject() == launcher) launcher = nullptr;
+        event.Skip();
+      });
       return true;
     }
     const auto defaults = create_settings_store(local_shell_connection_setting_definitions());

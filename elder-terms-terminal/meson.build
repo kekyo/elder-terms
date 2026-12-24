@@ -897,6 +897,7 @@ if wxgtk_dep.found()
     build_by_default: true)
   wx_launcher_sources = [
     '../elder-terms/src/wx-local-launcher.cpp',
+    '../elder-terms/src/wx-launcher-desktop.cpp',
     '../elder-terms/src/wx-serial-ports.cpp',
     '../elder-terms/src/connection-catalog.cpp',
   ]
@@ -932,7 +933,7 @@ if wxgtk_dep.found()
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-job.cpp'],
     cpp_args: ['-I' + libxyzm_include_dir], link_with: wx_modem,
     dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep,
-                   file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep, libsmb2_dep, nfs_dep])
+                   file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep, libsmb2_dep, nfs_dep, elder_terms_launcher_x11_dep])
   if get_option('build_tests') and find_program('xvfb-run', required: false).found()
     wx_modem_test = executable('wx-modem-test', 'tests/cpp/wx-modem-transfer-test.cpp',
       cpp_args: ['-I' + libxyzm_include_dir], link_with: wx_modem, dependencies: [cardio_dep])
@@ -997,17 +998,25 @@ if wxgtk_dep.found()
     endforeach
     test('wx-remote-editor', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-remote-editor.sh'), wx_terminal], timeout: 30)
+    wx_desktop_test = executable('wx-desktop-test',
+      ['../elder-terms/tests/wx-launcher-desktop-test.cpp', '../elder-terms/src/wx-launcher-desktop.cpp'],
+      dependencies: [wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+    test('wx-desktop', wx_desktop_test)
+    if find_program('xmessage', required: false).found()
+      test('wx-terminal-desktop', find_program('xvfb-run'),
+        args: ['-a', files('tests/wx-terminal-desktop.sh'), wx_terminal], timeout: 35)
+    endif
     wx_ports_test = executable('wx-serial-ports-test',
       ['../elder-terms/tests/wx-serial-ports-test.cpp', '../elder-terms/src/wx-serial-ports.cpp'])
     test('wx-serial-ports', wx_ports_test)
     wx_selector_test = executable('wx-serial-selector-test',
       wx_launcher_sources + ['../elder-terms/tests/wx-serial-selector-test.cpp'],
-      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep])
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-serial-selector', find_program('xvfb-run'),
       args: ['-a', wx_selector_test], timeout: 30)
     wx_launcher_connect_enabled = executable('wx-launcher-connect-enabled',
       wx_launcher_sources + ['tests/wx-launcher-connect-enabled.cpp'],
-      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep])
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-launcher-connect-enabled', find_program('xvfb-run'),
       args: ['-a', wx_launcher_connect_enabled], timeout: 30)
     if find_program('/usr/sbin/sshd', required: false).found() and find_program('socat', required: false).found() and find_program('ssh-keygen', required: false).found()
@@ -1020,7 +1029,7 @@ if wxgtk_dep.found()
     endif
     wx_refuse = executable('wx-terminal-refuse',
       wx_shell_sources + ['tests/wx-terminal-refuse.cpp'],
-      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep])
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-terminal-refuse', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-refuse.sh'), wx_refuse], timeout: 30)
     test('wx-terminal-move', find_program('xvfb-run'),

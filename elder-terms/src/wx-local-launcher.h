@@ -21,7 +21,7 @@ struct RemoteConnectionProfile;
  * An empty path selects the user's configuration directory.
  * @param connect_local Opens a shell and returns whether startup succeeded.
  * @param connect_remote Opens a saved SSH, Telnet, or serial profile.
- * @return A wx-owned top-level frame. The caller controls its visibility.
+ * @return A wx-owned frame shown unless a configured desktop action can reveal it.
  */
 wxFrame *create_local_launcher(const std::filesystem::path &root,
     std::function<bool(const LocalShellConnectionSettings &)> connect_local,

@@ -404,6 +404,12 @@ try {
           await server.releaseAsync({ timeoutMs });
         }
 
+        await agent.files.writeFile(
+          win32.join(remote, 'global.ini'),
+          Buffer.from(
+            '[general]\nstartup_mode=tray\nopen_application=ctrl+alt+f9\n'
+          )
+        );
         const launcher = await agent.processes.launchManaged({
           path: win32.join(remote, executable),
           arguments: ['--launcher', remote],
@@ -419,7 +425,19 @@ try {
             );
           const control = async (key: string) =>
             await agent.keyboard.press(key, { modifiers: ['Control'] });
-          const frame = await find('New connection - elder-terms');
+          const showFromTray = async () => {
+            const title = 'New connection - elder-terms';
+            await launcher.waitForWindow(
+              { processId: launcher.id, visible: false, title },
+              { timeoutMs }
+            );
+            await agent.keyboard.press('F9', { modifiers: ['Control', 'Alt'] });
+            return await find(title);
+          };
+          const initial = await showFromTray();
+          await initial.activate();
+          await agent.keyboard.press('F4', { modifiers: ['Alt'] });
+          const frame = await showFromTray();
           await frame.activate();
           await frame.setBounds({ ...frame.bounds, width: 560, height: 370 });
           await control('1');
