@@ -138,3 +138,25 @@ for kind in Telnet Serial; do
   wait "$pid"
   pid=
 done
+
+# A recognized invalid value should be editable without rewriting other keys.
+mkdir -p "$temp/invalid/connections"
+profile="$temp/invalid/connections/Repair.ini"
+for bad in 70000 wrong; do
+  printf '[general]\ntype=ssh\n[ssh]\naddress=example.org\nport=%s\n[terminal]\nscrollback_lines=777\n' "$bad" >"$profile"
+  "$binary" --launcher "$temp/invalid" > "$temp/invalid.out" 2> "$temp/invalid.err" &
+  pid=$!
+  window=$(wait_title 'Invalid settings')
+  xdotool windowfocus --sync "$window"
+  xdotool key ctrl+s
+  grep -q "^port=$bad$" "$profile"
+  xdotool key ctrl+3 ctrl+a
+  xdotool type 2200
+  xdotool key ctrl+s
+  wait_title Repair >/dev/null
+  grep -q '^port=2200$' "$profile"
+  grep -q '^scrollback_lines=777$' "$profile"
+  xdotool key ctrl+q
+  wait "$pid"
+  pid=
+done

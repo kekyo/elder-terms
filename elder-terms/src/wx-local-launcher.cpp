@@ -13,6 +13,7 @@
 #include <elder-terms/settings/serial-settings.h>
 #include <elder-terms/settings/ssh-settings.h>
 #include <elder-terms/settings/telnet-settings.h>
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <memory>
@@ -73,6 +74,9 @@ static bool load_remote_store(SettingsStore *store, const std::string &kind,
     return false;
   }
   std::vector<std::string> warnings;
+  // Preserve invalid connection values for correction. Never display or
+  // persist a fallback in place of a malformed value from disk.
+  for (auto &entry : store->entries) entry.definition.retain_invalid = true;
   load_settings_store_from_key_file(store, file.get(), &warnings);
   if (!warnings.empty()) {
     *reason = warnings.front();
@@ -159,7 +163,12 @@ class LocalLauncher final : public wxFrame {
   }
 
   void show_field(Field &field) {
-    const auto value = setting_value_or_default(store, field.key, std::string());
+    auto value = setting_value_or_default(store, field.key, std::string());
+    for (const auto &entry : store.entries) {
+      if (entry.definition.key.section == field.key.section &&
+          entry.definition.key.name == field.key.name && entry.invalid_raw_value)
+        value = *entry.invalid_raw_value;
+    }
     field.text->ChangeValue(std::holds_alternative<gint64>(value)
         ? wxString::Format("%lld", static_cast<long long>(std::get<gint64>(value)))
         : wxString::FromUTF8(std::get<std::string>(value)));
@@ -221,8 +230,10 @@ class LocalLauncher final : public wxFrame {
     pages->SetSelection(kind_page());
     for (auto *field : active_fields()) show_field(*field);
     const bool valid = reason.empty();
-    pages->Enable(valid);
-    save->Enable(valid);
+    const bool repairable = std::any_of(store.entries.begin(), store.entries.end(),
+        [](const SettingEntry &entry) { return !entry.validation_error.empty(); });
+    pages->Enable(valid || repairable);
+    save->Enable(valid || repairable);
     open->Enable(valid);
     if (valid) {
       title();
@@ -305,7 +316,7 @@ class LocalLauncher final : public wxFrame {
 
   bool apply(bool persist) {
     if (!pages->IsEnabled()) return false;
-    if (selected_kind != "local" && !persist && (dirty || !current)) {
+    if (selected_kind != "local" && !persist && (dirty || !current || !open->IsEnabled())) {
       if (!apply(true)) return false;
     }
     if (selected_kind != "local" && !persist) {
