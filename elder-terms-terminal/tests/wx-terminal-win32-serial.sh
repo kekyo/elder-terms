@@ -14,14 +14,17 @@ cleanup() {
   rm -rf -- "$temp"
 }
 trap cleanup EXIT
-socat PTY,raw,echo=0,link="$temp/device" PTY,raw,echo=0,link="$temp/peer" &
-bridge=$!
-until [[ -c $temp/peer ]]; do kill -0 "$bridge"; sleep .05; done
+attach() {
+  socat PTY,raw,echo=0,link="$temp/device" PTY,raw,echo=0,link="$temp/peer" &
+  bridge=$!
+  until [[ -c $temp/peer ]]; do kill -0 "$bridge"; sleep .05; done
+  exec 3<>"$temp/peer"
+}
+attach
 wineboot --init
 wineserver -w
 wine reg add 'HKLM\Software\Wine\Ports' /v COM77 /t REG_SZ /d "$temp/device" /f
 wineserver -w
-exec 3<>"$temp/peer"
 cat > "$temp/serial.ini" <<'PROFILE'
 [general]
 type=serial
@@ -49,7 +52,7 @@ wait_title() {
   exit 1
 }
 wait_title elder-terms
-for stage in before after; do
+for stage in before after reconnected; do
   printf '\033]2;serial-%s\007' "$stage" >&3
   wait_title "serial-$stage"
   xdotool type "$stage"
@@ -63,6 +66,15 @@ for stage in before after; do
     xdotool key F6
     wait "$original_pid"
     wait_title serial-before
+  elif [[ $stage == after ]]; then
+    exec 3>&-
+    kill "$bridge"
+    wait "$bridge" || :
+    bridge=
+    wait_title 'Disconnected - elder-terms'
+    attach
+    xdotool key ctrl+shift+r
+    wait_title elder-terms
   fi
 done
 xdotool key ctrl+shift+w
