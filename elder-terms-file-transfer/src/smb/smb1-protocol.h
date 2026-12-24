@@ -75,7 +75,28 @@ struct Frame {
   Payload payload;
 };
 
-inline cardio::promise<void> send_frame(GOutputStream *stream, const Frame &frame,
+#ifdef _WIN32
+using Input = HANDLE;
+using Output = HANDLE;
+namespace io = cardio::win32;
+#else
+using Input = GInputStream *;
+using Output = GOutputStream *;
+namespace io = cardio::gio;
+#endif
+
+inline cardio::promise<std::size_t> receive_bytes(Input stream, std::span<std::byte> bytes,
+                                                   cardio::cancellation cancellation) {
+  std::size_t read = 0;
+  while (read < bytes.size()) {
+    const auto count = co_await io::read(stream, bytes.subspan(read), cancellation);
+    if (!count) break;
+    read += count;
+  }
+  co_return read;
+}
+
+inline cardio::promise<void> send_frame(Output stream, const Frame &frame,
                                         cardio::cancellation cancellation) {
   if (frame.payload.bytes.size() > maximum_frame)
     throw std::runtime_error("SMB1 helper message exceeds its size limit");
@@ -86,22 +107,22 @@ inline cardio::promise<void> send_frame(GOutputStream *stream, const Frame &fram
   header.bytes.insert(header.bytes.end(), frame.payload.bytes.begin(), frame.payload.bytes.end());
   auto remaining = std::span<const std::byte>(header.bytes);
   while (!remaining.empty()) {
-    const auto count = co_await cardio::gio::write(stream, remaining, cancellation);
+    const auto count = co_await io::write(stream, remaining, cancellation);
     if (count == 0) throw std::runtime_error("SMB1 helper write made no progress");
     remaining = remaining.subspan(count);
   }
 }
 
-inline cardio::promise<Frame> receive_frame(GInputStream *stream, cardio::cancellation cancellation) {
+inline cardio::promise<Frame> receive_frame(Input stream, cardio::cancellation cancellation) {
   std::array<std::byte, 24> header{};
-  if (co_await cardio::gio::read_all(stream, header, cancellation) != header.size())
+  if (co_await receive_bytes(stream, header, cancellation) != header.size())
     throw std::runtime_error("SMB1 helper connection closed");
   Cursor cursor{header};
   Frame result{cursor.number(), static_cast<Command>(cursor.number()), {}};
   const auto size = cursor.number();
   if (size > maximum_frame) throw std::runtime_error("SMB1 helper message exceeds its size limit");
   result.payload.bytes.resize(static_cast<std::size_t>(size));
-  if (size != 0 && co_await cardio::gio::read_all(stream,
+  if (size != 0 && co_await receive_bytes(stream,
       std::span<std::byte>(result.payload.bytes), cancellation) != size)
     throw std::runtime_error("SMB1 helper response ended early");
   co_return result;

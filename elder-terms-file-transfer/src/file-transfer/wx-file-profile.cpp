@@ -103,7 +103,6 @@ static cardio::promise<std::shared_ptr<RemoteFileClient>> connect_smb(
   stop.throw_if_cancellation_requested();
   if (settings.address.empty()) throw std::invalid_argument("SMB server address is required");
   if (!settings.validation_errors.empty()) throw std::invalid_argument(settings.validation_errors.front());
-  if (settings.version == "1") throw std::invalid_argument("SMB1 requires the separate worker");
   SmbClientOpenOptions options;
   options.password = request_password(_("SMB password"), settings.username, settings.address, stop);
   options.connection = std::move(settings);

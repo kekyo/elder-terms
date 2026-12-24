@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-const [sourceArgument, buildArgument] = process.argv.slice(2);
+const [sourceArgument, buildArgument, mingwPrefix] = process.argv.slice(2);
 if (sourceArgument === undefined || buildArgument === undefined)
   throw new Error('Usage: prepare-libdsm <source-directory> <build-directory>');
 const root = resolve(sourceArgument);
@@ -29,6 +29,18 @@ const run = async (command: string, args: string[], cwd: string): Promise<void> 
 // build-local copy; package the exact corresponding source, including fixes.
 const patch = join(root, 'patches/libdsm-correctness.patch');
 const hash = createHash('sha256').update(await readFile(patch));
+const crossArgs: string[] = [];
+const windowsPatch = join(root, 'patches/libdsm-mingw.patch');
+if (mingwPrefix) {
+  const prefix = resolve(mingwPrefix);
+  const crossFile = join(root, 'scripts/mingw64.ini');
+  hash.update(await readFile(windowsPatch)).update(await readFile(crossFile)).update(prefix);
+  process.env.PKG_CONFIG_LIBDIR = join(prefix, 'lib/pkgconfig');
+  process.env.PKG_CONFIG_PATH = '';
+  process.env.PKG_CONFIG_SYSROOT_DIR = resolve(prefix, '..');
+  crossArgs.push('--cross-file', crossFile, `-Dc_args=-I${prefix}/include`,
+    `-Dc_link_args=-L${prefix}/lib`);
+}
 const hashSource = async (directory: string): Promise<void> => {
   for (const entry of (await readdir(directory, { withFileTypes: true }))
     .sort((a, b) => a.name.localeCompare(b.name))) {
@@ -52,10 +64,13 @@ if (previous !== signature) {
     recursive: true, filter: (path) => !path.endsWith('/.git'),
   });
   await run('patch', ['-p1', '--batch', '--forward', '-i', patch], source);
+  if (mingwPrefix)
+    await run('patch', ['-p1', '--batch', '--forward', '-i', windowsPatch], source);
   await writeFile(stamp, signature);
 }
 await mkdir(build, { recursive: true });
 await run('meson', ['setup', '--reconfigure', build, source,
+  ...crossArgs,
   `--prefix=${sdk}`, '--libdir=lib', '-Ddefault_library=shared', '-Dbinaries=false', '-Dwerror=true'], root);
 await run('meson', ['compile', '-C', build, 'dsm'], root);
 await run('meson', ['install', '-C', build, '--no-rebuild', '--tags=runtime,devel'], root);

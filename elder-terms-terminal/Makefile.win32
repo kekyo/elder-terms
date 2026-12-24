@@ -16,6 +16,9 @@ SETTINGS_DIR ?= $(abspath ../.build/win32-settings)
 SSH_TEST_SERVER ?= ../.build/elder-terms-terminal/ssh-channel-connection-test
 FTP_TEST_SERVER ?= ../.build/elder-terms-file-transfer/ftp-test-server
 SMB2_PREFIX ?= $(abspath ../.build/win32-smb2)
+DSM_DEPS ?= $(GLIB_PREFIX)
+DSM_PREFIX ?= $(abspath ../.build/win32-dsm/libdsm/sdk)
+WORKER := $(BUILD_DIR)/elder-terms-smb1-worker.exe
 SETTINGS_LIBRARY := $(SETTINGS_DIR)/libelder-terms-local.a
 
 CPPFLAGS += -DUNICODE -D_UNICODE -DCARDIO_SHARED_LIB=1
@@ -43,7 +46,7 @@ OBJECTS += $(BUILD_DIR)/http-settings.o $(BUILD_DIR)/webdav-settings.o $(BUILD_D
 OBJECTS += $(addprefix $(BUILD_DIR)/files/http/,http-client.o http-crawler.o curl-http-session.o curl-http-stream.o)
 OBJECTS += $(addprefix $(BUILD_DIR)/files/webdav/,webdav-client.o webdav-stream.o webdav-url.o webdav-metadata.o)
 OBJECTS += $(BUILD_DIR)/smb-settings.o $(BUILD_DIR)/win32-network.o
-OBJECTS += $(addprefix $(BUILD_DIR)/files/smb/,smb-client.o smb-share-list.o)
+OBJECTS += $(addprefix $(BUILD_DIR)/files/smb/,smb-client.o smb-share-list.o smb1-client.o)
 OBJECTS += $(BUILD_DIR)/launcher/wx-local-launcher.o $(BUILD_DIR)/launcher/connection-catalog.o
 OBJECTS += $(BUILD_DIR)/ssh-settings.o $(BUILD_DIR)/telnet-settings.o $(BUILD_DIR)/telnet-channel.o $(BUILD_DIR)/telnet-protocol.o $(BUILD_DIR)/ssh-proxy-settings.o
 OBJECTS += $(BUILD_DIR)/serial-settings.o $(BUILD_DIR)/serial-device-match.o
@@ -52,7 +55,7 @@ APPLICATION := $(BUILD_DIR)/elder-terms-terminal-win32.exe
 -include $(OBJECTS:.o=.d)
 
 .PHONY: all
-all: $(APPLICATION)
+all: $(APPLICATION) $(WORKER)
 
 $(BUILD_DIR)/src/wx/%.o: src/wx/%.cpp Makefile.win32
 	mkdir -p $(dir $@)
@@ -97,7 +100,7 @@ $(APPLICATION): $(OBJECTS) $(BUILD_DIR)/wx-resources.o $(SETTINGS_LIBRARY)
 
 # Use DLLs from the same cross toolchain as the import libraries.
 .PHONY: stage test test-ssh
-stage: $(APPLICATION)
+stage: $(APPLICATION) $(WORKER)
 	cp $(WX_PREFIX)/bin/wxbase32u_gcc_custom.dll $(WX_PREFIX)/bin/wxmsw32u_core_gcc_custom.dll $(BUILD_DIR)/
 	cp $(CARDIO_LIB_DIR)/libcardio.dll $(BUILD_DIR)/
 	cp $(GLIB_PREFIX)/bin/libglib-2.0-0.dll $(GLIB_PREFIX)/bin/libintl-8.dll $(GLIB_PREFIX)/bin/libiconv-2.dll $(BUILD_DIR)/
@@ -107,6 +110,7 @@ stage: $(APPLICATION)
 	cp $(RUNTIME_PREFIX)/bin/libzstd.dll $(RUNTIME_PREFIX)/bin/zlib1.dll $(BUILD_DIR)/
 	cp $(GLIB_PREFIX)/bin/libxml2-16.dll $(BUILD_DIR)/
 	cp $(SMB2_PREFIX)/bin/libsmb2.dll $(BUILD_DIR)/
+	cp $(DSM_PREFIX)/bin/libdsm.dll $(DSM_DEPS)/bin/libtasn1-6.dll $(BUILD_DIR)/
 	cp $(RUNTIME_PREFIX)/bin/libwinpthread-1.dll $(RUNTIME_PREFIX)/bin/libz-1.dll $(BUILD_DIR)/
 	cp $(shell $(CXX) -print-file-name=libstdc++-6.dll) $(shell $(CXX) -print-file-name=libgcc_s_seh-1.dll) $(BUILD_DIR)/
 
@@ -173,3 +177,16 @@ smb2-sdk:
 test-smb: stage
 	timeout 120 xvfb-run -a tests/wx-terminal-smb.sh "$(abspath $(APPLICATION))" 2
 	timeout 120 xvfb-run -a tests/wx-terminal-smb.sh "$(abspath $(APPLICATION))" 3
+
+.PHONY: smb1-sdk test-smb1
+smb1-sdk:
+	node ../scripts/prepare-libdsm.mts .. $(abspath $(DSM_PREFIX)/../..) $(abspath $(DSM_DEPS))
+
+$(BUILD_DIR)/files/smb/smb1-worker.o: CPPFLAGS += -I$(DSM_PREFIX)/include -I$(DSM_DEPS)/include
+-include $(BUILD_DIR)/files/smb/smb1-worker.d
+
+$(WORKER): $(BUILD_DIR)/files/smb/smb1-worker.o
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $< -L$(DSM_PREFIX)/lib -ldsm -lcardio -lglib-2.0 -lws2_32 -o $@
+
+test-smb1: stage
+	timeout 120 xvfb-run -a tests/wx-terminal-smb.sh "$(abspath $(APPLICATION))" 1

@@ -892,6 +892,9 @@ if get_option('build_tests')
 endif
 
 if wxgtk_dep.found()
+  wx_smb1_worker = custom_target('wx-smb1-worker', input: smb1_worker,
+    output: 'elder-terms-smb1-worker', command: ['ln', '-sfr', '@INPUT@', '@OUTPUT@'],
+    build_by_default: true)
   wx_shell_sources = [
     'src/wx/terminal-app.cpp',
     '../elder-terms/src/wx-local-launcher.cpp',
@@ -944,10 +947,10 @@ if wxgtk_dep.found()
     test('wx-smb-launcher', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-smb-launcher.sh'), wx_terminal], timeout: 55)
     if find_program('podman', required: false).found()
-      foreach version : ['2', '3']
+      foreach version : ['1', '2', '3']
         test('wx-smb' + version, find_program('xvfb-run'),
           args: ['-a', files('tests/wx-terminal-smb.sh'), wx_terminal, version],
-          is_parallel: false, timeout: 120)
+          depends: wx_smb1_worker, is_parallel: false, timeout: 120)
       endforeach
     endif
     foreach scenario : [['http', 'download'], ['http', 'cancel'], ['https', 'approve'],

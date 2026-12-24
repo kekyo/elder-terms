@@ -3,6 +3,9 @@
 // Under MIT.
 // https://github.com/kekyo/elder-terms/
 
+#ifdef _WIN32
+#include "smb1-process-win32.h"
+#endif
 #include "smb1-client.h"
 #include "smb1-protocol.h"
 #include <algorithm>
@@ -21,8 +24,14 @@ struct Smb1Cancellation {
   cardio::cancellation get() const { return source.get_cancellation(); }
 };
 
+#ifdef _WIN32
+using Smb1Process = smb1::WorkerProcess;
+#else
+using Smb1Process = GSubprocess;
+#endif
+
 struct Smb1Session {
-  std::shared_ptr<GSubprocess> process;
+  std::shared_ptr<Smb1Process> process;
   std::optional<cardio::promise<void>> reaped;
   cardio::primitives::mutex operations;
   cardio::cancellation_source stopping;
@@ -35,15 +44,22 @@ struct Smb1Session {
     if (stopped) return;
     stopped = true;
     stopping.cancel();
+#ifdef _WIN32
+    if (process) TerminateProcess(process->process.get(), 1);
+#else
     if (process) g_subprocess_force_exit(process.get());
+#endif
     auto notify = std::move(disconnected);
     if (notify) notify();
   }
   ~Smb1Session() { disconnected = {}; stop(); }
 };
 
-static cardio::promise<void> watch_worker(std::shared_ptr<GSubprocess> process,
+static cardio::promise<void> watch_worker(std::shared_ptr<Smb1Process> process,
                                          std::weak_ptr<Smb1Session> weak) {
+#ifdef _WIN32
+  co_await cardio::from_win32_handle(process->process.get());
+#else
   auto waiting = cardio::gio::submit<bool>(
       [process](GCancellable *cancel, GAsyncReadyCallback callback, void *data) {
         g_subprocess_wait_async(process.get(), cancel, callback, data);
@@ -52,6 +68,7 @@ static cardio::promise<void> watch_worker(std::shared_ptr<GSubprocess> process,
         return g_subprocess_wait_finish(process.get(), result, error) != 0;
       });
   (void)co_await waiting;
+#endif
   if (auto session = weak.lock()) session->stop();
 }
 
@@ -67,8 +84,15 @@ static cardio::promise<Payload> request(const std::shared_ptr<Smb1Session> &sess
   std::exception_ptr failure;
   try {
     const smb1::Frame frame{++session->next_id, command, std::move(payload)};
-    co_await smb1::send_frame(g_subprocess_get_stdin_pipe(session->process.get()), frame, waiting.get());
-    auto response = co_await smb1::receive_frame(g_subprocess_get_stdout_pipe(session->process.get()), waiting.get());
+#ifdef _WIN32
+    auto input = session->process->channel.get();
+    auto output = input;
+#else
+    auto input = g_subprocess_get_stdout_pipe(session->process.get());
+    auto output = g_subprocess_get_stdin_pipe(session->process.get());
+#endif
+    co_await smb1::send_frame(output, frame, waiting.get());
+    auto response = co_await smb1::receive_frame(input, waiting.get());
     if (response.id != frame.id) throw std::runtime_error("SMB1 helper response identifier mismatch");
     if (response.command == Command::error) {
       Cursor error{response.payload.bytes};
@@ -325,6 +349,18 @@ cardio::promise<std::shared_ptr<RemoteFileClient>> open_smb1_server_async(
     throw std::invalid_argument("SMB1 on port 139 requires the server NetBIOS name");
   Smb1Cancellation deadline{cardio::cancellations::timeout(options.connection.connect_timeout_seconds * 1000)};
   Smb1Cancellation pending{cardio::cancellations::any(cancellation, deadline.get())};
+  auto session = std::make_shared<Smb1Session>();
+#ifdef _WIN32
+  std::string address;
+  try {
+    address = co_await smb1::resolve_ipv4(options.connection.address, options.connection.port, pending.get());
+  } catch (const cardio::canceled_exception &) {
+    if (!cancellation.is_cancellation_requested() && deadline.get().is_cancellation_requested())
+      throw RemoteFileError("SMB1 connection timed out.", true);
+    throw;
+  }
+  session->process = smb1::start_worker();
+#else
   const std::shared_ptr<GResolver> resolver(g_resolver_get_default(), g_object_unref);
   auto lookup = cardio::gio::submit<GList *>(
       [resolver, address = options.connection.address](GCancellable *cancel, GAsyncReadyCallback callback, void *data) {
@@ -354,8 +390,8 @@ cardio::promise<std::shared_ptr<RemoteFileClient>> open_smb1_server_async(
     const std::string message = error ? error->message : "Could not start SMB1 worker";
     g_clear_error(&error); throw RemoteFileError(message, true);
   }
-  auto session = std::make_shared<Smb1Session>();
   session->process = std::shared_ptr<GSubprocess>(process, g_object_unref);
+#endif
   session->timeout_ms = options.connection.connect_timeout_seconds * 1000;
   session->reaped.emplace(watch_worker(session->process, session));
   Payload payload; payload.text(address);

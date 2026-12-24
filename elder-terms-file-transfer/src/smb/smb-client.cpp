@@ -988,9 +988,7 @@ cardio::promise<std::shared_ptr<RemoteFileClient>> open_smb_client_async(
 }
 
 cardio::promise<void> stop_smb_client_async(std::shared_ptr<RemoteFileClient> client) {
-#ifndef _WIN32
   co_await stop_smb1_client_async(client);
-#endif
   if (auto smb = std::dynamic_pointer_cast<SmbClient>(client)) co_await smb->stop_async();
   if (auto server = std::dynamic_pointer_cast<SmbServerClient>(client)) co_await server->stop_async();
 }
@@ -998,11 +996,7 @@ cardio::promise<void> stop_smb_client_async(std::shared_ptr<RemoteFileClient> cl
 cardio::promise<std::shared_ptr<RemoteFileClient>> open_smb_server_async(
     SmbClientOpenOptions options, cardio::cancellation cancellation) {
   if (options.connection.version == "1") {
-#ifdef _WIN32
-    throw std::invalid_argument("SMB1 worker is unavailable on Windows");
-#else
     co_return co_await open_smb1_server_async(std::move(options), cancellation);
-#endif
   }
   cancellation.throw_if_cancellation_requested();
   if (!options.connection.validation_errors.empty()) throw std::invalid_argument(options.connection.validation_errors.front());

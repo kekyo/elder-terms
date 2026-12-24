@@ -1,0 +1,46 @@
+--- a/src/netbios_session.c
++++ b/src/netbios_session.c
+@@ -1,1 +1,5 @@
++/*
++ * Modified for elder-terms (LGPL-2.1-or-later).
++ * 2026-12-25: Use WinSock option buffers and detect asynchronous connect results.
++ */
+ /*****************************************************************************
+@@ -126,2 +130,2 @@
+-                if (getsockopt(s->socket, SOL_SOCKET, SO_ERROR, &ret,
++                if (getsockopt(s->socket, SOL_SOCKET, SO_ERROR, (char *)&ret,
+                                &(socklen_t){ sizeof (ret) }) || ret)
+--- a/src/netbios_ns.c
++++ b/src/netbios_ns.c
+@@ -1,1 +1,5 @@
++/*
++ * Modified for elder-terms (LGPL-2.1-or-later).
++ * 2026-12-25: Use the WinSock byte pointer and signed address length types.
++ */
+ /*****************************************************************************
+@@ -510,5 +514,5 @@
+-            size = recvfrom(sock, ns->buffer, RECV_BUFFER_SIZE, 0,
++            size = recvfrom(sock, (char *)ns->buffer, RECV_BUFFER_SIZE, 0,
+                            (struct sockaddr *)&addr, &addr_len);
+             if (size < 0)
+                 return -1;
+-            if (wait_ip != 0 && addr_len >= sizeof(struct sockaddr_in))
++            if (wait_ip != 0 && addr_len >= (socklen_t)sizeof(struct sockaddr_in))
+--- a/src/netbios_session.c
++++ b/src/netbios_session.c
+@@ -97,2 +97,2 @@
+-        if (errno != EINPROGRESS && errno != EINTR)
++        if (WSAGetLastError() != WSAEWOULDBLOCK)
+             goto error;
+@@ -103,2 +103,2 @@
+-            fd_set read_fds, write_fds;
++            fd_set read_fds, write_fds, except_fds;
+             int nfds, ret;
+@@ -116,3 +116,5 @@
+-            ret = select(nfds, &read_fds, &write_fds, NULL, NULL);
+-            if (ret < 0)
++            FD_ZERO(&except_fds);
++            FD_SET(s->socket, &except_fds);
++            ret = select(nfds, &read_fds, &write_fds, &except_fds, NULL);
++            if (ret < 0 || FD_ISSET(s->socket, &except_fds))
+                 goto error;

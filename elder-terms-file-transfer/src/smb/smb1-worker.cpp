@@ -3,13 +3,20 @@
 // Under MIT.
 // https://github.com/kekyo/elder-terms/
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <glib.h>
+#endif
 #include "smb1-protocol.h"
 extern "C" {
 #include <bdsm/bdsm.h>
 }
+#ifndef _WIN32
 #include <gio/gunixinputstream.h>
 #include <gio/gunixoutputstream.h>
 #include <arpa/inet.h>
+#endif
 #include <algorithm>
 #include <clocale>
 #include <iostream>
@@ -267,10 +274,17 @@ static Payload execute(Worker &worker, Command command, Cursor &request) {
 
 static cardio::promise<void> serve() {
   Worker worker;
+#ifdef _WIN32
+  const auto reader = GetStdHandle(STD_INPUT_HANDLE);
+  const auto writer = GetStdHandle(STD_OUTPUT_HANDLE);
+#else
   const std::unique_ptr<GInputStream, decltype(&g_object_unref)> input(g_unix_input_stream_new(0, false), g_object_unref);
   const std::unique_ptr<GOutputStream, decltype(&g_object_unref)> output(g_unix_output_stream_new(1, false), g_object_unref);
+  const auto reader = input.get();
+  const auto writer = output.get();
+#endif
   for (;;) {
-    const auto frame = co_await receive_frame(input.get(), {});
+    const auto frame = co_await receive_frame(reader, {});
     Frame response{frame.id, frame.command, {}};
     bool lost = false;
     try {
@@ -283,26 +297,37 @@ static cardio::promise<void> serve() {
       response.payload.number(lost);
       response.payload.text(error.what());
     }
-    co_await send_frame(output.get(), response, {});
+    co_await send_frame(writer, response, {});
     if (lost) co_return;
   }
 }
 
 } // namespace elder_terms::smb1
 
+static cardio::promise<void> run_worker(auto &group, int &status) {
+  try { co_await elder_terms::smb1::serve(); }
+  catch (const std::exception &error) { std::cerr << error.what() << '\n'; status = 1; }
+  group.shutdown();
+}
+
 int main() {
+#ifdef _WIN32
+  WSADATA data{};
+  if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return 1;
+  cardio::dispatcher_group group;
+  cardio::dispatcher_host_win32_auto dispatcher(group);
+#else
   // libdsm may call setlocale itself. Set the environment in this isolated
   // process so that every library call uses the same UTF-8 API boundary.
   if (setenv("LC_ALL", "C.UTF-8", 1) != 0 || !std::setlocale(LC_ALL, "")) return 1;
   cardio::dispatcher_group_glib group;
   cardio::dispatcher_host_glib_auto dispatcher(group);
+#endif
   int status = 0;
-  const auto run = [&]() -> cardio::promise<void> {
-    try { co_await elder_terms::smb1::serve(); }
-    catch (const std::exception &error) { std::cerr << error.what() << '\n'; status = 1; }
-    group.shutdown();
-  };
-  auto pending = run();
+  auto pending = run_worker(group, status);
   dispatcher.park();
+#ifdef _WIN32
+  WSACleanup();
+#endif
   return status;
 }
