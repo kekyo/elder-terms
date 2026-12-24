@@ -10,14 +10,14 @@
 
 namespace elder_terms {
 
-static std::string glib_error_message(GError *error) {
+inline std::string glib_error_message(GError *error) {
   if (error == nullptr || error->message == nullptr) {
     return "unknown error";
   }
   return error->message;
 }
 
-static std::string key_file_string(GKeyFile *key_file,
+inline std::string key_file_string(GKeyFile *key_file,
                                    const std::string &group,
                                    const char *key, GError **error) {
   gchar *value = g_key_file_get_string(key_file, group.c_str(), key, error);

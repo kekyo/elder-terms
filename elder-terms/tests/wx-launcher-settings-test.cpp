@@ -67,6 +67,8 @@ public:
     {
       std::ofstream global(root / "global.ini");
       global << "[terminal]\nwidth=132\n";
+      std::ofstream themes(root / "theme.ini");
+      themes << "[theme.readable]\nname=Readable\n[theme.readable.terminal]\nwidth=69\n";
       std::ofstream local(root / "connections" / "Local.ini");
       local << "[general]\ntype=local\n[local]\ncommand_line=/bin/sh\n";
       local << "[macro.reply]\nregex=^hello$\nsend=world\n"
@@ -144,6 +146,19 @@ public:
     const std::string restored_contents(std::istreambuf_iterator<char>(restored), {});
     const bool reset_to_global = width && width->GetValue() == "132" &&
         restored_contents.find("width=") == std::string::npos;
+    auto *theme = dynamic_cast<wxChoice *>(find_named(notebook, "connection-theme"));
+    if (theme && theme->GetCount() == 2) {
+      theme->SetSelection(1);
+      wxCommandEvent select(wxEVT_CHOICE, theme->GetId());
+      select.SetEventObject(theme);
+      theme->GetEventHandler()->ProcessEvent(select);
+      launcher->GetEventHandler()->ProcessEvent(save);
+    }
+    std::ifstream themed(root / "connections" / "Local.ini");
+    const std::string themed_contents(std::istreambuf_iterator<char>(themed), {});
+    const bool theme_saved = theme && theme->GetStringSelection() == "Readable" &&
+        width && width->GetValue() == "69" && themed_contents.find("theme=readable") != std::string::npos &&
+        themed_contents.find("width=") == std::string::npos;
     auto *macro_list = dynamic_cast<wxListBox *>(find_named(notebook, "macro-rule-list"));
     auto *link_list = dynamic_cast<wxListBox *>(find_named(notebook, "hyperlink-rule-list"));
     auto *macro_id = dynamic_cast<wxTextCtrl *>(find_named(notebook, "macro-rule-id"));
@@ -214,7 +229,7 @@ public:
     if (!aligned) std::fputs("General labels and controls are not aligned in rows\n", stderr);
     if (!common_pages || !connection_pages)
       std::fputs("Relevant settings tabs or controls are missing\n", stderr);
-    if (!inherited || !persisted || !reset_to_global)
+    if (!theme_saved || !inherited || !persisted || !reset_to_global)
       std::fputs("Shared setting inheritance or save failed\n", stderr);
     if (!rules_loaded || !rule_saved)
       std::fputs("Macro or hyperlink rule edit failed\n", stderr);
@@ -222,7 +237,7 @@ public:
       std::fputs("Macro or hyperlink priority move failed\n", stderr);
     if (!global_saved) std::fputs("Application settings edit failed\n", stderr);
     std::exit(navigation && usable_editors && aligned && common_pages && connection_pages && inherited &&
-              persisted && reset_to_global && rules_loaded && rule_saved &&
+              persisted && reset_to_global && theme_saved && rules_loaded && rule_saved &&
               priorities_saved &&
               global_saved ? 0 : 1);
   }

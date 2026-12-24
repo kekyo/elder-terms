@@ -28,17 +28,24 @@ cat > "$temp/open" <<'ACTION'
 printf '%s\n' "$@" > "$OUT/action"
 ACTION
 chmod +x "$temp"/{peer,open}
+cat > "$temp/theme.ini" <<'THEME'
+[theme.readable]
+name=Readable
+[theme.readable.terminal]
+width=69
+height=21
+font_size_dip=20
+THEME
 cat > "$temp/connections/Profile.ini" <<INI
 [general]
 type=local
+theme=readable
 indicator_color=#ff0000
 indicator_off_color=#0000ff
 [local]
 command_line=$temp/peer
 [terminal]
-width=69
 height=19
-font_size_dip=20
 padding_dip=0
 [log]
 enabled=true

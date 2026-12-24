@@ -13,6 +13,8 @@ LDLIBS += -lglib-2.0 -lboxrig
 
 LIB_SOURCES := src/settings/settings-store.cpp \
   src/settings/settings-store-io.cpp \
+  src/settings/settings-theme.cpp \
+  src/settings/settings-store-extensions.cpp \
   src/settings/settings-key-file-write.cpp \
   src/settings/local-session-settings.cpp \
   src/settings/local-session-settings-io.cpp \

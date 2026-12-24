@@ -11,23 +11,8 @@
 #include "connection-catalog.h"
 #include "../../elder-terms-terminal/src/wx/terminal-host.h"
 #include "../../shared/src/settings/settings-path.h"
-#include <elder-terms/settings/settings-store-io.h>
+#include <elder-terms/settings.h>
 
-#include <elder-terms/settings/local-session-settings.h>
-#include <elder-terms/settings/ftp-settings.h>
-#include <elder-terms/settings/http-settings.h>
-#include <elder-terms/settings/webdav-settings.h>
-#include <elder-terms/settings/smb-settings.h>
-#include <elder-terms/settings/nfs-settings.h>
-#include <elder-terms/settings/serial-settings.h>
-#include <elder-terms/settings/ssh-settings.h>
-#include <elder-terms/settings/telnet-settings.h>
-#include <elder-terms/settings/general-settings.h>
-#include <elder-terms/settings/terminal-settings.h>
-#include <elder-terms/settings/transfer-settings.h>
-#include <elder-terms/settings/log-settings.h>
-#include <elder-terms/settings/ssh-proxy-settings.h>
-#include <elder-terms/settings/sftp-settings.h>
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -75,16 +60,18 @@ static std::vector<SettingDefinition> kind_definitions(const std::string &kind) 
                        std::make_move_iterator(values.begin()),
                        std::make_move_iterator(values.end()));
   };
-  if (kind == "ssh") append(ssh_connection_setting_definitions());
-  else if (kind == "telnet") append(telnet_connection_setting_definitions());
-  else if (kind == "serial") append(serial_connection_setting_definitions());
-  else if (kind == "ftp") append(ftp_connection_setting_definitions());
-  else if (kind == "http") append(http_connection_setting_definitions());
-  else if (kind == "webdav") append(webdav_connection_setting_definitions());
-  else if (kind == "smb") append(smb_connection_setting_definitions());
-  else if (kind == "nfs") append(nfs_connection_setting_definitions());
-  else append(local_shell_connection_setting_definitions());
+  if (kind.empty() || kind == "ssh") append(ssh_connection_setting_definitions());
+  if (kind.empty() || kind == "telnet") append(telnet_connection_setting_definitions());
+  if (kind.empty() || kind == "serial") append(serial_connection_setting_definitions());
+  if (kind.empty() || kind == "ftp") append(ftp_connection_setting_definitions());
+  if (kind.empty() || kind == "http") append(http_connection_setting_definitions());
+  if (kind.empty() || kind == "webdav") append(webdav_connection_setting_definitions());
+  if (kind.empty() || kind == "smb") append(smb_connection_setting_definitions());
+  if (kind.empty() || kind == "nfs") append(nfs_connection_setting_definitions());
+  if (kind.empty() || kind == "local") append(local_shell_connection_setting_definitions());
   append(general_setting_definitions("elder-terms"));
+  definitions.push_back({.key = general_theme_setting_key(), .default_value = std::string(),
+                         .retain_invalid = true});
   append(terminal_setting_definitions(default_terminal_display_settings(14)));
   append(transfer_setting_definitions());
   append(terminal_log_setting_definitions());
@@ -126,7 +113,7 @@ static bool links_field(const SettingKey &key) {
        key.name == "osc8_link_decoration");
 }
 
-static bool load_remote_store(SettingsStore *store, const std::string &kind,
+static bool load_launcher_store(SettingsStore *store, const std::string &kind,
                               const std::filesystem::path &global_path,
                               const std::optional<std::filesystem::path> &profile_path,
                               std::string *reason) {
@@ -136,6 +123,15 @@ static bool load_remote_store(SettingsStore *store, const std::string &kind,
     *reason = error.what();
     return false;
   }
+  auto context = std::make_shared<SettingsThemeContext>();
+  context->global = *store;
+  context->global_path = global_path;
+  context->theme_path = global_path.parent_path() / "theme.ini";
+  // A theme may contain values for other transports. Validate the entire
+  // catalog, but apply only the definitions used by this connection.
+  context->catalog = load_settings_themes(context->theme_path,
+                                          create_settings_store(kind_definitions({})));
+  store->theme_context = context;
   if (!profile_path) return true;
   GError *error = nullptr;
   std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> file(g_key_file_new(), g_key_file_unref);
@@ -152,6 +148,10 @@ static bool load_remote_store(SettingsStore *store, const std::string &kind,
   for (auto &entry : store->entries) entry.definition.retain_invalid = true;
   load_settings_store_from_key_file(store, file.get(), &warnings);
   load_connection_rules_from_key_file(store, file.get(), &warnings);
+  if (!selected_settings_theme(*store).empty() && !rebase_settings_theme(store, context)) {
+    *reason = "Unavailable theme: " + selected_settings_theme(*store);
+    return false;
+  }
   for (const auto &entry : store->entries) {
     if (entry.definition.key.section == kind && !entry.validation_error.empty()) {
       *reason = "Invalid [" + kind + "] " + entry.definition.key.name +
@@ -180,6 +180,7 @@ class LocalLauncher final : public wxFrame {
   wxNotebook *pages;
   wxTextCtrl *name;
   wxChoice *connection_kind;
+  wxChoice *theme;
   wxButton *save;
   wxButton *open;
   Field command{local_command_line_setting_key()};
@@ -389,6 +390,41 @@ class LocalLauncher final : public wxFrame {
   }
 #endif
 
+  void show_themes() {
+    theme->Clear();
+    theme->Append(_("No theme"));
+    const auto id = selected_settings_theme(store);
+    int selected = 0;
+    if (store.theme_context && store.theme_context->catalog.loaded) {
+      for (const auto &item : store.theme_context->catalog.themes) {
+        const auto index = theme->Append(wxString::FromUTF8(item.name));
+        if (item.id == id) selected = index;
+      }
+    }
+    if (!id.empty() && !selected)
+      selected = theme->Append(_("Unavailable") + ": " + wxString::FromUTF8(id));
+    theme->SetSelection(selected);
+    theme->Enable(theme->GetCount() > 1);
+  }
+
+  void change_theme() {
+    if (!store.theme_context) return;
+    const auto &catalog = store.theme_context->catalog;
+    const auto index = theme->GetSelection();
+    if (index == 0) clear_explicit_setting_value(&store, general_theme_setting_key());
+    else if (index > 0 && static_cast<std::size_t>(index) <= catalog.themes.size() && catalog.loaded)
+      set_explicit_setting_value(&store, general_theme_setting_key(), catalog.themes[index - 1].id);
+    else return;
+    rebase_settings_theme(&store, store.theme_context);
+    // Pending text edits have not yet been validated. Keep them while
+    // recalculating fields that still inherit their value.
+    for (auto *field : active_fields()) {
+      if (!field->edited) show_field(*field);
+    }
+    show_themes();
+    changed();
+  }
+
   void select(int index) {
     current.reset();
     dirty = false;
@@ -396,7 +432,7 @@ class LocalLauncher final : public wxFrame {
     list->SetSelection(index);
     name->SetEditable(index == wxNOT_FOUND);
     std::string reason;
-    load_remote_store(&store, "local", directory.parent_path() / "global.ini",
+    load_launcher_store(&store, "local", directory.parent_path() / "global.ini",
                       std::nullopt, &reason);
     if (index == wxNOT_FOUND) {
       name->ChangeValue("");
@@ -406,12 +442,12 @@ class LocalLauncher final : public wxFrame {
       name->ChangeValue(wxString::FromUTF8(profile.name));
       auto loaded = load_local_shell_settings(*current, inherited);
       if (loaded.status == LocalShellSettingsLoadStatus::loaded)
-        load_remote_store(&store, "local", directory.parent_path() / "global.ini",
+        load_launcher_store(&store, "local", directory.parent_path() / "global.ini",
                           current, &reason);
       else if (loaded.status == LocalShellSettingsLoadStatus::connection_kind_mismatch) {
         selected_kind = remote_kind(*current);
         if (selected_kind.empty()) reason = _("Unsupported connection type").utf8_string();
-        else load_remote_store(&store, selected_kind,
+        else load_launcher_store(&store, selected_kind,
                                directory.parent_path() / "global.ini", current, &reason);
       }
       else
@@ -432,6 +468,7 @@ class LocalLauncher final : public wxFrame {
     if (selected_kind == "serial") refresh_serial_ports();
 #endif
     for (auto *field : active_fields()) show_field(*field);
+    show_themes();
     macro_editor->load(store);
     link_editor->load(store);
     const bool valid = reason.empty();
@@ -609,7 +646,7 @@ class LocalLauncher final : public wxFrame {
     }
     SettingsStore saved;
     std::string reason;
-    if (!load_remote_store(&saved, "local", directory.parent_path() / "global.ini",
+    if (!load_launcher_store(&saved, "local", directory.parent_path() / "global.ini",
                            path, &reason)) {
       SetStatusText(wxString::FromUTF8(reason));
       return;
@@ -666,6 +703,11 @@ public:
                           _("FTP/FTPS"), _("HTTP/HTTPS"), _("WebDAV"), _("SMB 2/3"), _("NFS")})
       connection_kind->Append(label);
     form->Add(connection_kind, 1, wxEXPAND | wxRIGHT, gap);
+    form->Add(new wxStaticText(general, wxID_ANY, _("Theme")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
+    theme = new wxChoice(general, wxID_ANY);
+    theme->SetName("connection-theme");
+    theme->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) { change_theme(); });
+    form->Add(theme, 1, wxEXPAND | wxRIGHT, gap);
     general->SetSizer(form);
     general->SetScrollRate(0, FromDIP(12));
     auto *local_form = new wxFlexGridSizer(2, gap, gap);
@@ -946,17 +988,14 @@ public:
                       selection == 5 ? "http" : selection == 6 ? "webdav" :
                       selection == 7 ? "smb" : selection == 8 ? "nfs" : "local";
       std::string reason;
-      if (selected_kind == "local")
-        load_remote_store(&store, "local", directory.parent_path() / "global.ini",
+      load_launcher_store(&store, selected_kind, directory.parent_path() / "global.ini",
                           std::nullopt, &reason);
-      else load_remote_store(&store, selected_kind,
-                             directory.parent_path() / "global.ini", std::nullopt,
-                             &reason);
       pages->SetSelection(kind_page());
 #ifdef _WIN32
       if (selected_kind == "serial") refresh_serial_ports();
 #endif
       for (auto *field : active_fields()) show_field(*field);
+      show_themes();
       macro_editor->load(store);
       link_editor->load(store);
       pages->Enable(reason.empty());
