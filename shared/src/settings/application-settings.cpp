@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include <elder-terms/settings/application-settings.h>
+#include "settings-path.h"
 
 #include <string>
 
@@ -161,7 +162,7 @@ ApplicationUiLanguage load_application_ui_language_preference(
     const std::filesystem::path &global_config_path) {
   GKeyFile *key_file = g_key_file_new();
   GError *error = nullptr;
-  if (!g_key_file_load_from_file(key_file, global_config_path.c_str(),
+  if (!g_key_file_load_from_file(key_file, glib_filename(global_config_path).c_str(),
                                  G_KEY_FILE_NONE, &error)) {
     g_clear_error(&error);
     g_key_file_unref(key_file);

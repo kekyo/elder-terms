@@ -2,13 +2,14 @@ CXX = x86_64-w64-mingw32-g++
 AR = x86_64-w64-mingw32-ar
 GLIB_PREFIX ?= /ucrt64
 RUNTIME_PREFIX ?= $(GLIB_PREFIX)
+BOXRIG_PREFIX ?= ../deps/boxrig/build/win32-sdk
 BUILD_DIR ?= ../.build/win32-settings
 
-CPPFLAGS += -Iinclude -I$(GLIB_PREFIX)/include -I$(GLIB_PREFIX)/include/glib-2.0
+CPPFLAGS += -Iinclude -I$(BOXRIG_PREFIX)/include -I$(GLIB_PREFIX)/include -I$(GLIB_PREFIX)/include/glib-2.0
 CPPFLAGS += -I$(GLIB_PREFIX)/lib/glib-2.0/include
 CXXFLAGS += -std=c++20 -Wall -Wextra -Werror -MMD -MP
-LDFLAGS += -L$(GLIB_PREFIX)/lib
-LDLIBS += -lglib-2.0
+LDFLAGS += -L$(GLIB_PREFIX)/lib -L$(BOXRIG_PREFIX)/lib
+LDLIBS += -lglib-2.0 -lboxrig
 
 LIB_SOURCES := src/settings/settings-store.cpp \
   src/settings/settings-store-io.cpp \
@@ -17,11 +18,17 @@ LIB_SOURCES := src/settings/settings-store.cpp \
   src/settings/local-session-settings-io.cpp \
   src/settings/hyperlink-settings-format.cpp \
   src/settings/general-settings.cpp \
+  src/settings/application-settings.cpp \
   src/settings/terminal-settings.cpp \
   src/settings/transfer-settings.cpp \
   src/settings/log-settings.cpp \
   src/settings/sftp-settings.cpp \
   src/settings/titlebar-effects.cpp \
+  src/settings/connection-rules.cpp \
+  src/settings/macro-settings.cpp \
+  src/settings/hyperlink-settings.cpp \
+  src/settings/regular-expression.cpp \
+  src/settings/regex-capture-template.cpp \
   src/key-binding-win32.cpp
 OBJECTS := $(addprefix $(BUILD_DIR)/,$(LIB_SOURCES:.cpp=.o))
 TEST_OBJECT := $(BUILD_DIR)/tests/win32-settings-roundtrip.o
