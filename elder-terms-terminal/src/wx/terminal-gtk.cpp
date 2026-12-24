@@ -6,7 +6,10 @@
 #include "terminal-host.h"
 #include "terminal-shortcut.h"
 #include "../terminal-runtime.h"
+#include "../terminal-transports.h"
+#include "../../../shared/src/connection-runtime/inline-prompt.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <wx/frame.h>
 #include <wx/nativewin.h>
@@ -18,7 +21,9 @@ class GtkTerminalHost final : public TerminalHost {
   cardio::dispatcher_group_glib group;
   cardio::dispatcher_host_glib_auto dispatcher{group};
   GtkWidget *box = nullptr;
+  GtkWidget *attachment = nullptr;
   TerminalRuntime *runtime = nullptr;
+  std::shared_ptr<InlinePromptController> prompt;
   std::function<void()> closed;
   bool stopping = false;
 
@@ -27,8 +32,34 @@ class GtkTerminalHost final : public TerminalHost {
   }
 
   cardio::promise<void> disconnect() {
+    if (prompt) cancel_inline_prompt(prompt);
     co_await terminal_runtime_disconnect(runtime);
     closed();
+  }
+
+  cardio::promise<SshUserPromptResponse> ask_ssh(
+      const SshUserPrompt &question, cardio::cancellation cancellation) {
+    if (stopping || !prompt) co_return SshUserPromptResponse{};
+    InlinePromptRequest request{
+        .title = question.title.empty() ? "SSH" : question.title,
+        .message = question.message,
+        .monospace_message = question.monospace_message,
+        .accept_label = question.kind == SshUserPromptKind::host_key
+                            ? "Accept" : "Connect",
+        .cancel_label = "Cancel",
+        .initial_text = question.initial_text,
+        .input_required = question.input_required,
+        .echo = question.echo,
+        .cancel_visible = true,
+        .accept_visible = question.accept_visible,
+        .alternative_label = "Reset and Connect",
+        .alternative_visible = question.host_key_reset_available,
+    };
+    auto pending = prompt_inline_async(prompt, std::move(request), cancellation);
+    auto response = co_await pending;
+    if (!stopping) focus();
+    co_return SshUserPromptResponse{
+        response.accepted, std::move(response.text), response.alternative};
   }
 
   void clipboard(boxrig_ui_view_action action) {
@@ -41,12 +72,29 @@ class GtkTerminalHost final : public TerminalHost {
 
 public:
   ~GtkTerminalHost() override {
+    if (prompt) cancel_inline_prompt(prompt);
     if (runtime) destroy_terminal_runtime(runtime);
     group.shutdown();
   }
 
-  bool start(wxWindow &parent, const LocalShellConnectionSettings &settings,
+  bool start(wxWindow &parent, const TerminalSource &source,
              std::function<void()> on_close) {
+    std::optional<TerminalConnectionProfile> remote;
+    if (const auto *profile = std::get_if<RemoteConnectionProfile>(&source)) {
+      const auto loaded = load_settings(
+          SettingsLoadOptions{
+              .config_path = profile->path,
+              .startup_config_path = std::nullopt,
+              .global_config_path = default_global_config_path(),
+          }, 12.0);
+      remote = terminal_connection_profile(loaded.store);
+      if (!loaded.loaded || !remote ||
+          remote->kind != TerminalConnectionKind::ssh ||
+          std::get<SshConnectionSettings>(remote->settings).endpoint.address.empty()) {
+        std::fputs("Cannot open SSH connection profile\n", stderr);
+        return false;
+      }
+    }
     closed = std::move(on_close);
     box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     auto *native = new wxNativeWindow(&parent, wxID_ANY, box);
@@ -54,8 +102,17 @@ public:
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(native, 1, wxEXPAND);
     parent.SetSizer(sizer);
-    gtk_widget_show(box);
-    runtime = create_terminal_runtime(window(), GTK_BOX(box), GTK_BOX(box),
+    auto *overlay = gtk_overlay_new();
+    attachment = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_pack_start(GTK_BOX(box), overlay, TRUE, TRUE, 0);
+    gtk_container_add(GTK_CONTAINER(overlay), attachment);
+    if (remote) {
+      auto widgets = create_inline_prompt_widgets("wx_ssh_prompt");
+      gtk_overlay_add_overlay(GTK_OVERLAY(overlay), widgets.panel);
+      prompt = create_inline_prompt_controller(widgets);
+    }
+    gtk_widget_show_all(box);
+    runtime = create_terminal_runtime(window(), GTK_BOX(box), GTK_BOX(attachment),
                                       TerminalAmbiguousWidth::narrow);
     if (!runtime) return false;
     terminal_runtime_set_host_callbacks(runtime, {
@@ -74,8 +131,33 @@ public:
     terminal_runtime_set_changed_callback(runtime, [](void *context) {
       auto *host = static_cast<GtkTerminalHost *>(context);
       const auto state = terminal_runtime_connection_state(host->runtime);
-      if (state.phase == TerminalConnectionPhase::closed) host->stop();
+      if (state.phase == TerminalConnectionPhase::closed) {
+        if (!state.cancelled &&
+            (state.operation_error || !state.operation_error_message.empty()))
+          std::fprintf(stderr, "Terminal connection failed: %s\n",
+                       state.operation_error_message.empty()
+                           ? g_strerror(state.operation_error)
+                           : state.operation_error_message.c_str());
+        host->stop();
+      }
     }, this);
+    if (remote) {
+      terminal_runtime_request_input_settings(runtime, remote->text_settings);
+      TerminalSessionCallbacks callbacks;
+      callbacks.ssh_prompt = [this](const SshUserPrompt &question,
+                                    cardio::cancellation cancellation) {
+        return ask_ssh(question, cancellation);
+      };
+      const auto &profile = std::get<RemoteConnectionProfile>(source);
+      AuthenticatedSshTransportOptions options{
+          profile.known_hosts_file, {}, remote->ssh_proxy};
+      auto request = make_ssh_transport_request(
+          std::get<SshConnectionSettings>(remote->settings),
+          remote->text_settings.encoding, std::move(callbacks),
+          std::move(options));
+      return terminal_runtime_connect_transport(runtime, std::move(request));
+    }
+    const auto &settings = std::get<LocalShellConnectionSettings>(source);
     terminal_runtime_request_input_settings(runtime, {});
     TerminalLocalCommand command{
         .arguments = settings.argv,
@@ -115,10 +197,10 @@ public:
 };
 
 std::unique_ptr<TerminalHost> create_terminal_host(
-    wxWindow &parent, const LocalShellConnectionSettings &settings,
+    wxWindow &parent, const TerminalSource &source,
     std::function<void()> closed) {
   auto host = std::make_unique<GtkTerminalHost>();
-  if (!host->start(parent, settings, std::move(closed))) return {};
+  if (!host->start(parent, source, std::move(closed))) return {};
   return host;
 }
 

@@ -898,7 +898,7 @@ if wxgtk_dep.found()
   ]
   wx_terminal = executable('wx-terminal',
     wx_shell_sources + ['src/wx/terminal-gtk.cpp'],
-    dependencies: [boxrig_runtime_dep, wxgtk_dep])
+    dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep])
   if get_option('build_tests') and find_program('xvfb-run', required: false).found()
     test('wx-terminal-profile', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-profile.sh'), wx_terminal], timeout: 30)
@@ -906,6 +906,10 @@ if wxgtk_dep.found()
   if get_option('build_tests') and find_program('xvfb-run', required: false).found() and find_program('xdotool', required: false).found() and find_program('xprop', required: false).found()
     test('wx-local-launcher', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-local-launcher.sh'), wx_terminal], timeout: 30)
+    if find_program('/usr/sbin/sshd', required: false).found() and find_program('socat', required: false).found() and find_program('ssh-keygen', required: false).found()
+      test('wx-terminal-ssh', find_program('xvfb-run'),
+        args: ['-a', files('tests/wx-terminal-ssh.sh'), wx_terminal], timeout: 45)
+    endif
     wx_refuse = executable('wx-terminal-refuse',
       wx_shell_sources + ['tests/wx-terminal-refuse.cpp'],
       dependencies: [boxrig_runtime_dep, wxgtk_dep])

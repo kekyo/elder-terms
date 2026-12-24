@@ -5,14 +5,27 @@
 
 #pragma once
 
+#include <elder-terms/settings/local-session-settings.h>
+#include <filesystem>
 #include <functional>
 #include <memory>
+#include <string>
+#include <variant>
 
 class wxWindow;
 
 namespace elder_terms {
 
-struct LocalShellConnectionSettings;
+/** A remote profile whose transport is resolved by the platform host. */
+struct RemoteConnectionProfile {
+  /** The requested connection INI file. */
+  std::filesystem::path path;
+  /** Optional known_hosts file for an isolated SSH test server. */
+  std::string known_hosts_file;
+};
+
+/** A local command or a saved connection requiring a transport. */
+using TerminalSource = std::variant<LocalShellConnectionSettings, RemoteConnectionProfile>;
 
 /** A live shell with a native display owned by the current UI thread. */
 struct TerminalHost {
@@ -33,15 +46,15 @@ struct TerminalHost {
 };
 
 /**
- * Opens a local shell and embeds its terminal in the supplied panel.
+ * Opens a connection and embeds its terminal in the supplied panel.
  * @param parent Panel which remains alive until the host is released.
- * @param settings Validated arguments and terminal type for the child process.
+ * @param source Local shell settings or the remote connection to open.
  * @param closed Notifies the owner exactly once after the connection closes.
  * The owner must defer disposal until the callback returns.
  * @return The live host or an empty pointer if startup failed.
  */
 std::unique_ptr<TerminalHost> create_terminal_host(
-    wxWindow &parent, const LocalShellConnectionSettings &settings,
+    wxWindow &parent, const TerminalSource &source,
     std::function<void()> closed);
 
 }

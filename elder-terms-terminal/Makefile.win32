@@ -23,11 +23,12 @@ CXXFLAGS += -std=c++20 -Wall -Wextra -Werror
 LDFLAGS += -L$(BOXRIG_PREFIX)/lib -L$(CARDIO_LIB_DIR) -L$(GLIB_PREFIX)/lib
 LDLIBS += $(shell $(WX_CONFIG) --libs core,base) -lcardio
 LDLIBS += -Wl,--start-group -lboxrig-win32 -lboxrig-session -lboxrig-ui -lboxrig -Wl,--end-group
-LDLIBS += -lglib-2.0 -limm32 -lgdi32 -lcomctl32 -lole32 -luuid -lshell32 -luser32
+LDLIBS += -lglib-2.0 -lssh -lws2_32 -limm32 -lgdi32 -lcomctl32 -lole32 -luuid -lshell32 -luser32
 
-SOURCES := src/wx/terminal-app.cpp src/wx/terminal-win32.cpp
+SOURCES := src/wx/terminal-app.cpp src/wx/terminal-win32.cpp src/wx/ssh-win32.cpp
 OBJECTS := $(addprefix $(BUILD_DIR)/,$(SOURCES:.cpp=.o))
 OBJECTS += $(BUILD_DIR)/launcher/wx-local-launcher.o $(BUILD_DIR)/launcher/connection-catalog.o
+OBJECTS += $(BUILD_DIR)/ssh-settings.o
 APPLICATION := $(BUILD_DIR)/elder-terms-terminal-win32.exe
 
 -include $(OBJECTS:.o=.d)
@@ -40,6 +41,10 @@ $(BUILD_DIR)/src/wx/%.o: src/wx/%.cpp Makefile.win32
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_DIR)/launcher/%.o: ../elder-terms/src/%.cpp Makefile.win32
+	mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD_DIR)/ssh-settings.o: ../shared/src/settings/ssh-settings.cpp Makefile.win32
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -56,13 +61,18 @@ $(APPLICATION): $(OBJECTS) $(BUILD_DIR)/wx-resources.o $(SETTINGS_LIBRARY)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 # Use DLLs from the same cross toolchain as the import libraries.
-.PHONY: stage test
+.PHONY: stage test test-ssh
 stage: $(APPLICATION)
 	cp $(WX_PREFIX)/bin/wxbase32u_gcc_custom.dll $(WX_PREFIX)/bin/wxmsw32u_core_gcc_custom.dll $(BUILD_DIR)/
 	cp $(CARDIO_LIB_DIR)/libcardio.dll $(BUILD_DIR)/
 	cp $(GLIB_PREFIX)/bin/libglib-2.0-0.dll $(GLIB_PREFIX)/bin/libintl-8.dll $(GLIB_PREFIX)/bin/libiconv-2.dll $(BUILD_DIR)/
 	cp $(RUNTIME_PREFIX)/bin/libpcre2-8-0.dll $(BUILD_DIR)/
+	cp $(GLIB_PREFIX)/bin/libssh.dll $(GLIB_PREFIX)/bin/libcrypto-4-x64.dll $(BUILD_DIR)/
+	cp $(RUNTIME_PREFIX)/bin/libwinpthread-1.dll $(RUNTIME_PREFIX)/bin/libz-1.dll $(BUILD_DIR)/
 	cp $(shell $(CXX) -print-file-name=libstdc++-6.dll) $(shell $(CXX) -print-file-name=libgcc_s_seh-1.dll) $(BUILD_DIR)/
 
 test: stage
 	ELDER_TERMS_WIN32_DIR="$(abspath $(BUILD_DIR))" ../node_modules/.bin/vitest run tests/wx-terminal-win32.test.ts
+
+test-ssh: stage
+	timeout 60 xvfb-run -a tests/wx-terminal-ssh.sh "$(abspath $(APPLICATION))"

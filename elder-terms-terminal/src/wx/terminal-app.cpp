@@ -106,14 +106,14 @@ class TerminalApp final : public wxApp {
     old->Destroy();
   }
 
-  bool open_shell(const LocalShellConnectionSettings &settings) {
+  bool open_terminal(const TerminalSource &source) {
     stopping = false;
     frame = create_frame();
     // Native terminal controls own Tab and Return, including IME commits.
     panel = new wxPanel(frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0);
     frame->GetSizer()->Add(panel, 1, wxEXPAND);
     frame->SetClientSize(frame->FromDIP(wxSize(800, 500)));
-    terminal = create_terminal_host(*panel, settings, [this] {
+    terminal = create_terminal_host(*panel, source, [this] {
       stopping = true;
       // The final I/O completion can still be using the host on its stack.
       CallAfter([this] {
@@ -148,25 +148,30 @@ public:
   bool OnInit() override {
     if ((argc == 2 || argc == 3) && argv[1] == "--launcher") {
       launcher = create_local_launcher(argc == 3 ? path_argument(argv[2]) : std::filesystem::path{},
-          [this](const LocalShellConnectionSettings &settings) { return open_shell(settings); });
+          [this](const LocalShellConnectionSettings &settings) { return open_terminal(settings); });
       SetTopWindow(launcher);
       launcher->Show();
       return true;
     }
     const auto defaults = create_settings_store(local_shell_connection_setting_definitions());
-    auto settings = local_shell_connection_settings(defaults);
-    if (argc == 3 && argv[1] == "-c") {
-      auto loaded = load_local_shell_settings(path_argument(argv[2]), defaults);
+    if (argc == 1) return open_terminal(local_shell_connection_settings(defaults));
+    if ((argc == 3 || argc == 4) && argv[1] == "-c") {
+      const auto path = path_argument(argv[2]);
+      auto loaded = load_local_shell_settings(path, defaults);
+      if (loaded.status == LocalShellSettingsLoadStatus::connection_kind_mismatch) {
+        wxString known_hosts;
+        if (argc == 4 && (!argv[3].StartsWith("--test-ssh-known-hosts-file=", &known_hosts) ||
+                          known_hosts.empty())) return false;
+        return open_terminal(RemoteConnectionProfile{path, known_hosts.utf8_string()});
+      }
       if (loaded.status != LocalShellSettingsLoadStatus::loaded) {
         std::fprintf(stderr, "Cannot open local connection: %s\n", loaded.error.c_str());
         return false;
       }
-      settings = std::move(loaded.settings);
-    } else if (argc != 1) {
-      std::fputs("Usage: wx-terminal [-c CONNECTION.ini | --launcher [CONFIG_DIR]]\n", stderr);
-      return false;
+      if (argc == 3) return open_terminal(std::move(loaded.settings));
     }
-    return open_shell(settings);
+    std::fputs("Usage: wx-terminal [-c CONNECTION.ini | --launcher [CONFIG_DIR]]\n", stderr);
+    return false;
   }
 };
 

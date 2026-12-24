@@ -5,6 +5,7 @@
 
 #include "terminal-host.h"
 #include "terminal-shortcut.h"
+#include "ssh-win32.h"
 
 #include <elder-terms/settings/local-session-settings.h>
 #include <boxrig/win32.h>
@@ -15,6 +16,7 @@
 #include <wx/utils.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdint>
 #include <memory>
@@ -61,6 +63,12 @@ class Win32TerminalHost final : public TerminalHost {
   cardio::cancellation_source cancellation;
   std::optional<cardio::promise<void>> activity_watch;
   std::optional<cardio::promise<void>> process_watch;
+  std::optional<TerminalTransport> remote;
+  std::optional<cardio::promise<void>> remote_write;
+  bool writing = false;
+  bool resize_pending = false;
+  std::size_t rows = 24;
+  std::size_t columns = 80;
   boxrig_terminal *terminal = nullptr;
   boxrig_ui_model *model = nullptr;
   boxrig_win32_pty *pty = nullptr;
@@ -150,9 +158,17 @@ class Win32TerminalHost final : public TerminalHost {
     boxrig_ui_layout_action action{};
     while (boxrig_win32_terminal_component_take_layout_action(component, &action)) {
       if (action.kind == BOXRIG_UI_LAYOUT_ACTION_GRID_RESIZE) {
-        if (boxrig_win32_pty_session_resize(session, action.value.grid_resize.rows,
-                action.value.grid_resize.columns) != BOXRIG_SESSION_OK ||
-            boxrig_win32_terminal_component_complete_grid_resize(
+        rows = action.value.grid_resize.rows;
+        columns = action.value.grid_resize.columns;
+        if (session) {
+          if (boxrig_win32_pty_session_resize(session, rows, columns) != BOXRIG_SESSION_OK)
+            return false;
+        } else {
+          if (boxrig_terminal_resize(terminal, rows, columns) != BOXRIG_STATUS_OK)
+            return false;
+          resize_pending = true;
+        }
+        if (boxrig_win32_terminal_component_complete_grid_resize(
                 component, action.revision, true) != BOXRIG_UI_OK) return false;
       } else if (action.kind == BOXRIG_UI_LAYOUT_ACTION_CONTENT_SIZE) {
         bool applied = false;
@@ -167,7 +183,7 @@ class Win32TerminalHost final : public TerminalHost {
   }
 
   void service() {
-    if (stopping || servicing || !session || !component) return;
+    if (stopping || servicing || !component) return;
     servicing = true;
     bool more = false;
     bool peer_closed = false;
@@ -175,7 +191,7 @@ class Win32TerminalHost final : public TerminalHost {
     for (int count = 0; count < 8; ++count) {
       boxrig_session_dispatch_result dispatch{};
       boxrig_ui_component_frame_result frame{};
-      if (boxrig_win32_pty_session_dispatch(session, &dispatch) != BOXRIG_SESSION_OK ||
+      if ((session && boxrig_win32_pty_session_dispatch(session, &dispatch) != BOXRIG_SESSION_OK) ||
           boxrig_ui_model_synchronize(model) != BOXRIG_UI_OK ||
           !service_layout() ||
           boxrig_win32_terminal_component_frame(component, &frame) != BOXRIG_UI_OK) {
@@ -199,16 +215,72 @@ class Win32TerminalHost final : public TerminalHost {
       if (failed) break;
       peer_closed = dispatch.peer_closed;
       more = frame.additional_dispatch ||
-          (boxrig_win32_pty_session_interests(session) &
-              BOXRIG_SESSION_INTEREST_DISPATCH) != 0;
+          (session && (boxrig_win32_pty_session_interests(session) &
+              BOXRIG_SESSION_INTEREST_DISPATCH) != 0);
       if (peer_closed || !more) break;
     }
+    const std::uint8_t *bytes = nullptr;
+    if (remote && !failed && !writing && !stopping &&
+        (resize_pending || boxrig_terminal_output_peek(terminal, &bytes)))
+      remote_write.emplace(flush_remote());
     servicing = false;
     if (failed || peer_closed) {
       stop();
     } else if (more) {
       request_frame(this);
     }
+  }
+
+  cardio::promise<void> flush_remote() {
+    writing = true;
+    try {
+      const auto cancel = cancellation.get_cancellation();
+      while (!stopping) {
+        if (std::exchange(resize_pending, false))
+          co_await remote->resize(rows, columns, cancel);
+        const std::uint8_t *bytes = nullptr;
+        const auto count = boxrig_terminal_output_peek(terminal, &bytes);
+        if (!count) break;
+        // boxrig invalidates the borrowed span on the next UI event.
+        const std::vector<unsigned char> copy(bytes, bytes + count);
+        if (boxrig_terminal_output_consume(terminal, count) != BOXRIG_STATUS_OK)
+          throw std::runtime_error("Cannot consume terminal output");
+        co_await remote->write(copy, cancel);
+      }
+    } catch (const std::exception &error) {
+      if (!stopping) {
+        std::fprintf(stderr, "Remote write failed: %s\n", error.what());
+        stop();
+      }
+    }
+    writing = false;
+  }
+
+  cardio::promise<void> watch_remote(TerminalTransportRequest request) {
+    try {
+      const auto cancel = cancellation.get_cancellation();
+      auto opening = request.open(rows, columns, cancel);
+      remote.emplace(std::move(co_await opening));
+      service();
+      std::array<unsigned char, 4096> buffer{};
+      while (!stopping) {
+        const auto count = co_await remote->read(buffer, cancel);
+        if (count == 0) break;
+        std::size_t consumed = 0;
+        if (boxrig_terminal_feed(terminal, buffer.data(), count, &consumed) != BOXRIG_STATUS_OK ||
+            consumed != count)
+          throw std::runtime_error("Cannot display the remote terminal stream");
+        service();
+      }
+    } catch (const std::exception &error) {
+      if (!stopping)
+        std::fprintf(stderr, "Remote connection failed: %s\n", error.what());
+    }
+    stop();
+    if (remote_write) co_await *remote_write;
+    if (remote) co_await remote->close();
+    --watches_pending;
+    finish_if_stopped();
   }
 
   cardio::promise<void> watch_activity() {
@@ -248,6 +320,25 @@ class Win32TerminalHost final : public TerminalHost {
     finish_if_stopped();
   }
 
+  bool start_local(const LocalShellConnectionSettings &settings) {
+    const auto session_config = boxrig_session_config_default();
+    const auto command = local_command_line(settings);
+    // The boxrig spawn API inherits the process environment. This
+    // prototype creates one shell at a time on the UI thread.
+    wxString previous;
+    const bool had_term = wxGetEnv("TERM", &previous);
+    if (!wxSetEnv("TERM", wxString::FromUTF8(settings.terminal_type)))
+      return report_failure("TERM setup");
+    const auto result = boxrig_win32_pty_spawn(command.c_str(), 24, 80, &pty);
+    if (result != 0) report_failure("ConPTY spawn");
+    if (!(had_term ? wxSetEnv("TERM", previous) : wxUnsetEnv("TERM")))
+      return report_failure("TERM restoration");
+    if (result != 0) return false;
+    if (boxrig_win32_pty_session_create(terminal, pty, &session_config, &session) != BOXRIG_SESSION_OK)
+      return report_failure("ConPTY session creation");
+    return true;
+  }
+
   void clipboard(boxrig_ui_view_action_kind kind) {
     const boxrig_ui_view_action action{kind, BOXRIG_UI_CLIPBOARD_TARGET_CLIPBOARD};
     const auto status = boxrig_win32_terminal_component_apply_view_action(component, &action);
@@ -272,33 +363,29 @@ public:
     boxrig_terminal_destroy(terminal);
   }
 
-  bool start(wxWindow &window, const LocalShellConnectionSettings &settings,
+  bool start(wxWindow &window, const TerminalSource &source,
              std::function<void()> on_close) {
     parent = &window;
     closed = std::move(on_close);
     auto terminal_config = boxrig_terminal_config_default();
     terminal_config.rows = 24;
     terminal_config.columns = 80;
-    const auto session_config = boxrig_session_config_default();
     auto component_config = boxrig_win32_terminal_component_config_default();
     if (boxrig_terminal_create(&terminal_config, &terminal) != BOXRIG_STATUS_OK)
       return report_failure("terminal creation");
     if (boxrig_ui_model_create(terminal, &model) != BOXRIG_UI_OK)
       return report_failure("UI model creation");
-    const auto command = local_command_line(settings);
-    // The boxrig spawn API inherits the process environment. This
-    // prototype creates one shell at a time on the UI thread.
-    wxString previous;
-    const bool had_term = wxGetEnv("TERM", &previous);
-    if (!wxSetEnv("TERM", wxString::FromUTF8(settings.terminal_type)))
-      return report_failure("TERM setup");
-    const auto result = boxrig_win32_pty_spawn(command.c_str(), 24, 80, &pty);
-    if (result != 0) report_failure("ConPTY spawn");
-    if (!(had_term ? wxSetEnv("TERM", previous) : wxUnsetEnv("TERM")))
-      return report_failure("TERM restoration");
-    if (result != 0) return false;
-    if (boxrig_win32_pty_session_create(terminal, pty, &session_config, &session) != BOXRIG_SESSION_OK)
-      return report_failure("ConPTY session creation");
+    std::optional<TerminalTransportRequest> request;
+    if (const auto *settings = std::get_if<LocalShellConnectionSettings>(&source)) {
+      if (!start_local(*settings)) return false;
+    } else {
+      try {
+        request = make_win32_ssh_request(std::get<RemoteConnectionProfile>(source));
+      } catch (const std::exception &error) {
+        std::fprintf(stderr, "Cannot load SSH connection: %s\n", error.what());
+        return false;
+      }
+    }
     if (boxrig_win32_terminal_component_create_child(GetModuleHandleW(nullptr),
             static_cast<HWND>(parent->GetHandle()), model, &component_config, &component) != BOXRIG_UI_OK)
       return report_failure("terminal child creation");
@@ -337,8 +424,13 @@ public:
         service();
       event.Skip();
     });
-    activity_watch.emplace(watch_activity());
-    process_watch.emplace(watch_process());
+    if (request) {
+      watches_pending = 1;
+      activity_watch.emplace(watch_remote(std::move(*request)));
+    } else {
+      activity_watch.emplace(watch_activity());
+      process_watch.emplace(watch_process());
+    }
     service();
     return true;
   }
@@ -376,10 +468,10 @@ public:
 };
 
 std::unique_ptr<TerminalHost> create_terminal_host(
-    wxWindow &parent, const LocalShellConnectionSettings &settings,
+    wxWindow &parent, const TerminalSource &source,
     std::function<void()> closed) {
   auto host = std::make_unique<Win32TerminalHost>();
-  if (!host->start(parent, settings, std::move(closed))) return {};
+  if (!host->start(parent, source, std::move(closed))) return {};
   return host;
 }
 
