@@ -71,6 +71,12 @@ smb1_worker = executable('elder-terms-smb1-worker', 'src/smb/smb1-worker.cpp',
   install_rpath: elder_terms_private_install_rpath)
 
 if get_option('build_tests')
+wx_transfer_job_test = executable('wx-transfer-job-test',
+  ['tests/cpp/wx-transfer-job-test.cpp',
+   'src/file-transfer/wx-transfer-job.cpp'],
+  dependencies: [cardio_dep, gio_dep],
+  override_options: ['werror=true'])
+test('wx-transfer-job', wx_transfer_job_test)
 smb1_protocol_test = executable('smb1-protocol-test', 'tests/smb/smb1-protocol-test.cpp',
   dependencies: [cardio_dep], override_options: ['optimization=3', 'werror=true'])
 test('smb1-protocol', smb1_protocol_test)
