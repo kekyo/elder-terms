@@ -1,0 +1,111 @@
+#!/bin/bash
+# Use the same loopback server for native GTK and MinGW clients.
+set -euo pipefail
+binary=$(realpath "$1")
+server=$(realpath "$2")
+mode=${3:-none}
+decision=${4:-approve}
+temp=$(mktemp -d)
+client=
+listener=
+cleanup() {
+  local status=$?
+  if ((status)); then
+    tail -n 12 "$temp/server.log" "$temp/client.log" >&2 || :
+  fi
+  if [[ -n $client ]]; then kill "$client" 2>/dev/null || :; fi
+  if [[ -n $listener ]]; then kill "$listener" 2>/dev/null || :; fi
+  rm -rf "$temp"
+}
+trap cleanup EXIT
+mkdir -p "$temp/local" "$temp/remote/home" "$temp/home"
+head -c 168035 /dev/urandom >"$temp/local/転送.bin"
+options=(--trace)
+if [[ $decision == cancel ]]; then options+=(--hold-upload); fi
+service=FTP
+if [[ $mode != none ]]; then
+  service=FTPS
+  address=127.0.0.1
+  if [[ $decision == mismatch ]]; then address=127.0.0.2; fi
+  openssl req -newkey rsa:2048 -x509 -nodes -days 1 -subj /CN=localhost \
+    -addext "subjectAltName=IP:$address" -keyout "$temp/key" -out "$temp/cert" 2>/dev/null
+  options+=("--tls=$mode" "--cert=$temp/cert" "--key=$temp/key")
+fi
+coproc FTP { exec "$server" "$temp/remote" "${options[@]}" 2>"$temp/server.log"; }
+listener=$FTP_PID
+read -r -t 10 ready port <&"${FTP[0]}"
+[[ $ready == READY ]]
+prefix=
+launch=("$binary")
+if [[ $binary == *.exe ]]; then
+  prefix=Z:
+  launch=(wine "$binary")
+else
+  export HOME="$temp/home"
+fi
+cat >"$temp/profile.ini" <<PROFILE
+[general]
+type=ftp
+[ftp]
+address=127.0.0.1
+port=$port
+username=alice
+local_directory=$prefix$temp/local
+remote_directory=/home
+tls_mode=$mode
+PROFILE
+if [[ $decision == trusted ]]; then
+  printf 'ca_file=%s\ncertificate_error_action=reject\n' "$prefix$temp/cert" >> "$temp/profile.ini"
+else
+  if [[ $decision == mismatch ]]; then echo "ca_file=$prefix$temp/cert" >> "$temp/profile.ini"; fi
+  echo 'certificate_error_action=prompt' >> "$temp/profile.ini"
+fi
+export NO_AT_BRIDGE=1
+"${launch[@]}" -c "$prefix$temp/profile.ini" 2>"$temp/client.log" &
+client=$!
+focus_window() {
+  local window
+  window=$(timeout 15 xdotool search --sync --onlyvisible --name "^$1$" |head -1)
+  xdotool windowfocus --sync "$window"
+}
+focus_window 'FTP password'
+xdotool type --clearmodifiers secret
+xdotool key Return
+if [[ $mode != none && $decision != trusted ]]; then
+  focus_window 'Certificate verification'
+  if [[ $decision == reject || $decision == mismatch ]]; then
+    xdotool key Return
+    focus_window "Transfer failed - $service"
+    if grep -q '^COMMAND USER' "$temp/server.log"; then exit 1; fi
+    xdotool key ctrl+w
+    wait "$client"
+    client=
+    exit 0
+  fi
+  xdotool key Tab Return
+fi
+focus_window "$service - elder-terms"
+xdotool key ctrl+1 Home ctrl+u
+if [[ $decision == cancel ]]; then
+  read -r -t 10 message <&"${FTP[0]}"
+  [[ $message == DATA_WAIT ]]
+  xdotool key ctrl+k
+  printf 'cancel\r\n' >&"${FTP[1]}"
+  focus_window "Canceled - $service"
+  [[ ! -e $temp/remote/home/転送.bin ]]
+  xdotool key ctrl+w
+  wait "$client"
+  client=
+  exit 0
+fi
+focus_window "Uploaded - $service"
+cmp "$temp/local/転送.bin" "$temp/remote/home/転送.bin"
+mv "$temp/local/転送.bin" "$temp/reference"
+xdotool key ctrl+2 Home ctrl+d
+focus_window "Downloaded - $service"
+cmp "$temp/local/転送.bin" "$temp/reference"
+[[ $(find "$temp/remote/home" -mindepth 1 | wc -l) == 1 ]]
+if grep -q secret "$temp/profile.ini"; then exit 1; fi
+xdotool key ctrl+w
+wait "$client"
+client=

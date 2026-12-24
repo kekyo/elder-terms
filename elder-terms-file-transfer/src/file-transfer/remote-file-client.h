@@ -69,6 +69,8 @@ struct RemoteFileCapabilities {
   bool recursive_directory_delete = false;
   /** True for graph-like sources received incrementally without a pre-scan. */
   bool incremental_receive = false;
+  /** Reserve a directory before streaming when the service lacks exclusive file creation. */
+  bool upload_staging_directory = false;
 };
 
 /** Operations permitted at a particular remote path, before server ACL checks. */

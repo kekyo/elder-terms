@@ -292,6 +292,7 @@ static cardio::promise<void> upload_one(
   if (expected && *expected != local->size)
     throw std::runtime_error("Local source size differs from expected size");
   std::string temporary;
+  std::string staging;
   std::unique_ptr<RemoteFileWriter> writer;
   bool owned = false;
   std::exception_ptr failure;
@@ -302,8 +303,15 @@ static cardio::promise<void> upload_one(
       temporary.clear();
     }
     if (temporary.empty()) throw std::runtime_error("Cannot allocate remote temporary path");
+    if (client->capabilities().upload_staging_directory) {
+      // FTP STOR can truncate an existing file. Claim a fresh directory with
+      // MKD first so a collision on the staging name never reaches STOR.
+      co_await client->make_directory_async(temporary, 0700U, stop);
+      staging = std::move(temporary);
+      temporary = client->child_path(staging, "upload");
+    }
     writer = std::move(co_await client->open_write_async(temporary, local->size, std::nullopt, stop));
-    owned = writer->creation_state() == RemoteFileCreationState::created;
+    owned = !staging.empty() || writer->creation_state() == RemoteFileCreationState::created;
     if (!owned) throw std::runtime_error("Remote temporary file ownership is unproven");
     std::array<std::byte, wx_transfer_chunk_size> buffer{};
     std::uint64_t transferred = 0;
@@ -341,10 +349,15 @@ static cardio::promise<void> upload_one(
       try { co_await client->remove_file_async(temporary, {}); }
       catch (...) { if (cleanup_error.empty()) cleanup_error = failure_text(std::current_exception()); }
     }
+    if (!staging.empty()) {
+      try { co_await client->remove_directory_async(staging, {}); }
+      catch (...) { if (cleanup_error.empty()) cleanup_error = failure_text(std::current_exception()); }
+    }
     if (!cleanup_error.empty())
       throw std::runtime_error(failure_text(failure) + "; cleanup failed: " + cleanup_error);
     std::rethrow_exception(failure);
   }
+  if (!staging.empty()) co_await client->remove_directory_async(staging, {});
 }
 
 static cardio::promise<void> download_one(

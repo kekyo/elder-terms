@@ -5,7 +5,11 @@
 
 #include "certificate-policy.h"
 
+#ifdef _WIN32
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
+#endif
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 
@@ -15,6 +19,19 @@
 #include <string_view>
 
 namespace elder_terms {
+
+CURLcode configure_tls_trust(CURL *easy, const std::string &ca_file) {
+  if (!ca_file.empty()) return curl_easy_setopt(easy, CURLOPT_CAINFO, ca_file.c_str());
+#ifdef _WIN32
+  // The distribution's compiled-in PEM path is relative to its own prefix.
+  // Use the system root store for a standalone Windows installation.
+  const auto code = curl_easy_setopt(easy, CURLOPT_CAINFO, static_cast<const char *>(nullptr));
+  if (code != CURLE_OK) return code;
+  return curl_easy_setopt(easy, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA));
+#else
+  return CURLE_OK;
+#endif
+}
 
 static int policy_index() {
   static const int index = SSL_CTX_get_ex_new_index(0, nullptr, nullptr, nullptr, nullptr);
@@ -78,6 +95,24 @@ static bool can_confirm(int error) {
   }
 }
 
+#if OPENSSL_VERSION_NUMBER >= 0x40100000L
+// OpenSSL 4.1 verifies DNS names and IP addresses during chain validation.
+// Its verifier reports an identity failure through the same approval callback.
+static void set_expected_peer(SSL_CTX *context, std::string hostname) {
+  auto *parameters = SSL_CTX_get0_param(context);
+  if (!parameters || hostname.empty() || hostname.front() == '.')
+    throw std::invalid_argument("Invalid TLS certificate hostname");
+  std::array<unsigned char, 16> address{};
+  const auto length = ::inet_pton(AF_INET, hostname.c_str(), address.data()) == 1 ? 4 :
+      ::inet_pton(AF_INET6, hostname.c_str(), address.data()) == 1 ? 16 : 0;
+  X509_VERIFY_PARAM_set_hostflags(parameters, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+  if (!length && hostname.ends_with('.')) hostname.pop_back();
+  const int result = length
+      ? X509_VERIFY_PARAM_set1_ip(parameters, address.data(), length)
+      : X509_VERIFY_PARAM_set1_host(parameters, hostname.c_str(), hostname.size());
+  if (result != 1) throw std::runtime_error("Cannot configure TLS certificate hostname");
+}
+#else
 static std::string normalized_certificate_name(std::string value) {
   if (value.ends_with('.')) value.pop_back();
   // libcurl accepts only wildcards below at least two domain labels.
@@ -170,6 +205,7 @@ static int hostname_error(X509 *certificate, const std::string &hostname) {
   if (matched < 0) throw std::runtime_error("Cannot verify TLS certificate hostname");
   return matched == 1 ? X509_V_OK : mismatch;
 }
+#endif
 
 static bool accept_error(TlsCertificatePolicy &policy, X509_STORE_CTX *context,
                          X509 *leaf, int error, int depth) {
@@ -218,6 +254,7 @@ static int verify_certificate(int verified, X509_STORE_CTX *context) noexcept {
       // Clear only the particular failure already approved for this identity.
       X509_STORE_CTX_set_error(context, X509_V_OK);
     }
+#if OPENSSL_VERSION_NUMBER < 0x40100000L
     if (depth == 0) {
       const auto error = hostname_error(leaf, policy->hostname);
       if (!accept_error(*policy, context, leaf, error, 0)) {
@@ -225,6 +262,7 @@ static int verify_certificate(int verified, X509_STORE_CTX *context) noexcept {
         return 0;
       }
     }
+#endif
     return 1;
   } catch (...) {
     if (policy) policy->callback_failure = std::current_exception();
@@ -281,6 +319,9 @@ CURLcode configure_tls_certificate_context(CURL *, void *context, void *data) no
     auto *ssl_context = static_cast<SSL_CTX *>(context);
     if (SSL_CTX_set_ex_data(ssl_context, policy_index(), policy) != 1)
       throw std::runtime_error("Cannot configure TLS certificate verification");
+#if OPENSSL_VERSION_NUMBER >= 0x40100000L
+    set_expected_peer(ssl_context, policy->hostname);
+#endif
     SSL_CTX_set_verify(ssl_context, SSL_VERIFY_PEER, verify_certificate);
     return CURLE_OK;
   } catch (...) {

@@ -669,7 +669,9 @@ public:
   explicit CurlFileClient(std::shared_ptr<CurlClientState> state)
       : state(std::move(state)) {}
 
-  RemoteFileCapabilities capabilities() const noexcept override { return {}; }
+  RemoteFileCapabilities capabilities() const noexcept override {
+    return {.upload_staging_directory = true};
+  }
 
   cardio::promise<void> stop_async() {
     const auto state = this->state;

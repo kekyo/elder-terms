@@ -901,8 +901,14 @@ if wxgtk_dep.found()
     wx_shell_sources + ['src/wx/terminal-gtk.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-window.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-local-list.cpp',
+      '../elder-terms-file-transfer/src/file-transfer/wx-file-profile.cpp',
+      '../elder-terms-file-transfer/src/ftp/ftp-client.cpp',
+      '../elder-terms-file-transfer/src/ftp/ftp-metadata.cpp',
+      '../elder-terms-file-transfer/src/ftp/curl-ftp-session.cpp',
+      '../elder-terms-file-transfer/src/tls/certificate-policy.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-job.cpp'],
-    dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep, file_transfer_dep])
+    dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep,
+                   file_transfer_dep, libcurl_dep, openssl_dep])
   if get_option('build_tests') and find_program('xvfb-run', required: false).found()
     test('wx-terminal-profile', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-profile.sh'), wx_terminal], timeout: 30)
@@ -920,6 +926,15 @@ if wxgtk_dep.found()
       args: ['-a', files('tests/wx-local-launcher.sh'), wx_terminal], timeout: 30)
     test('wx-remote-launcher', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-remote-launcher.sh'), wx_terminal], timeout: 30)
+    test('wx-ftp-launcher', find_program('xvfb-run'),
+      args: ['-a', files('tests/wx-ftp-launcher.sh'), wx_terminal], timeout: 40)
+    foreach scenario : [['none', 'approve'], ['none', 'cancel'], ['explicit', 'approve'],
+                        ['explicit', 'reject'], ['explicit', 'mismatch'], ['explicit', 'cancel'],
+                        ['implicit', 'trusted']]
+      test('wx-ftp-' + scenario[0] + '-' + scenario[1], find_program('xvfb-run'),
+        args: ['-a', files('tests/wx-terminal-ftp.sh'), wx_terminal, ftp_test_server] + scenario,
+        timeout: 75)
+    endforeach
     test('wx-remote-editor', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-remote-editor.sh'), wx_terminal], timeout: 30)
     wx_launcher_connect_enabled = executable('wx-launcher-connect-enabled',

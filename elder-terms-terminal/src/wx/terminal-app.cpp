@@ -5,6 +5,8 @@
 
 #include "terminal-host.h"
 #include "../../../elder-terms/src/wx-local-launcher.h"
+#include "../../../elder-terms/src/connection-catalog.h"
+#include "../../../elder-terms-file-transfer/src/file-transfer/wx-file-profile.h"
 #include "terminal-shortcut.h"
 
 #include <elder-terms/settings/local-session-settings.h>
@@ -106,15 +108,19 @@ class TerminalApp final : public wxApp {
     return window;
   }
 
-  void close_frame() {
-    frame->Destroy();
-    frame = nullptr;
-    panel = nullptr;
+  void restore_launcher() {
     if (launcher) {
       SetTopWindow(launcher);
       launcher->Show();
       launcher->Raise();
     }
+  }
+
+  void close_frame() {
+    frame->Destroy();
+    frame = nullptr;
+    panel = nullptr;
+    restore_launcher();
   }
 
   void disconnected(const std::string &reason) {
@@ -186,8 +192,12 @@ class TerminalApp final : public wxApp {
 
   bool open_terminal(const TerminalSource &source) {
     stopping = false;
-    if (const auto *profile = std::get_if<RemoteConnectionProfile>(&source)) remote = *profile;
-    else remote.reset();
+    if (const auto *profile = std::get_if<RemoteConnectionProfile>(&source)) {
+      const auto defaults = profile->global_path.empty()
+          ? default_connection_directory().parent_path() / "global.ini" : profile->global_path;
+      if (open_wx_file_profile(profile->path, defaults, [this] { restore_launcher(); })) return true;
+      remote = *profile;
+    } else remote.reset();
     frame = create_frame();
     // Native terminal controls own Tab and Return, including IME commits.
     panel = new wxPanel(frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0);

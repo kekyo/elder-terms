@@ -14,6 +14,7 @@ GLIB_PREFIX ?= /ucrt64
 RUNTIME_PREFIX ?= $(GLIB_PREFIX)
 SETTINGS_DIR ?= $(abspath ../.build/win32-settings)
 SSH_TEST_SERVER ?= ../.build/elder-terms-terminal/ssh-channel-connection-test
+FTP_TEST_SERVER ?= ../.build/elder-terms-file-transfer/ftp-test-server
 SETTINGS_LIBRARY := $(SETTINGS_DIR)/libelder-terms-local.a
 
 CPPFLAGS += -DUNICODE -D_UNICODE -DCARDIO_SHARED_LIB=1
@@ -25,12 +26,16 @@ LDFLAGS += -L$(BOXRIG_PREFIX)/lib -L$(CARDIO_LIB_DIR) -L$(GLIB_PREFIX)/lib
 LDLIBS += $(shell $(WX_CONFIG) --libs core,base) -lcardio
 LDLIBS += -Wl,--start-group -lboxrig-win32 -lboxrig-session -lboxrig-ui -lboxrig -Wl,--end-group
 LDLIBS += -lglib-2.0 -lssh -lws2_32 -limm32 -lgdi32 -lcomctl32 -lole32 -luuid -lshell32 -luser32
+LDLIBS += -lcurl -lssl -lcrypto
 
 SOURCES := src/wx/terminal-app.cpp src/wx/terminal-win32.cpp src/wx/ssh-win32.cpp src/wx/ssh-relay-win32.cpp src/wx/remote-win32.cpp src/wx/telnet-win32.cpp src/wx/serial-win32.cpp
 OBJECTS := $(addprefix $(BUILD_DIR)/,$(SOURCES:.cpp=.o))
 OBJECTS += $(BUILD_DIR)/src/wx/sftp-win32.o
 OBJECTS += $(BUILD_DIR)/transfer/wx-transfer-window.o $(BUILD_DIR)/transfer/wx-transfer-job.o
 OBJECTS += $(BUILD_DIR)/transfer/wx-local-list.o
+OBJECTS += $(BUILD_DIR)/transfer/wx-file-profile.o $(BUILD_DIR)/ftp-settings.o
+OBJECTS += $(BUILD_DIR)/files/ftp/ftp-client.o $(BUILD_DIR)/files/ftp/ftp-metadata.o
+OBJECTS += $(BUILD_DIR)/files/ftp/curl-ftp-session.o $(BUILD_DIR)/files/tls/certificate-policy.o
 OBJECTS += $(BUILD_DIR)/launcher/wx-local-launcher.o $(BUILD_DIR)/launcher/connection-catalog.o
 OBJECTS += $(BUILD_DIR)/ssh-settings.o $(BUILD_DIR)/telnet-settings.o $(BUILD_DIR)/telnet-channel.o $(BUILD_DIR)/telnet-protocol.o $(BUILD_DIR)/ssh-proxy-settings.o
 OBJECTS += $(BUILD_DIR)/serial-settings.o $(BUILD_DIR)/serial-device-match.o
@@ -50,6 +55,10 @@ $(BUILD_DIR)/launcher/%.o: ../elder-terms/src/%.cpp Makefile.win32
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_DIR)/transfer/%.o: ../elder-terms-file-transfer/src/file-transfer/%.cpp Makefile.win32
+	mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD_DIR)/files/%.o: ../elder-terms-file-transfer/src/%.cpp Makefile.win32
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -77,6 +86,8 @@ stage: $(APPLICATION)
 	cp $(GLIB_PREFIX)/bin/libglib-2.0-0.dll $(GLIB_PREFIX)/bin/libintl-8.dll $(GLIB_PREFIX)/bin/libiconv-2.dll $(BUILD_DIR)/
 	cp $(RUNTIME_PREFIX)/bin/libpcre2-8-0.dll $(BUILD_DIR)/
 	cp $(GLIB_PREFIX)/bin/libssh.dll $(GLIB_PREFIX)/bin/libcrypto-4-x64.dll $(BUILD_DIR)/
+	cp $(addprefix $(GLIB_PREFIX)/bin/,libcurl-4.dll libssl-4-x64.dll libbrotlidec.dll libbrotlicommon.dll libssh2-1.dll libnghttp2-14.dll libnghttp3-9.dll libngtcp2-16.dll libngtcp2_crypto_ossl-0.dll libpsl-5.dll libidn2-0.dll libunistring-5.dll) $(BUILD_DIR)/
+	cp $(RUNTIME_PREFIX)/bin/libzstd.dll $(BUILD_DIR)/
 	cp $(RUNTIME_PREFIX)/bin/libwinpthread-1.dll $(RUNTIME_PREFIX)/bin/libz-1.dll $(BUILD_DIR)/
 	cp $(shell $(CXX) -print-file-name=libstdc++-6.dll) $(shell $(CXX) -print-file-name=libgcc_s_seh-1.dll) $(BUILD_DIR)/
 
@@ -93,6 +104,12 @@ test-ssh: stage
 .PHONY: test-sftp
 test-sftp: stage
 	timeout 65 xvfb-run -a tests/wx-terminal-ssh.sh "$(abspath $(APPLICATION))" --sftp
+
+.PHONY: test-ftp
+test-ftp: stage
+	set -e; for scenario in 'none approve' 'none cancel' 'explicit approve' 'explicit reject' 'explicit mismatch' 'explicit cancel' 'implicit trusted'; do \
+		timeout 85 xvfb-run -a tests/wx-terminal-ftp.sh "$(abspath $(APPLICATION))" "$(FTP_TEST_SERVER)" $$scenario; \
+	done
 
 $(BUILD_DIR)/telnet-channel.o: src/telnet-channel.cpp Makefile.win32
 	mkdir -p $(dir $@)

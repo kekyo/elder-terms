@@ -6,11 +6,15 @@
 #include "curl-ftp-session.h"
 #include "../tls/certificate-policy.h"
 
+#ifdef _WIN32
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+#endif
 
 #include <array>
 #include <atomic>
@@ -122,9 +126,17 @@ struct CurlWorker {
     wake();
   }
 
+  void shutdown_sockets_locked() {
+#ifdef _WIN32
+    for (const auto fd : open_sockets) (void)::shutdown(fd, SD_BOTH);
+#else
+    for (const auto fd : open_sockets) (void)::shutdown(fd, SHUT_RDWR);
+#endif
+  }
+
   void shutdown_sockets() {
     const auto lock = std::lock_guard(socket_mutex);
-    for (const auto fd : open_sockets) (void)::shutdown(fd, SHUT_RDWR);
+    shutdown_sockets_locked();
   }
 
   void cancel(const std::shared_ptr<CurlOperation> &op) {
@@ -133,7 +145,7 @@ struct CurlWorker {
     // A cancellation callback can already be queued when its registration is
     // released. Never let a late callback interrupt a subsequent operation.
     if (operation == op) {
-      for (const auto fd : open_sockets) (void)::shutdown(fd, SHUT_RDWR);
+      shutdown_sockets_locked();
     }
   }
 
@@ -141,9 +153,14 @@ struct CurlWorker {
     auto *worker = static_cast<CurlWorker *>(data);
     const auto lock = std::lock_guard(worker->socket_mutex);
     worker->open_sockets.erase(fd);
+#ifdef _WIN32
+    return ::closesocket(fd) == 0 ? 0 : 1;
+#else
     return ::close(fd) == 0 ? 0 : 1;
+#endif
   }
 
+#ifndef _WIN32
   static curl_socket_t open_proxy_socket(void *data, curlsocktype purpose,
                                        curl_sockaddr *) noexcept {
     const auto &worker = *static_cast<CurlWorker *>(data);
@@ -163,6 +180,7 @@ struct CurlWorker {
     }
     return fd;
   }
+#endif
 
   static int configure_socket(void *data, curl_socket_t fd,
                                 curlsocktype purpose) noexcept {
@@ -360,10 +378,12 @@ struct CurlWorker {
       // This numeric proxy address is only a resolver placeholder, never dialed.
       require_curl(curl_easy_setopt(easy, CURLOPT_PROXY,
           proxy_socket_path.empty() ? "" : "socks5h://127.0.0.1:1"));
+#ifndef _WIN32
       if (!proxy_socket_path.empty()) {
         require_curl(curl_easy_setopt(easy, CURLOPT_OPENSOCKETFUNCTION, open_proxy_socket));
         require_curl(curl_easy_setopt(easy, CURLOPT_OPENSOCKETDATA, this));
       }
+#endif
       require_curl(curl_easy_setopt(easy, CURLOPT_NOPROXY, ""));
       require_curl(curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L));
       require_curl(curl_easy_setopt(easy, CURLOPT_USE_SSL, static_cast<long>(options.connection.tls_mode == FtpTlsMode::none ? CURLUSESSL_NONE : CURLUSESSL_ALL)));
@@ -403,8 +423,7 @@ struct CurlWorker {
         }
         if (!options.connection.tls13_cipher_list.empty())
           require_curl(curl_easy_setopt(easy, CURLOPT_TLS13_CIPHERS, options.connection.tls13_cipher_list.c_str()));
-        if (!options.connection.ca_file.empty())
-          require_curl(curl_easy_setopt(easy, CURLOPT_CAINFO, options.connection.ca_file.c_str()));
+        require_curl(configure_tls_trust(easy, options.connection.ca_file));
       }
       require_curl(curl_easy_setopt(easy, CURLOPT_USERNAME, options.connection.username.c_str()));
       require_curl(curl_easy_setopt(easy, CURLOPT_PASSWORD, options.password.c_str()));
@@ -545,6 +564,12 @@ static cardio::promise<void> bound_shutdown_async(
   }
 }
 
+#ifdef _WIN32
+struct CurlExitSignal {
+  cardio::promise_source<void> finished;
+  ~CurlExitSignal() { (void)finished.try_resolve(); }
+};
+#else
 struct CurlOwnedDescriptor {
   int fd = -1;
 
@@ -560,11 +585,16 @@ struct CurlOwnedDescriptor {
     if (fd >= 0) (void)::close(std::exchange(fd, -1));
   }
 };
+#endif
 
 class CurlFtpSessionAdapter final : public CurlFtpSession {
   std::shared_ptr<CurlWorker> worker;
   std::shared_ptr<SshSocksProxy> proxy;
+#ifdef _WIN32
+  cardio::promise<void> thread_exit;
+#else
   CurlOwnedDescriptor thread_exit_read;
+#endif
   cardio::promise<void> worker_task;
   cardio::primitives::mutex stop_mutex;
   bool stopped = false;
@@ -574,18 +604,23 @@ class CurlFtpSessionAdapter final : public CurlFtpSession {
 public:
   CurlFtpSessionAdapter(std::shared_ptr<CurlWorker> worker, std::shared_ptr<SshSocksProxy> proxy)
       : worker(std::move(worker)), proxy(std::move(proxy)) {
+#ifdef _WIN32
+    auto exit_writer = std::make_unique<CurlExitSignal>();
+    thread_exit = exit_writer->finished.get_promise();
+#else
     int descriptors[2];
     if (::pipe2(descriptors, O_CLOEXEC | O_NONBLOCK) != 0) {
       throw std::system_error(errno, std::generic_category(), "FTP worker exit pipe");
     }
     thread_exit_read.fd = descriptors[0];
+    auto exit_writer = CurlOwnedDescriptor(descriptors[1]);
+#endif
     worker_task = observe_worker_async(this->worker,
         cardio::promises::start_new(
             [state = this->worker,
-             exit_writer = CurlOwnedDescriptor(descriptors[1])]() mutable {
+             exit_writer = std::move(exit_writer)]() mutable {
               // start_new resolves before destroying its local dispatcher.
-              // Thread-local destruction follows that teardown and releases
-              // the pipe only after the callable's captured state is gone.
+              // Thread-local destruction signals exit only after teardown.
               thread_local auto exit_signal = std::move(exit_writer);
               (void)exit_signal;
               state->run();
@@ -640,13 +675,19 @@ public:
       } catch (...) {
         failure = std::current_exception();
       }
+#ifdef _WIN32
+      co_await thread_exit;
+#else
       // No bytes are written: hangup signals worker dispatcher teardown.
       // A failed thread start also closes the callable's owned writer.
       co_await cardio::from_fd(thread_exit_read.fd, cardio::fd_event::read);
       thread_exit_read.reset();
+#endif
       (void)timer_cancel.cancel();
       co_await deadline;
+#ifndef _WIN32
       co_await stop_ssh_socks_proxy_async(proxy);
+#endif
       stopped = true;
       if (failure) std::rethrow_exception(failure);
     }
@@ -699,7 +740,12 @@ open_curl_ftp_session_async(FtpClientOpenOptions options) {
   // SSH forwarding belongs to the caller's dispatcher. The worker receives
   // only the socket path and must not release the last gateway owner.
   auto proxy = std::exchange(options.proxy, nullptr);
+#ifdef _WIN32
+  if (proxy) throw std::invalid_argument("FTP via SSH is unavailable on Windows");
+  auto worker = std::make_shared<CurlWorker>(std::move(options), std::string{});
+#else
   auto worker = std::make_shared<CurlWorker>(std::move(options), ssh_socks_proxy_socket_path(proxy));
+#endif
   auto ready = worker->ready.get_promise();
   auto session = std::make_shared<CurlFtpSessionAdapter>(worker, std::move(proxy));
   std::exception_ptr failure;

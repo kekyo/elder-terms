@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <utility>
+#include <wx/app.h>
 #include <wx/button.h>
 #include <wx/frame.h>
 #include <wx/gauge.h>
@@ -50,6 +51,7 @@ class WxTransferWindow final : public wxFrame {
     wxButton *up = nullptr;
   };
   const wxString service;
+  TransferWindowOptions options;
   OpenFileService open;
   std::shared_ptr<RemoteFileClient> client;
   Pane local;
@@ -63,6 +65,7 @@ class WxTransferWindow final : public wxFrame {
   wxButton *refresh;
   wxButton *cancel;
   std::optional<cardio::promise<void>> operation;
+  std::optional<cardio::promise<void>> closing;
   cardio::cancellation_source cancellation;
   bool busy = false;
   bool stopping = false;
@@ -136,9 +139,18 @@ class WxTransferWindow final : public wxFrame {
     progress->SetValue(1000);
   }
 
+  cardio::promise<void> release_client() {
+    auto previous = std::exchange(client, {});
+    if (previous && options.stop) {
+      try { co_await options.stop(previous); }
+      catch (const std::exception &error) { SetStatusText(wxString::FromUTF8(error.what())); }
+    }
+  }
+
   cardio::promise<void> execute(Action action, std::optional<std::string> identity) {
     const auto stop = cancellation.get_cancellation();
     bool committed = false;
+    bool reconnect = false;
     try {
       if (!client) {
         auto connecting = open(stop);
@@ -162,9 +174,8 @@ class WxTransferWindow final : public wxFrame {
       // A canceled request may have left a partial reply on the channel.
       // Refresh opens a fresh channel on the same authenticated connection.
       const auto *remote_error = dynamic_cast<const RemoteFileError *>(&error);
-      if (stop.is_cancellation_requested() || (remote_error && remote_error->connection_lost) ||
-          action == Action::refresh || committed)
-        client.reset();
+      reconnect = stop.is_cancellation_requested() || (remote_error && remote_error->connection_lost) ||
+                  action == Action::refresh || committed;
       if (committed) {
         SetTitle(_("Refresh failed") + " - " + service);
         SetStatusText(_("Transfer complete. Cannot refresh the list. ") + wxString::FromUTF8(error.what()));
@@ -176,6 +187,7 @@ class WxTransferWindow final : public wxFrame {
         SetStatusText(wxString::FromUTF8(error.what()));
       }
     }
+    if (reconnect) co_await release_client();
     set_busy(false);
   }
 
@@ -236,14 +248,18 @@ class WxTransferWindow final : public wxFrame {
   }
 
 public:
-  WxTransferWindow(const std::string &name, OpenFileService factory)
+  WxTransferWindow(const std::string &name, OpenFileService factory, TransferWindowOptions initial)
       : wxFrame(nullptr, wxID_ANY, wxString::FromUTF8(name)), service(wxString::FromUTF8(name)),
-        open(std::move(factory)) {
+        options(std::move(initial)), open(std::move(factory)) {
     auto *panel = new wxPanel(this);
     auto *content = new wxBoxSizer(wxVERTICAL);
     auto *columns = new wxBoxSizer(wxHORIZONTAL);
     add_pane(*panel, *columns, local, _("Local"));
     add_pane(*panel, *columns, remote, _("Remote"));
+    if (!options.local_directory.empty())
+      local.address->ChangeValue(wxString::FromUTF8(options.local_directory));
+    if (!options.remote_directory.empty())
+      remote.address->ChangeValue(wxString::FromUTF8(options.remote_directory));
     content->Add(columns, 1, wxEXPAND);
     const auto gap = FromDIP(6);
     auto *bar = new wxBoxSizer(wxHORIZONTAL);
@@ -276,6 +292,11 @@ public:
     SetMenuBar(menus);
     CreateStatusBar();
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &) {
+      if (stopping) return;
+      if (options.closed) {
+        closing.emplace(shutdown());
+        return;
+      }
       Hide();
       if (busy) (void)cancellation.cancel();
     });
@@ -288,7 +309,8 @@ public:
     const bool refresh_needed = !IsShown();
     Show();
     Raise();
-    if (refresh_needed) start(Action::refresh);
+    if (options.closed) wxTheApp->SetTopWindow(this);
+    if (refresh_needed) CallAfter([this] { if (IsShown()) start(Action::refresh); });
   }
 
   cardio::promise<void> shutdown() {
@@ -297,14 +319,16 @@ public:
     if (busy) (void)cancellation.cancel();
     if (operation) co_await *operation;
     operation.reset();
-    client.reset();
+    co_await release_client();
     open = {};
+    if (options.closed) options.closed();
     Destroy();
   }
 };
 
-void show_transfer_window(WxTransferWindow *&window, const std::string &service, OpenFileService open) {
-  if (!window) window = new WxTransferWindow(service, std::move(open));
+void show_transfer_window(WxTransferWindow *&window, const std::string &service, OpenFileService open,
+                          TransferWindowOptions options) {
+  if (!window) window = new WxTransferWindow(service, std::move(open), std::move(options));
   window->present();
 }
 

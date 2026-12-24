@@ -5,6 +5,7 @@
 
 #include <elder-terms/settings/ftp-settings.h>
 #include "validation-issues.h"
+#include "settings-path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -61,7 +62,7 @@ static bool validate_tls_mode(const SettingValue &value, std::string *reason) {
 
 static bool validate_ca_file(const SettingValue &value, std::string *reason) {
   const auto &text = std::get<std::string>(value);
-  if (text.empty() || (text.front() == '/' && text.find('\0') == std::string::npos)) return true;
+  if (text.empty() || is_absolute_settings_path(text)) return true;
   *reason = "must be an absolute PEM CA bundle path or empty";
   return false;
 }

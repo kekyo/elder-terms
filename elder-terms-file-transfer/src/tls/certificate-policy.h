@@ -20,6 +20,14 @@
 
 namespace elder_terms {
 
+/**
+ * Chooses the trust anchors for FTPS and HTTPS without modifying peer verification.
+ * @param easy Borrowed handle for the next transfer.
+ * @param ca_file Explicit PEM file or empty for platform defaults.
+ * @returns Status of configuring the trust store.
+ */
+CURLcode configure_tls_trust(CURL *easy, const std::string &ca_file);
+
 /** Last observed certificate and explicitly accepted errors for one identity. */
 struct TlsCertificateIdentity {
   /** SHA-256 of the last observed leaf certificate. */

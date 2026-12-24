@@ -14,9 +14,13 @@
 
 #include "../file-transfer/remote-file-client.h"
 #include "../tls/certificate-failure.h"
+#ifndef _WIN32
 #include "../../../shared/src/connection-runtime/ssh/ssh-socks-proxy.h"
+#endif
 
 namespace elder_terms {
+
+struct SshSocksProxy;
 
 /** FTPS control connection identity within the shared certificate policy. */
 inline constexpr std::size_t ftp_control_certificate_identity = 0;
