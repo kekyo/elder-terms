@@ -7,6 +7,7 @@
 
 #include "../terminal-transport.h"
 #include <elder-terms/settings/ssh-settings.h>
+#include <elder-terms/settings/telnet-settings.h>
 #include <functional>
 
 namespace elder_terms {
@@ -24,5 +25,16 @@ using SshKeyPrompt = std::function<std::string(const std::string &host)>;
 TerminalTransportRequest make_win32_ssh_request(const SshConnectionSettings &settings,
                                                  const std::string &known_hosts,
                                                  SshKeyPrompt prompt);
+
+/**
+ * Opens a TELNET connection through a verified SSH server.
+ * @param settings Destination, resolved by the SSH server.
+ * @param gateway Endpoint of the SSH server.
+ * @param known_hosts Host-key file, or empty for the user's default.
+ * @param prompt Asks the user to unlock the gateway identity.
+ * @return A factory that never falls back to a direct connection.
+ */
+TerminalTransportRequest make_win32_forwarded_telnet(const TelnetConnectionSettings &settings,
+    const SshEndpointSettings &gateway, const std::string &known_hosts, SshKeyPrompt prompt);
 
 }

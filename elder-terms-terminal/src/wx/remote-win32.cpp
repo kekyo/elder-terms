@@ -5,7 +5,7 @@
 
 #include "remote-win32.h"
 #include "serial-win32.h"
-#include "ssh-win32.h"
+#include <elder-terms/settings/ssh-proxy-settings.h>
 #include "telnet-win32.h"
 #include "terminal-host.h"
 
@@ -29,21 +29,24 @@ TerminalTransportRequest load_win32_transport(const RemoteConnectionProfile &pro
     return make_win32_serial_request(serial_connection_settings(store));
   }
   if (kind != "ssh" && kind != "telnet") throw std::runtime_error("Unsupported connection type");
-  if (g_key_file_has_key(file.get(), "ssh_proxy", "enabled", nullptr)) {
-    GError *error = nullptr;
-    const auto enabled = g_key_file_get_boolean(file.get(), "ssh_proxy", "enabled", &error);
-    if (enabled || error) {
-      g_clear_error(&error);
-      throw std::runtime_error("SSH proxy settings are not supported on Windows");
-    }
-  }
+  auto gateway_store = create_settings_store(ssh_proxy_setting_definitions());
+  load_settings_store_from_key_file(&gateway_store, file.get(), &warnings);
+  const auto gateway = ssh_proxy_settings(gateway_store);
+  if (!gateway.validation_errors.empty()) throw std::runtime_error(gateway.validation_errors.front());
+  if (gateway.enabled && gateway.endpoint.identity_file.empty())
+    throw std::runtime_error("Specify an SSH gateway identity file");
   if (kind == "telnet") {
     auto store = create_settings_store(telnet_connection_setting_definitions());
     load_settings_store_from_key_file(&store, file.get(), &warnings);
     append_telnet_connection_warnings(store, &warnings);
     if (!warnings.empty()) throw std::runtime_error(warnings.front());
-    return make_win32_telnet_request(telnet_connection_settings(store));
+    const auto settings = telnet_connection_settings(store);
+    if (gateway.enabled)
+      return make_win32_forwarded_telnet(settings, gateway.endpoint, profile.known_hosts_file,
+                                         std::move(prompt));
+    return make_win32_telnet_request(settings);
   }
+  if (gateway.enabled) throw std::runtime_error("Nested SSH is unavailable on Windows");
   auto store = create_settings_store(ssh_connection_setting_definitions());
   load_settings_store_from_key_file(&store, file.get(), &warnings);
   append_ssh_connection_warnings(store, &warnings);

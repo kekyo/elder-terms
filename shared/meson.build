@@ -165,6 +165,7 @@ elder_terms_shared_sources = elder_terms_shared_resources + elder_terms_noto_pre
   'src/settings/sftp-settings.cpp',
   'src/settings/ssh-settings.cpp',
   'src/settings/ssh-proxy-settings.cpp',
+  'src/settings/ssh-proxy-connection-settings.cpp',
   'src/settings/telnet-settings.cpp',
   'src/settings/terminal-settings.cpp',
   'src/settings/titlebar-effects.cpp',

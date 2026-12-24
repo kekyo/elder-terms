@@ -9,6 +9,7 @@ temp=$(mktemp -d)
 server_pid=
 terminal_pid=
 cleanup() {
+  if [[ -n ${gateway_pid:-} ]]; then kill -- "-$gateway_pid" 2>/dev/null || :; fi
   if [[ -n $terminal_pid ]]; then kill "$terminal_pid" 2>/dev/null || :; fi
   if [[ -n $server_pid ]]; then kill -- "-$server_pid" 2>/dev/null || :; fi
   rm -rf -- "$temp"
@@ -46,9 +47,15 @@ PROFILE
 
 profile_path=$temp/telnet.ini
 if $wine_mode; then profile_path=Z:$profile_path; fi
+if [[ ${2:-} == --gateway ]]; then
+  source "$(dirname "$0")/wx-terminal-ssh-gateway.sh"
+  start_gateway "$temp/telnet.ini"
+fi
 export NO_AT_BRIDGE=1
 if $wine_mode; then
-  wine "$binary" -c "$profile_path" > "$temp/terminal.out" 2> "$temp/terminal.err" &
+  extra=()
+  if [[ -n ${gateway_pid:-} ]]; then extra+=("--test-ssh-known-hosts-file=Z:$temp/known_hosts"); fi
+  wine "$binary" -c "$profile_path" "${extra[@]}" > "$temp/terminal.out" 2> "$temp/terminal.err" &
 else
   "$binary" -c "$profile_path" > "$temp/terminal.out" 2> "$temp/terminal.err" &
 fi
@@ -69,6 +76,7 @@ for _ in {1..200}; do
   sleep 0.05
 done
 [[ $(cat "$temp/input") == before ]]
+if [[ -n ${gateway_pid:-} ]]; then grep -q "direct-tcpip" "$temp/gateway.log"; fi
 session_pid=$(cat "$temp/session-pid")
 coproc ORIGINAL { xprop -spy -id "$window" WM_NAME; }
 original_pid=$ORIGINAL_PID

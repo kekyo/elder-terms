@@ -26,6 +26,7 @@ shared/src/connection-runtime/ssh/ssh-proxy.cpp
 shared/src/settings-widget/webdav-settings-editor.cpp
 shared/src/settings-widget/smb-settings-editor.cpp
 shared/src/settings-widget/ssh-proxy-settings-editor.cpp
+shared/src/settings/ssh-proxy-connection-settings.cpp
 shared/src/settings/ssh-proxy-settings.cpp
 elder-terms-file-transfer/src/webdav/webdav-application.cpp
 elder-terms-file-transfer/src/smb/smb-application.cpp
