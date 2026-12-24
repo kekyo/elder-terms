@@ -910,4 +910,9 @@ if wxgtk_dep.found()
       args: ['-a', files('tests/wx-terminal-clipboard.sh'), wx_terminal,
              clipboard_write_helper, clipboard_read_helper], timeout: 30)
   endif
+  if get_option('build_tests') and find_program('xvfb-run', required: false).found() and find_program('xdotool', required: false).found() and find_program('xwininfo', required: false).found() and find_program('weston', required: false).found()
+    test('wx-terminal-wayland', find_program('xvfb-run'),
+      args: ['-a', '-s', '-screen 0 3240x1400x24', files('tests/wx-terminal-wayland.sh'), wx_terminal],
+      timeout: 30)
+  endif
 endif
