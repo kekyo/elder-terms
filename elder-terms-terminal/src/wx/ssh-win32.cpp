@@ -91,7 +91,8 @@ public:
   ~Win32SshChannel() { close(); }
 
   static cardio::promise<TerminalTransport> open(SshConnectionSettings settings,
-      std::string known_hosts, std::size_t rows, std::size_t columns, cardio::cancellation stop) {
+      std::string known_hosts, SshKeyPrompt prompt, std::size_t rows, std::size_t columns,
+      cardio::cancellation stop) {
     stop.throw_if_cancellation_requested();
     auto owner = std::make_shared<Win32SshChannel>();
     auto session = owner->session;
@@ -118,9 +119,16 @@ public:
 
     {
       ssh_key key = nullptr;
-      if (ssh_pki_import_privkey_file(endpoint.identity_file.c_str(), "", nullptr, nullptr, &key) != SSH_OK)
-        throw std::runtime_error("Cannot load the SSH private key. Passphrase input is not yet available.");
+      auto status = ssh_pki_import_privkey_file(endpoint.identity_file.c_str(), "", nullptr, nullptr, &key);
+      if (status == SSH_ERROR) {
+        auto secret = prompt(endpoint.address);
+        status = ssh_pki_import_privkey_file(endpoint.identity_file.c_str(), secret.c_str(),
+                                              nullptr, nullptr, &key);
+        SecureZeroMemory(secret.data(), secret.size());
+      }
+      if (status != SSH_OK) throw std::runtime_error("Cannot load the SSH private key");
       const std::unique_ptr<ssh_key_struct, decltype(&ssh_key_free)> identity(key, ssh_key_free);
+      stop.throw_if_cancellation_requested();
       while ((result = ssh_userauth_publickey(session, nullptr, key)) == SSH_AUTH_AGAIN)
         co_await owner->wait(stop);
       if (result != SSH_AUTH_SUCCESS) throw std::runtime_error("SSH public key authentication failed");
@@ -154,11 +162,12 @@ public:
 };
 
 TerminalTransportRequest make_win32_ssh_request(const SshConnectionSettings &settings,
-                                                 const std::string &known_hosts) {
+                                                 const std::string &known_hosts,
+                                                 SshKeyPrompt prompt) {
   TerminalTransportRequest request;
-  request.open = [settings, hosts = known_hosts](
+  request.open = [settings, hosts = known_hosts, prompt = std::move(prompt)](
       std::size_t rows, std::size_t columns, cardio::cancellation stop) {
-    return Win32SshChannel::open(settings, hosts, rows, columns, stop);
+    return Win32SshChannel::open(settings, hosts, prompt, rows, columns, stop);
   };
   return request;
 }

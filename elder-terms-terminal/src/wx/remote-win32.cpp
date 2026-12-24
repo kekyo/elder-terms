@@ -11,7 +11,7 @@
 
 namespace elder_terms {
 
-TerminalTransportRequest load_win32_transport(const RemoteConnectionProfile &profile) {
+TerminalTransportRequest load_win32_transport(const RemoteConnectionProfile &profile, SshKeyPrompt prompt) {
   const auto path = profile.path.u8string();
   const auto name = std::string(path.begin(), path.end());
   std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> file(g_key_file_new(), &g_key_file_unref);
@@ -51,7 +51,7 @@ TerminalTransportRequest load_win32_transport(const RemoteConnectionProfile &pro
   const auto settings = ssh_connection_settings(store);
   if (settings.endpoint.identity_file.empty())
     throw std::runtime_error("A private key file is required for SSH on Windows");
-  return make_win32_ssh_request(settings, profile.known_hosts_file);
+  return make_win32_ssh_request(settings, profile.known_hosts_file, std::move(prompt));
 }
 
 }

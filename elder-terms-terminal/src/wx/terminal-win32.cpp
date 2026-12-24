@@ -13,6 +13,7 @@
 #include <cardio.h>
 #include <wx/window.h>
 #include <wx/frame.h>
+#include <wx/textdlg.h>
 #include <wx/utils.h>
 
 #include <algorithm>
@@ -262,6 +263,9 @@ class Win32TerminalHost final : public TerminalHost {
       const auto cancel = cancellation.get_cancellation();
       auto opening = request.open(rows, columns, cancel);
       remote.emplace(std::move(co_await opening));
+      // A modal authentication prompt restores focus to the wx panel.
+      // Return keyboard input to the native child before the first read.
+      if (!stopping) focus();
       service();
       std::array<unsigned char, 4096> buffer{};
       while (!stopping) {
@@ -383,7 +387,15 @@ public:
       if (!start_local(*settings)) return false;
     } else {
       try {
-        request = load_win32_transport(std::get<RemoteConnectionProfile>(source));
+        request = load_win32_transport(std::get<RemoteConnectionProfile>(source),
+            [this](const std::string &host) {
+              wxPasswordEntryDialog dialog(parent,
+                  _("Enter the passphrase for the private key used with ") + wxString::FromUTF8(host),
+                  _("SSH key passphrase"));
+              if (dialog.ShowModal() != wxID_OK)
+                throw std::runtime_error("SSH authentication canceled");
+              return dialog.GetValue().utf8_string();
+            });
       } catch (const std::exception &error) {
         std::fprintf(stderr, "Cannot load remote connection: %s\n", error.what());
         return false;

@@ -3,6 +3,8 @@
 set -euo pipefail
 
 binary=$1
+passphrase=
+if [[ ${2:-} == --encrypted ]]; then passphrase=temporary; fi
 wine_mode=false
 [[ $binary == *.exe ]] && wine_mode=true
 temp=$(mktemp -d)
@@ -17,7 +19,7 @@ trap cleanup EXIT
 
 mkdir -m 700 "$temp/home"
 ssh-keygen -q -t ed25519 -N '' -f "$temp/host" >/dev/null
-ssh-keygen -q -t ed25519 -N '' -f "$temp/client" >/dev/null
+ssh-keygen -q -t ed25519 -N "$passphrase" -f "$temp/client" >/dev/null
 cp "$temp/client.pub" "$temp/authorized_keys"
 chmod 600 "$temp/authorized_keys"
 cat > "$temp/login" <<LOGIN
@@ -93,6 +95,12 @@ else
     > "$temp/terminal.out" 2> "$temp/terminal.err" &
 fi
 terminal_pid=$!
+if [[ -n $passphrase ]]; then
+  prompt=$(timeout 18 xdotool search --sync --onlyvisible --name '^SSH key passphrase$' | head -1)
+  xdotool windowfocus --sync "$prompt"
+  xdotool type --clearmodifiers "$passphrase"
+  xdotool key Return
+fi
 if ! $wine_mode; then
   main_window=$(xdotool search --sync --onlyvisible --name '^elder-terms$' | head -1)
   xdotool windowfocus --sync "$main_window"
