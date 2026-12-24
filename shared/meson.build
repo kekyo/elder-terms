@@ -158,6 +158,7 @@ elder_terms_shared_sources = elder_terms_shared_resources + elder_terms_noto_pre
   'src/settings/regex-capture-template.cpp',
   'src/settings/serial-settings.cpp',
   'src/settings/settings.cpp',
+  'src/settings/connection-rules.cpp',
   'src/settings/settings-store.cpp',
   'src/settings/settings-store-extensions.cpp',
   'src/settings/settings-store-io.cpp',

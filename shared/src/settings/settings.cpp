@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include <elder-terms/settings.h>
+#include "settings-key-file-read.h"
 #include "settings-key-file-write.h"
 #include "settings-path.h"
 #include "terminal-shortcuts.h"
@@ -26,13 +27,6 @@ static void append_definitions(std::vector<SettingDefinition> *definitions,
   for (SettingDefinition &definition : next) {
     definitions->push_back(std::move(definition));
   }
-}
-
-static std::string glib_error_message(GError *error) {
-  if (error == nullptr || error->message == nullptr) {
-    return "unknown error";
-  }
-  return error->message;
 }
 
 static std::string path_string(const std::filesystem::path &path) {
@@ -72,304 +66,15 @@ static std::string trim_ascii_whitespace(std::string value) {
   return std::string(first, last);
 }
 
-static std::string key_file_string(GKeyFile *key_file,
-                                   const std::string &group,
-                                   const char *key, GError **error) {
-  gchar *value = g_key_file_get_string(key_file, group.c_str(), key, error);
-  if (value == nullptr) {
-    return {};
-  }
-  std::string result = value;
-  g_free(value);
-  return result;
-}
-
-static void warn_invalid_macro(std::vector<std::string> *warnings,
-                               const std::string &group,
-                               const std::string &reason) {
-  warnings->push_back("Warning: invalid macro [" + group + "]: " + reason +
-                      "; ignoring rule");
-}
-
-static std::vector<MacroRule>
-load_macro_rules_from_key_file(GKeyFile *key_file,
-                               std::vector<std::string> *warnings) {
-  std::vector<MacroRule> rules;
-  gsize group_count = 0;
-  gchar **groups = g_key_file_get_groups(key_file, &group_count);
-  for (gsize group_index = 0; group_index < group_count; ++group_index) {
-    const std::string group = groups[group_index];
-    constexpr char prefix[] = "macro.";
-    if (!group.starts_with(prefix)) {
-      continue;
-    }
-
-    MacroRule rule;
-    rule.id = group.substr(sizeof(prefix) - 1);
-    std::string reason;
-    if (!macro_rule_id_is_valid(rule.id, &reason)) {
-      warn_invalid_macro(warnings, group, reason);
-      continue;
-    }
-    const bool duplicate =
-        std::any_of(rules.begin(), rules.end(), [&rule](const MacroRule &other) {
-          return other.id == rule.id;
-        });
-    if (duplicate) {
-      warn_invalid_macro(warnings, group, "identifier is duplicated");
-      continue;
-    }
-
-    const bool has_regex =
-        g_key_file_has_key(key_file, group.c_str(), "regex", nullptr);
-    const bool has_send =
-        g_key_file_has_key(key_file, group.c_str(), "send", nullptr);
-    const bool has_command =
-        g_key_file_has_key(key_file, group.c_str(), "command", nullptr);
-    const bool has_arguments =
-        g_key_file_has_key(key_file, group.c_str(), "arguments", nullptr);
-    if (!has_regex) {
-      warn_invalid_macro(warnings, group, "missing regex");
-      continue;
-    }
-    if (has_send == has_command) {
-      warn_invalid_macro(
-          warnings, group,
-          "exactly one of send or command must be specified");
-      continue;
-    }
-    if (has_send && has_arguments) {
-      warn_invalid_macro(warnings, group,
-                         "arguments may be used only with command");
-      continue;
-    }
-
-    GError *error = nullptr;
-    rule.pattern = key_file_string(key_file, group, "regex", &error);
-    if (error != nullptr) {
-      warn_invalid_macro(warnings, group, glib_error_message(error));
-      g_clear_error(&error);
-      continue;
-    }
-
-    if (has_send) {
-      const std::string text =
-          key_file_string(key_file, group, "send", &error);
-      if (error == nullptr) {
-        rule.action = MacroSendAction{.text = text};
-      }
-    } else {
-      MacroCommandAction action{
-          .command = key_file_string(key_file, group, "command", &error),
-          .arguments = {},
-      };
-      if (error == nullptr && has_arguments) {
-        gsize argument_count = 0;
-        gchar **arguments = g_key_file_get_string_list(
-            key_file, group.c_str(), "arguments", &argument_count, &error);
-        if (arguments != nullptr) {
-          action.arguments.reserve(argument_count);
-          for (gsize index = 0; index < argument_count; ++index) {
-            action.arguments.emplace_back(arguments[index]);
-          }
-          g_strfreev(arguments);
-        }
-      }
-      if (error == nullptr) {
-        rule.action = std::move(action);
-      }
-    }
-
-    if (error != nullptr) {
-      warn_invalid_macro(warnings, group, glib_error_message(error));
-      g_clear_error(&error);
-      continue;
-    }
-    if (!macro_rule_is_valid(rule, &reason)) {
-      warn_invalid_macro(warnings, group, reason);
-      continue;
-    }
-    rules.push_back(std::move(rule));
-  }
-  g_strfreev(groups);
-  return rules;
-}
-
-static void warn_invalid_hyperlink(std::vector<std::string> *warnings,
-                                   const std::string &group,
-                                   const std::string &reason) {
-  warnings->push_back("Warning: invalid hyperlink [" + group + "]: " +
-                      reason + "; ignoring rule");
-}
-
-static std::vector<HyperlinkActionRule>
-load_hyperlink_rules_from_key_file(GKeyFile *key_file,
-                                   std::vector<std::string> *warnings) {
-  std::vector<HyperlinkActionRule> rules;
-  gsize group_count = 0;
-  gchar **groups = g_key_file_get_groups(key_file, &group_count);
-  for (gsize group_index = 0; group_index < group_count; ++group_index) {
-    const std::string group = groups[group_index];
-    constexpr char prefix[] = "hyperlink.";
-    if (!group.starts_with(prefix)) {
-      continue;
-    }
-
-    HyperlinkActionRule rule;
-    rule.id = group.substr(sizeof(prefix) - 1);
-    std::string reason;
-    if (!hyperlink_action_rule_id_is_valid(rule.id, &reason)) {
-      warn_invalid_hyperlink(warnings, group, reason);
-      continue;
-    }
-    const bool duplicate = std::any_of(
-        rules.begin(), rules.end(), [&rule](const HyperlinkActionRule &other) {
-          return other.id == rule.id;
-        });
-    if (duplicate) {
-      warn_invalid_hyperlink(warnings, group, "identifier is duplicated");
-      continue;
-    }
-
-    const bool has_regex =
-        g_key_file_has_key(key_file, group.c_str(), "regex", nullptr);
-    const bool has_command =
-        g_key_file_has_key(key_file, group.c_str(), "command", nullptr);
-    const bool has_arguments =
-        g_key_file_has_key(key_file, group.c_str(), "arguments", nullptr);
-    const bool has_source =
-        g_key_file_has_key(key_file, group.c_str(), "source", nullptr);
-    const bool has_path_validation = g_key_file_has_key(
-        key_file, group.c_str(), "path_validation", nullptr);
-    const bool has_path =
-        g_key_file_has_key(key_file, group.c_str(), "path", nullptr);
-    if (!has_regex) {
-      warn_invalid_hyperlink(warnings, group, "missing regex");
-      continue;
-    }
-    if (!has_command) {
-      warn_invalid_hyperlink(warnings, group, "missing command");
-      continue;
-    }
-
-    GError *error = nullptr;
-    rule.pattern = key_file_string(key_file, group, "regex", &error);
-    if (error == nullptr) {
-      rule.command = key_file_string(key_file, group, "command", &error);
-    }
-    if (error == nullptr && has_arguments) {
-      gsize argument_count = 0;
-      gchar **arguments = g_key_file_get_string_list(
-          key_file, group.c_str(), "arguments", &argument_count, &error);
-      if (arguments != nullptr) {
-        rule.arguments.reserve(argument_count);
-        for (gsize index = 0; index < argument_count; ++index) {
-          rule.arguments.emplace_back(arguments[index]);
-        }
-        g_strfreev(arguments);
-      }
-    }
-    if (error == nullptr && has_source) {
-      const std::string source =
-          key_file_string(key_file, group, "source", &error);
-      if (error == nullptr) {
-        const std::optional<HyperlinkRecognitionSource> parsed =
-            hyperlink_recognition_source_from_string(source);
-        if (!parsed.has_value()) {
-          warn_invalid_hyperlink(warnings, group,
-                                 "unsupported source: " + source);
-          continue;
-        }
-        rule.recognition_source = *parsed;
-      }
-    }
-    if (error == nullptr && has_path_validation) {
-      const std::string validation =
-          key_file_string(key_file, group, "path_validation", &error);
-      if (error == nullptr) {
-        const std::optional<HyperlinkPathValidation> parsed =
-            hyperlink_path_validation_from_string(validation);
-        if (!parsed.has_value()) {
-          warn_invalid_hyperlink(
-              warnings, group,
-              "unsupported path validation: " + validation);
-          continue;
-        }
-        rule.path_validation = *parsed;
-      }
-    }
-    if (error == nullptr && has_path) {
-      rule.path_template =
-          key_file_string(key_file, group, "path", &error);
-    }
-    if (error == nullptr && g_key_file_has_key(
-        key_file, group.c_str(), "whole_token", nullptr)) {
-      rule.whole_token = g_key_file_get_boolean(
-          key_file, group.c_str(), "whole_token", &error) != FALSE;
-    }
-    if (error != nullptr) {
-      warn_invalid_hyperlink(warnings, group, glib_error_message(error));
-      g_clear_error(&error);
-      continue;
-    }
-    if (!hyperlink_action_rule_is_valid(rule, &reason)) {
-      warn_invalid_hyperlink(warnings, group, reason);
-      continue;
-    }
-    rules.push_back(std::move(rule));
-  }
-  g_strfreev(groups);
-  return rules;
-}
-
-static bool key_file_has_hyperlink_rule_group(GKeyFile *key_file) {
-  bool found = false;
-  gsize group_count = 0;
-  gchar **groups = g_key_file_get_groups(key_file, &group_count);
-  for (gsize group_index = 0; group_index < group_count; ++group_index) {
-    if (std::string(groups[group_index]).starts_with("hyperlink.")) {
-      found = true;
-      break;
-    }
-  }
-  g_strfreev(groups);
-  return found;
-}
-
-static void load_hyperlink_settings_from_key_file(
-    SettingsStore *store, GKeyFile *key_file,
-    std::vector<std::string> *warnings) {
-  const bool has_root = g_key_file_has_group(key_file, "hyperlink");
-  const bool has_rules = key_file_has_hyperlink_rule_group(key_file);
-
-  bool enabled = true;
-  if (has_root &&
-      g_key_file_has_key(key_file, "hyperlink", "enabled", nullptr)) {
-    GError *error = nullptr;
-    enabled = g_key_file_get_boolean(key_file, "hyperlink", "enabled",
-                                     &error) != FALSE;
-    if (error != nullptr) {
-      warnings->push_back(
-          "Warning: invalid hyperlink [hyperlink]: " +
-          glib_error_message(error) + "; using enabled=true");
-      g_clear_error(&error);
-      enabled = true;
-    }
-  }
-
-  store->hyperlink_actions_enabled = enabled;
-  store->hyperlink_rules =
-      load_hyperlink_rules_from_key_file(key_file, warnings);
-  store->hyperlink_settings_configured = has_root || has_rules;
-  store->hyperlink_settings_dirty = false;
-}
+// Theme selection reads only the scalar overrides. Parse actions once, after
+// the base settings and the theme have been resolved.
+enum class SettingsLayer { global, overrides, connection };
 
 static bool load_settings_file(SettingsStore *store,
                                const std::filesystem::path &path,
-                               bool missing_is_optional,
-                               bool exclude_connection_settings,
-                               std::vector<MacroRule> *macro_rules,
+                               SettingsLayer layer,
                                std::vector<std::string> *warnings) {
+  const bool missing_is_optional = layer == SettingsLayer::global;
   std::error_code exists_error;
   const bool exists = std::filesystem::exists(path, exists_error);
   if (!exists && !exists_error) {
@@ -397,7 +102,7 @@ static bool load_settings_file(SettingsStore *store,
     return false;
   }
 
-  if (exclude_connection_settings) {
+  if (layer == SettingsLayer::global) {
     g_key_file_remove_key(key_file, "general", "name", nullptr);
     g_key_file_remove_key(key_file, "general", "icon", nullptr);
     g_key_file_remove_key(key_file, "general", "connection_id", nullptr);
@@ -406,12 +111,8 @@ static bool load_settings_file(SettingsStore *store,
     g_key_file_remove_key(key_file, "general", "theme", nullptr);
   }
   load_settings_store_from_key_file(store, key_file, warnings);
-  if (!exclude_connection_settings) {
-    load_hyperlink_settings_from_key_file(store, key_file, warnings);
-  }
-  if (macro_rules != nullptr) {
-    *macro_rules = load_macro_rules_from_key_file(key_file, warnings);
-  }
+  if (layer == SettingsLayer::connection)
+    load_connection_rules_from_key_file(store, key_file, warnings);
   g_key_file_unref(key_file);
   return true;
 }
@@ -820,8 +521,7 @@ load_global_settings(const std::filesystem::path &global_config_path,
   };
   const SettingsStore built_in = result.store;
   result.loaded =
-      load_settings_file(&result.store, global_config_path, true, true,
-                         nullptr,
+      load_settings_file(&result.store, global_config_path, SettingsLayer::global,
                          &result.warnings);
   if (application_ui_language(result.store) ==
       ApplicationUiLanguage::system) {
@@ -867,7 +567,7 @@ static SettingsLoadResult load_connection_settings(const SettingsLoadOptions &op
   for (const auto &path : {options.config_path, options.startup_config_path}) {
     if (!path || snapshot) continue;
     std::vector<std::string> warnings;
-    load_settings_file(&overrides, *path, false, false, nullptr, &warnings);
+    load_settings_file(&overrides, *path, SettingsLayer::overrides, &warnings);
   }
   if (snapshot) load_settings_store_from_key_file(&overrides, snapshot, &result.warnings);
   for (auto &entry : result.store.entries) {
@@ -880,31 +580,22 @@ static SettingsLoadResult load_connection_settings(const SettingsLoadOptions &op
   if (snapshot) {
     const SettingsStore previous = result.store;
     load_settings_store_from_key_file(&result.store, snapshot, &result.warnings);
-    load_hyperlink_settings_from_key_file(&result.store, snapshot, &result.warnings);
-    result.store.macro_rules = load_macro_rules_from_key_file(snapshot, &result.warnings);
+    load_connection_rules_from_key_file(&result.store, snapshot, &result.warnings);
     resolve_terminal_key_binding_conflict(&result.store, previous, &result.warnings);
   } else if (options.config_path.has_value()) {
     const SettingsStore previous = result.store;
-    std::vector<MacroRule> macros;
     const bool loaded = load_settings_file(
-        &result.store, options.config_path.value(), false, false, &macros,
+        &result.store, options.config_path.value(), SettingsLayer::connection,
         &result.warnings);
-    if (loaded) {
-      result.store.macro_rules = std::move(macros);
-    }
     result.loaded = loaded && result.loaded;
     resolve_terminal_key_binding_conflict(&result.store, previous,
                                           &result.warnings);
   }
   if (!snapshot && options.startup_config_path.has_value()) {
     const SettingsStore previous = result.store;
-    std::vector<MacroRule> macros;
     const bool loaded = load_settings_file(
-        &result.store, options.startup_config_path.value(), false, false,
-        &macros, &result.warnings);
-    if (loaded) {
-      result.store.macro_rules = std::move(macros);
-    }
+        &result.store, options.startup_config_path.value(), SettingsLayer::connection,
+        &result.warnings);
     result.loaded = loaded && result.loaded;
     resolve_terminal_key_binding_conflict(&result.store, previous,
                                           &result.warnings);

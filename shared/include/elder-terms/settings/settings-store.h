@@ -218,6 +218,15 @@ load_settings_store_from_key_file(SettingsStore *store, GKeyFile *key_file,
                                   std::vector<std::string> *warnings);
 
 /**
+ * Replaces connection-specific macros and link actions with the parsed rules.
+ * @param store Target settings store. The loaded rules are marked clean.
+ * @param key_file Parsed connection INI file, borrowed during the call.
+ * @param warnings Receives diagnostics for skipped or invalid rules.
+ */
+ELDER_TERMS_API void load_connection_rules_from_key_file(
+    SettingsStore *store, GKeyFile *key_file, std::vector<std::string> *warnings);
+
+/**
  * Returns the value for a setting, or fallback when the key is not registered.
  *
  * @param store Source settings store.

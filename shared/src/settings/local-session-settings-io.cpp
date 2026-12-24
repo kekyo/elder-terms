@@ -78,6 +78,7 @@ LocalShellSettingsLoadResult load_local_shell_settings(
                    entry.definition.key.name + ": " + entry.validation_error;
     return result;
   }
+  load_connection_rules_from_key_file(&result.store, file.get(), &result.warnings);
   result.settings = local_shell_connection_settings(result.store);
   result.status = LocalShellSettingsLoadStatus::loaded;
   return result;

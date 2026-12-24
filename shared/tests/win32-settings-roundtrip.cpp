@@ -81,9 +81,17 @@ int main() {
   if (!set_explicit_setting_value(&inherited, terminal_type, std::string("vt100"))) return 10;
   const char *inherit_path = "inherited-local-settings-probe.ini";
   if (!g_file_set_contents(inherit_path,
-          "[general]\ntype=local\n[local]\ncommand_line=cmd.exe /D\n", -1, nullptr)) return 11;
+          "[general]\ntype=local\n[local]\ncommand_line=cmd.exe /D\n"
+          "[macro.reply]\nregex=^hello$\nsend=world\n"
+          "[hyperlink]\nenabled=false\n[hyperlink.probe]\nregex=^test$\ncommand=echo\n",
+          -1, nullptr)) return 11;
   const auto with_fallback = load_local_shell_settings(inherit_path, inherited);
   if (with_fallback.status != LocalShellSettingsLoadStatus::loaded ||
+      with_fallback.store.macro_rules.size() != 1 ||
+      with_fallback.store.macro_rules.front().id != "reply" ||
+      with_fallback.store.hyperlink_actions_enabled ||
+      with_fallback.store.hyperlink_rules.size() != 1 ||
+      with_fallback.store.hyperlink_rules.front().id != "probe" ||
       with_fallback.settings.terminal_type != "vt100" ||
       with_fallback.settings.argv != std::vector<std::string>{"cmd.exe", "/D"} ||
       setting_value_source(with_fallback.store, terminal_type) != SettingValueSource::global ||
