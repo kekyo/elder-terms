@@ -260,7 +260,11 @@ static LogPathFormatValues runtime_format_values(
     std::chrono::system_clock::time_point now) {
   const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
   std::tm local{};
+#ifdef _WIN32
+  if (::localtime_s(&local, &seconds) != 0) {
+#else
   if (::localtime_r(&seconds, &local) == nullptr) {
+#endif
     throw std::runtime_error("failed to resolve local terminal log time");
   }
   const auto elapsed_milliseconds =

@@ -8,18 +8,32 @@
 #include <optional>
 #include <string>
 
+#ifdef _WIN32
+#include <glib.h>
+#else
 #include <gdk/gdk.h>
+#endif
 
 #include <elder-terms/export.h>
 
 namespace elder_terms {
 
+#ifdef _WIN32
+/** Portable modifier mask used when GDK is unavailable on Windows. */
+using GdkModifierType = unsigned int;
+#endif
+
 /**
  * One parsed keyboard binding.
  */
 struct KeyBinding {
+#ifdef _WIN32
+  /** Canonical key value for the non-modifier key. */
+  guint keyval = 0;
+#else
   /** GDK key value for the non-modifier key. */
   guint keyval = GDK_KEY_VoidSymbol;
+#endif
   /** Exact set of supported modifiers required by the binding. */
   GdkModifierType modifiers = static_cast<GdkModifierType>(0);
 };
@@ -73,7 +87,7 @@ ELDER_TERMS_API bool key_bindings_equal(const KeyBinding &left,
  * Checks a key event against one parsed keyboard binding.
  *
  * @param binding Expected key and modifiers.
- * @param keyval GDK key value from the event.
+ * @param keyval Platform key value from the event.
  * @param modifiers Raw modifier state from the event.
  * @returns True only when the case-normalized key and supported modifier set
  * match exactly.
