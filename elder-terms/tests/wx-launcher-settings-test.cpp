@@ -9,7 +9,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <wx/app.h>
+#include <wx/button.h>
 #include <wx/choice.h>
 #include <wx/frame.h>
 #include <wx/notebook.h>
@@ -39,6 +41,19 @@ static wxWindow *find_control(wxWindow *window, const wxString &type) {
   return nullptr;
 }
 
+static wxWindow *find_named(wxWindow *window, const wxString &name) {
+  if (window->GetName() == name) return window;
+  for (auto *child : window->GetChildren())
+    if (auto *found = find_named(child, name)) return found;
+  return nullptr;
+}
+
+static bool has_page(wxNotebook *notebook, const wxString &label) {
+  for (std::size_t index = 0; index < notebook->GetPageCount(); ++index)
+    if (notebook->GetPageText(index) == label) return true;
+  return false;
+}
+
 class LauncherSettingsTest final : public wxApp {
 public:
   bool OnInit() override {
@@ -46,8 +61,14 @@ public:
     const auto root = std::filesystem::temp_directory_path() /
                       ("elder-terms-settings-layout-" + std::to_string(stamp));
     std::filesystem::create_directories(root / "connections");
+    {
+      std::ofstream global(root / "global.ini");
+      global << "[terminal]\nwidth=132\n";
+      std::ofstream local(root / "connections" / "Local.ini");
+      local << "[general]\ntype=local\n[local]\ncommand_line=/bin/sh\n";
+    }
     auto *launcher = elder_terms::create_local_launcher(root,
-        [](const elder_terms::LocalShellConnectionSettings &) { return true; },
+        [](const elder_terms::SettingsStore &) { return true; },
         [](const elder_terms::RemoteConnectionProfile &) { return true; });
     launcher->Show();
     launcher->SetClientSize(760, 440);
@@ -65,10 +86,46 @@ public:
         std::abs(name_label->GetScreenPosition().y - name->GetScreenPosition().y) < 12 &&
         std::abs(kind_label->GetScreenPosition().y - kind->GetScreenPosition().y) < 12 &&
         name->GetScreenPosition().x == kind->GetScreenPosition().x;
+    const bool connection_pages = has_page(notebook, "Local") &&
+        has_page(notebook, "SSH") && has_page(notebook, "FTP/FTPS") &&
+        has_page(notebook, "SFTP") && has_page(notebook, "SSH proxy");
+    const bool common_pages = has_page(notebook, "Terminal") &&
+        has_page(notebook, "Appearance") && has_page(notebook, "Transfer") &&
+        has_page(notebook, "Logging") && has_page(notebook, "Macros") &&
+        has_page(notebook, "Links") &&
+        find_named(notebook, "setting-terminal-width") &&
+        find_named(notebook, "setting-transfer-base_path");
+    auto *width = dynamic_cast<wxTextCtrl *>(
+        find_named(notebook, "setting-terminal-width"));
+    auto *inherit = dynamic_cast<wxButton *>(
+        find_named(notebook, "inherit-terminal-width"));
+    const bool inherited = width && width->GetValue() == "132";
+    if (width) width->SetValue("120");
+    wxCommandEvent save(wxEVT_BUTTON, wxID_SAVE);
+    save.SetEventObject(launcher);
+    launcher->GetEventHandler()->ProcessEvent(save);
+    std::ifstream saved(root / "connections" / "Local.ini");
+    const std::string contents(std::istreambuf_iterator<char>(saved), {});
+    const bool persisted = contents.find("width=120") != std::string::npos;
+    if (inherit) {
+      wxCommandEvent reset(wxEVT_BUTTON, inherit->GetId());
+      reset.SetEventObject(inherit);
+      inherit->GetEventHandler()->ProcessEvent(reset);
+      launcher->GetEventHandler()->ProcessEvent(save);
+    }
+    std::ifstream restored(root / "connections" / "Local.ini");
+    const std::string restored_contents(std::istreambuf_iterator<char>(restored), {});
+    const bool reset_to_global = width && width->GetValue() == "132" &&
+        restored_contents.find("width=") == std::string::npos;
     launcher->Destroy();
     std::filesystem::remove_all(root);
     if (!aligned) std::fputs("General labels and controls are not aligned in rows\n", stderr);
-    std::exit(aligned ? 0 : 1);
+    if (!common_pages || !connection_pages)
+      std::fputs("Relevant settings tabs or controls are missing\n", stderr);
+    if (!inherited || !persisted || !reset_to_global)
+      std::fputs("Shared setting inheritance or save failed\n", stderr);
+    std::exit(aligned && common_pages && connection_pages && inherited &&
+              persisted && reset_to_global ? 0 : 1);
   }
 };
 

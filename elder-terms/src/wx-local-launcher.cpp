@@ -20,9 +20,17 @@
 #include <elder-terms/settings/serial-settings.h>
 #include <elder-terms/settings/ssh-settings.h>
 #include <elder-terms/settings/telnet-settings.h>
+#include <elder-terms/settings/general-settings.h>
+#include <elder-terms/settings/terminal-settings.h>
+#include <elder-terms/settings/transfer-settings.h>
+#include <elder-terms/settings/log-settings.h>
+#include <elder-terms/settings/ssh-proxy-settings.h>
+#include <elder-terms/settings/sftp-settings.h>
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <deque>
+#include <iterator>
 #include <memory>
 #include <glib.h>
 #include <wx/button.h>
@@ -38,6 +46,9 @@
 #include <wx/splitter.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
+#ifdef __WXGTK__
+#include <gtk/gtk.h>
+#endif
 
 namespace elder_terms {
 
@@ -56,15 +67,61 @@ static std::string remote_kind(const std::filesystem::path &path) {
 }
 
 static std::vector<SettingDefinition> kind_definitions(const std::string &kind) {
-  if (kind == "ssh") return ssh_connection_setting_definitions();
-  if (kind == "telnet") return telnet_connection_setting_definitions();
-  if (kind == "serial") return serial_connection_setting_definitions();
-  if (kind == "ftp") return ftp_connection_setting_definitions();
-  if (kind == "http") return http_connection_setting_definitions();
-  if (kind == "webdav") return webdav_connection_setting_definitions();
-  if (kind == "smb") return smb_connection_setting_definitions();
-  if (kind == "nfs") return nfs_connection_setting_definitions();
-  return local_shell_connection_setting_definitions();
+  std::vector<SettingDefinition> definitions;
+  const auto append = [&definitions](std::vector<SettingDefinition> values) {
+    definitions.insert(definitions.end(),
+                       std::make_move_iterator(values.begin()),
+                       std::make_move_iterator(values.end()));
+  };
+  if (kind == "ssh") append(ssh_connection_setting_definitions());
+  else if (kind == "telnet") append(telnet_connection_setting_definitions());
+  else if (kind == "serial") append(serial_connection_setting_definitions());
+  else if (kind == "ftp") append(ftp_connection_setting_definitions());
+  else if (kind == "http") append(http_connection_setting_definitions());
+  else if (kind == "webdav") append(webdav_connection_setting_definitions());
+  else if (kind == "smb") append(smb_connection_setting_definitions());
+  else if (kind == "nfs") append(nfs_connection_setting_definitions());
+  else append(local_shell_connection_setting_definitions());
+  append(general_setting_definitions("elder-terms"));
+  append(terminal_setting_definitions(default_terminal_display_settings(14)));
+  append(transfer_setting_definitions());
+  append(terminal_log_setting_definitions());
+  append(ssh_proxy_setting_definitions());
+  append(sftp_connection_setting_definitions());
+  return definitions;
+}
+
+static wxString shared_label(const SettingKey &key) {
+  if (key.section == "terminal" && key.name == "width") return _("Columns");
+  if (key.section == "terminal" && key.name == "height") return _("Rows");
+  if (key.section == "terminal" && key.name == "font_size_dip") return _("Font size");
+  if (key.section == "transfer" && key.name == "base_path")
+    return _("Transfer base directory");
+  if (key.section == "log" && key.name == "base_directory")
+    return _("Log directory");
+  auto label = key.name;
+  std::replace(label.begin(), label.end(), '_', ' ');
+  if (!label.empty()) label[0] = static_cast<char>(g_ascii_toupper(label[0]));
+  return wxString::FromUTF8(label);
+}
+
+static bool appearance_field(const SettingKey &key) {
+  if (key.section != "terminal") return false;
+  return key.name == "font_size_dip" || key.name == "font_families" ||
+      key.name == "font_zoom_mode" || key.name == "padding_dip" ||
+      key.name == "grid_vertical_alignment" ||
+      key.name == "background_mode" || key.name == "cell_background_mode" ||
+      key.name == "background_opacity" || key.name == "background_tint_color" ||
+      key.name == "background_tint_opacity" || key.name == "background_image" ||
+      key.name == "background_image_opacity" ||
+      key.name == "background_image_fit" || key.name == "color_filter" ||
+      key.name == "color_vision" || key.name == "color_vision_strength";
+}
+
+static bool links_field(const SettingKey &key) {
+  return key.section == "terminal" &&
+      (key.name == "regex_link_decoration" ||
+       key.name == "osc8_link_decoration");
 }
 
 static bool load_remote_store(SettingsStore *store, const std::string &kind,
@@ -92,9 +149,13 @@ static bool load_remote_store(SettingsStore *store, const std::string &kind,
   // persist a fallback in place of a malformed value from disk.
   for (auto &entry : store->entries) entry.definition.retain_invalid = true;
   load_settings_store_from_key_file(store, file.get(), &warnings);
-  if (!warnings.empty()) {
-    *reason = warnings.front();
-    return false;
+  load_connection_rules_from_key_file(store, file.get(), &warnings);
+  for (const auto &entry : store->entries) {
+    if (entry.definition.key.section == kind && !entry.validation_error.empty()) {
+      *reason = "Invalid [" + kind + "] " + entry.definition.key.name +
+                ": " + entry.validation_error;
+      return false;
+    }
   }
   return true;
 }
@@ -104,9 +165,10 @@ class LocalLauncher final : public wxFrame {
     SettingKey key;
     wxTextCtrl *text = nullptr;
     wxButton *reset = nullptr;
+    bool edited = false;
   };
   const std::filesystem::path directory;
-  const std::function<bool(const LocalShellConnectionSettings &)> connect_local;
+  const std::function<bool(const SettingsStore &)> connect_local;
   const std::function<bool(const RemoteConnectionProfile &)> connect_remote;
   std::vector<ConnectionProfile> profiles;
   std::optional<std::filesystem::path> current;
@@ -182,6 +244,7 @@ class LocalLauncher final : public wxFrame {
       {nfs_setting_key("gid")}, {nfs_setting_key("supplementary_gids")},
       {nfs_setting_key("connect_timeout_seconds")},
       {nfs_setting_key("request_timeout_seconds")}}};
+  std::deque<Field> shared_fields;
   bool dirty = false;
   std::string selected_kind = "local";
   std::unique_ptr<WxLauncherDesktop> desktop;
@@ -199,9 +262,9 @@ class LocalLauncher final : public wxFrame {
   }
 
   std::vector<Field *> active_fields() {
-    if (selected_kind == "local") return {&command, &type};
     std::vector<Field *> fields;
-    if (selected_kind == "ssh")
+    if (selected_kind == "local") fields = {&command, &type};
+    else if (selected_kind == "ssh")
       for (auto &field : ssh_fields) fields.push_back(&field);
     else if (selected_kind == "telnet")
       for (auto &field : telnet_fields) fields.push_back(&field);
@@ -217,6 +280,7 @@ class LocalLauncher final : public wxFrame {
       for (auto &field : smb_fields) fields.push_back(&field);
     else if (selected_kind == "nfs")
       for (auto &field : nfs_fields) fields.push_back(&field);
+    for (auto &field : shared_fields) fields.push_back(&field);
     return fields;
   }
 
@@ -250,6 +314,8 @@ class LocalLauncher final : public wxFrame {
     }
     if (const auto *number = std::get_if<gint64>(&value))
       field.text->ChangeValue(wxString::Format("%lld", static_cast<long long>(*number)));
+    else if (const auto *decimal = std::get_if<gdouble>(&value))
+      field.text->ChangeValue(wxString::Format("%g", *decimal));
     else if (const auto *flag = std::get_if<bool>(&value))
       field.text->ChangeValue(*flag ? "true" : "false");
     else if (const auto *values = std::get_if<std::vector<std::string>>(&value)) {
@@ -263,6 +329,7 @@ class LocalLauncher final : public wxFrame {
     else
       field.text->ChangeValue(wxString::FromUTF8(std::get<std::string>(value)));
     field.reset->Enable(setting_has_explicit_value(store, field.key));
+    field.edited = false;
   }
 
   void add_field(wxPanel &page, Field &field, const wxString &label) {
@@ -278,10 +345,14 @@ class LocalLauncher final : public wxFrame {
     field.text = new wxTextCtrl(&page, wxID_ANY, wxEmptyString,
                                 wxDefaultPosition, wxDefaultSize,
                                 multiple ? wxTE_MULTILINE : 0);
+    field.text->SetName(wxString::FromUTF8(
+        "setting-" + field.key.section + "-" + field.key.name));
     if (field.key.section == "serial" && field.key.name == "device")
       field.text->SetName("serial-device");
     if (multiple) field.text->SetMinSize(wxSize(-1, FromDIP(56)));
     field.reset = new wxButton(&page, wxID_ANY, _("Inherit"));
+    field.reset->SetName(wxString::FromUTF8(
+        "inherit-" + field.key.section + "-" + field.key.name));
     line->Add(field.text, 1, wxALIGN_CENTER_VERTICAL);
     line->Add(field.reset, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
     sizer->Add(line, 1, wxEXPAND | wxRIGHT, gap);
@@ -293,6 +364,7 @@ class LocalLauncher final : public wxFrame {
         serial_ports->SetSelection(wxNOT_FOUND);
 #endif
       field.reset->Enable();
+      field.edited = true;
       changed();
     });
     field.reset->Bind(wxEVT_BUTTON, [this, &field](wxCommandEvent &) {
@@ -318,8 +390,9 @@ class LocalLauncher final : public wxFrame {
     selected_kind = "local";
     list->SetSelection(index);
     name->SetEditable(index == wxNOT_FOUND);
-    store = create_local_shell_profile(inherited);
     std::string reason;
+    load_remote_store(&store, "local", directory.parent_path() / "global.ini",
+                      std::nullopt, &reason);
     if (index == wxNOT_FOUND) {
       name->ChangeValue("");
     } else {
@@ -328,7 +401,8 @@ class LocalLauncher final : public wxFrame {
       name->ChangeValue(wxString::FromUTF8(profile.name));
       auto loaded = load_local_shell_settings(*current, inherited);
       if (loaded.status == LocalShellSettingsLoadStatus::loaded)
-        store = std::move(loaded.store);
+        load_remote_store(&store, "local", directory.parent_path() / "global.ini",
+                          current, &reason);
       else if (loaded.status == LocalShellSettingsLoadStatus::connection_kind_mismatch) {
         selected_kind = remote_kind(*current);
         if (selected_kind.empty()) reason = _("Unsupported connection type").utf8_string();
@@ -400,7 +474,11 @@ class LocalLauncher final : public wxFrame {
 
   void focus_field(wxTextCtrl *input) {
     if (!pages->IsEnabled()) return;
-    pages->SetSelection(input == name ? 0 : kind_page());
+    for (std::size_t index = 0; index < pages->GetPageCount(); ++index)
+      if (pages->GetPage(index) == input->GetParent()) {
+        pages->SetSelection(index);
+        break;
+      }
     input->SetFocus();
     input->SelectAll();
   }
@@ -412,13 +490,19 @@ class LocalLauncher final : public wxFrame {
 
   bool update_candidate(SettingsStore *candidate) {
     for (auto *field : active_fields()) {
-      if (!field->reset->IsEnabled()) continue;
+      if (!field->edited) continue;
       const auto text = std::string(field->text->GetValue().utf8_string());
       const auto previous = setting_value_or_default(*candidate, field->key, std::string());
       bool accepted = false;
       if (std::holds_alternative<gint64>(previous)) {
         gint64 value = 0;
         const auto [end, parse_error] = std::from_chars(text.data(), text.data() + text.size(), value);
+        accepted = parse_error == std::errc{} && end == text.data() + text.size() &&
+                   set_explicit_setting_value(candidate, field->key, value);
+      } else if (std::holds_alternative<gdouble>(previous)) {
+        gdouble value = 0;
+        const auto [end, parse_error] = std::from_chars(
+            text.data(), text.data() + text.size(), value);
         accepted = parse_error == std::errc{} && end == text.data() + text.size() &&
                    set_explicit_setting_value(candidate, field->key, value);
       } else if (std::holds_alternative<bool>(previous)) {
@@ -469,7 +553,7 @@ class LocalLauncher final : public wxFrame {
     auto candidate = store;
     if (!update_candidate(&candidate)) return false;
     if (!persist) {
-      if (!connect_local(local_shell_connection_settings(candidate))) {
+      if (!connect_local(candidate)) {
         error(_("Could not start the local shell."));
         return false;
       }
@@ -493,9 +577,36 @@ class LocalLauncher final : public wxFrame {
     return true;
   }
 
+  void open_saved_profile(const std::filesystem::path &path) {
+    const auto available = list_connection_profiles(directory);
+    if (std::none_of(available.begin(), available.end(), [&path](const ConnectionProfile &profile) {
+          return profile.path == path;
+        })) return;
+    const auto kind = remote_kind(path);
+    if (!kind.empty()) {
+      if (!connect_remote(RemoteConnectionProfile{
+              path, {}, directory.parent_path() / "global.ini"}))
+        SetStatusText(_("Could not start the connection."));
+      return;
+    }
+    const auto loaded_local = load_local_shell_settings(path, inherited);
+    if (loaded_local.status != LocalShellSettingsLoadStatus::loaded) {
+      SetStatusText(wxString::FromUTF8(loaded_local.error));
+      return;
+    }
+    SettingsStore saved;
+    std::string reason;
+    if (!load_remote_store(&saved, "local", directory.parent_path() / "global.ini",
+                           path, &reason)) {
+      SetStatusText(wxString::FromUTF8(reason));
+      return;
+    }
+    if (!connect_local(saved)) SetStatusText(_("Could not start the local shell."));
+  }
+
 public:
   LocalLauncher(const std::filesystem::path &root,
-      std::function<bool(const LocalShellConnectionSettings &)> start_local,
+      std::function<bool(const SettingsStore &)> start_local,
       std::function<bool(const RemoteConnectionProfile &)> start_remote)
       : wxFrame(nullptr, wxID_ANY, "elder-terms"),
         directory(root.empty() ? default_connection_directory() : root / "connections"),
@@ -506,7 +617,11 @@ public:
                                         wxSP_LIVE_UPDATE | wxSP_3D);
     list = new wxListBox(split, wxID_ANY);
     pages = new wxNotebook(split, wxID_ANY);
-    auto *general = new wxPanel(pages);
+#ifdef __WXGTK__
+    // Keep long connection tab lists inside the available notebook width.
+    gtk_notebook_set_scrollable(GTK_NOTEBOOK(pages->GetHandle()), TRUE);
+#endif
+    auto *general = new wxScrolledWindow(pages);
     auto *local = new wxPanel(pages);
     auto *ssh = new wxScrolledWindow(pages);
     auto *telnet = new wxScrolledWindow(pages);
@@ -516,6 +631,14 @@ public:
     auto *webdav = new wxScrolledWindow(pages);
     auto *smb = new wxScrolledWindow(pages);
     auto *nfs = new wxScrolledWindow(pages);
+    auto *sftp = new wxScrolledWindow(pages);
+    auto *proxy = new wxScrolledWindow(pages);
+    auto *terminal_settings = new wxScrolledWindow(pages);
+    auto *appearance = new wxScrolledWindow(pages);
+    auto *transfer = new wxScrolledWindow(pages);
+    auto *logging = new wxScrolledWindow(pages);
+    auto *macros = new wxScrolledWindow(pages);
+    auto *links = new wxScrolledWindow(pages);
     auto *form = new wxFlexGridSizer(2, FromDIP(8), FromDIP(8));
     form->AddGrowableCol(1);
     const auto gap = FromDIP(8);
@@ -531,10 +654,13 @@ public:
       connection_kind->Append(label);
     form->Add(connection_kind, 1, wxEXPAND | wxRIGHT, gap);
     general->SetSizer(form);
+    general->SetScrollRate(0, FromDIP(12));
     auto *local_form = new wxFlexGridSizer(2, gap, gap);
     local_form->AddGrowableCol(1);
     local->SetSizer(local_form);
-    for (auto *page : {ssh, telnet, serial, ftp, http, webdav, smb, nfs}) {
+    for (auto *page : {ssh, telnet, serial, ftp, http, webdav, smb, nfs,
+                       sftp, proxy, terminal_settings, appearance, transfer,
+                       logging, macros, links}) {
       auto *page_form = new wxFlexGridSizer(2, gap, gap);
       page_form->AddGrowableCol(1);
       page->SetSizer(page_form);
@@ -630,6 +756,33 @@ public:
         _("Connection timeout (seconds)"), _("Request timeout (seconds)")};
     for (std::size_t i = 0; i < nfs_fields.size(); ++i)
       add_field(*nfs, nfs_fields[i], nfs_labels[i]);
+    const auto add_shared = [this](wxScrolledWindow &page,
+                                   const SettingKey &key) {
+      shared_fields.emplace_back(Field{key});
+      add_field(page, shared_fields.back(), shared_label(key));
+    };
+    for (const auto &definition : general_setting_definitions("elder-terms")) {
+      const auto &key = definition.key;
+      if (key.name == "name" || key.name == "type" ||
+          key.name == "connection_id") continue;
+      shared_fields.emplace_back(Field{key});
+      add_field(*general, shared_fields.back(), shared_label(key));
+    }
+    for (const auto &definition : terminal_setting_definitions(
+             default_terminal_display_settings(14))) {
+      const auto &key = definition.key;
+      add_shared(links_field(key) ? *links :
+                 appearance_field(key) ? *appearance : *terminal_settings, key);
+    }
+    for (const auto &definition : transfer_setting_definitions())
+      add_shared(*transfer, definition.key);
+    for (const auto &definition : terminal_log_setting_definitions())
+      add_shared(*logging, definition.key);
+    for (const auto &definition : ssh_proxy_setting_definitions())
+      add_shared(*proxy, definition.key);
+    for (const auto &definition : sftp_connection_setting_definitions())
+      add_shared(*sftp, definition.key);
+    general->FitInside();
     ssh->FitInside();
     telnet->FitInside();
     serial->FitInside();
@@ -638,6 +791,14 @@ public:
     webdav->FitInside();
     smb->FitInside();
     nfs->FitInside();
+    sftp->FitInside();
+    proxy->FitInside();
+    terminal_settings->FitInside();
+    appearance->FitInside();
+    transfer->FitInside();
+    logging->FitInside();
+    macros->FitInside();
+    links->FitInside();
     pages->AddPage(general, _("General"));
     pages->AddPage(local, _("Local"));
     pages->AddPage(ssh, _("SSH"));
@@ -648,6 +809,14 @@ public:
     pages->AddPage(webdav, _("WebDAV"));
     pages->AddPage(smb, _("SMB 2/3"));
     pages->AddPage(nfs, _("NFS"));
+    pages->AddPage(sftp, _("SFTP"));
+    pages->AddPage(proxy, _("SSH proxy"));
+    pages->AddPage(terminal_settings, _("Terminal"));
+    pages->AddPage(appearance, _("Appearance"));
+    pages->AddPage(transfer, _("Transfer"));
+    pages->AddPage(logging, _("Logging"));
+    pages->AddPage(macros, _("Macros"));
+    pages->AddPage(links, _("Links"));
     split->SetMinimumPaneSize(FromDIP(100));
     split->SplitVertically(list, pages, FromDIP(175));
     main->Add(split, 1, wxEXPAND | wxALL, gap);
@@ -688,7 +857,8 @@ public:
     auto *bar = new wxMenuBar();
     bar->Append(menu, _("Connections"));
     desktop = create_wx_launcher_desktop(*this, *bar,
-                                         directory.parent_path() / "global.ini");
+        directory.parent_path() / "global.ini",
+        [this](const std::filesystem::path &path) { open_saved_profile(path); });
     SetMenuBar(bar);
     SetMinClientSize(FromDIP(wxSize(500, 260)));
     SetClientSize(FromDIP(wxSize(760, 440)));
@@ -734,7 +904,9 @@ public:
                       selection == 5 ? "http" : selection == 6 ? "webdav" :
                       selection == 7 ? "smb" : selection == 8 ? "nfs" : "local";
       std::string reason;
-      if (selected_kind == "local") store = create_local_shell_profile(inherited);
+      if (selected_kind == "local")
+        load_remote_store(&store, "local", directory.parent_path() / "global.ini",
+                          std::nullopt, &reason);
       else load_remote_store(&store, selected_kind,
                              directory.parent_path() / "global.ini", std::nullopt,
                              &reason);
@@ -760,7 +932,7 @@ public:
 };
 
 wxFrame *create_local_launcher(const std::filesystem::path &root,
-    std::function<bool(const LocalShellConnectionSettings &)> connect_local,
+    std::function<bool(const SettingsStore &)> connect_local,
     std::function<bool(const RemoteConnectionProfile &)> connect_remote) {
   auto *launcher = new LocalLauncher(root, std::move(connect_local), std::move(connect_remote));
   launcher->show_on_startup();

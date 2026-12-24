@@ -12,7 +12,7 @@ class wxFrame;
 
 namespace elder_terms {
 
-struct LocalShellConnectionSettings;
+struct SettingsStore;
 struct RemoteConnectionProfile;
 
 /**
@@ -24,7 +24,7 @@ struct RemoteConnectionProfile;
  * @return A wx-owned frame shown unless a configured desktop action can reveal it.
  */
 wxFrame *create_local_launcher(const std::filesystem::path &root,
-    std::function<bool(const LocalShellConnectionSettings &)> connect_local,
+    std::function<bool(const SettingsStore &)> connect_local,
     std::function<bool(const RemoteConnectionProfile &)> connect_remote);
 
 }

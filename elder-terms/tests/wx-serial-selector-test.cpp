@@ -38,7 +38,7 @@ public:
                       ("elder-terms-serial-selector-" + std::to_string(stamp));
     std::filesystem::create_directories(root / "connections");
     auto *launcher = elder_terms::create_local_launcher(root,
-        [](const elder_terms::LocalShellConnectionSettings &) { return true; },
+        [](const elder_terms::SettingsStore &) { return true; },
         [](const elder_terms::RemoteConnectionProfile &) { return true; });
     auto *kind = find_connection_kind(launcher);
     if (!kind) throw std::runtime_error("connection kind selector is missing");

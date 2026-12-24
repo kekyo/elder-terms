@@ -221,7 +221,8 @@ static ConnectionSaveResult save_connection_profile(
         has_destination = value && !trim_ascii_whitespace(*value).empty();
       }
     }
-    if (!entry.validation_error.empty() || entry.invalid_raw_value) {
+    if ((section == kind || !original_path || entry.dirty) &&
+        (!entry.validation_error.empty() || entry.invalid_raw_value)) {
       add_error(&result, "invalid connection setting: [" + section + "] " + key);
       return result;
     }
