@@ -670,7 +670,8 @@ static cardio::promise<void> run_service(TerminalRuntime *runtime, TerminalServi
   const auto succeeded = co_await std::visit([runtime](auto value) {
     if constexpr (std::is_same_v<decltype(value), TerminalTextSendRequest>)
       return terminal_connection_send_text(runtime->connection, std::move(value), runtime->service_stop.get_cancellation());
-    else return terminal_connection_transfer(runtime->connection, std::move(value), runtime->service_stop.get_cancellation());
+    else return terminal_connection_transfer(runtime->connection, std::move(value),
+        runtime->service_stop.get_cancellation(), runtime->host.transfer_runner);
   }, request);
   finish_service(runtime, request, succeeded);
 }
@@ -695,7 +696,8 @@ static cardio::promise<void> run_auto_start(TerminalRuntime *runtime,
   else if (request.active) request.active(true);
   // Every accepted detection owns a receive reservation, including cancelled
   // file selection. Joining it returns the stream to the same connection.
-  const auto succeeded = co_await terminal_connection_transfer(runtime->connection, request, cancellation);
+  const auto succeeded = co_await terminal_connection_transfer(runtime->connection, request, cancellation,
+      runtime->host.transfer_runner);
   finish_service(runtime, TerminalServiceRequest{request}, succeeded);
 }
 

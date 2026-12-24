@@ -1818,7 +1818,7 @@ static cardio::promise<void> receive_transfer_bytes(ConnectionOperation *operati
 }
 
 cardio::promise<bool> terminal_connection_transfer(TerminalConnection *connection,
-    TerminalTransferRequest request, cardio::cancellation cancellation) {
+    TerminalTransferRequest request, cardio::cancellation cancellation, TerminalTransferRunner runner) {
   if (!connection->operation || !connection->operation->transfer_prepared) co_return false;
   auto &operation = *connection->operation;
   auto stop = cardio::cancellations::any(cancellation, operation.io_stop.get_cancellation(), operation.transfer_carrier);
@@ -1858,7 +1858,8 @@ cardio::promise<bool> terminal_connection_transfer(TerminalConnection *connectio
           if (!bytes.empty()) operation.transfer_prefetch.insert(0,
               reinterpret_cast<const char *>(bytes.data()), bytes.size());
         }, operation.transport.buffer_ymodem_output};
-    co_await run_terminal_transfer_async(request, std::move(transport), stop.get_cancellation());
+    if (!runner) runner = run_terminal_transfer_async;
+    co_await runner(request, std::move(transport), stop.get_cancellation());
     succeeded = true;
   } catch (const cardio::canceled_exception &) {
   } catch (const xyzm_async_cancelled_error &) {

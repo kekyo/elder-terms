@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "../terminal-transfer.h"
 #include <elder-terms/settings/local-session-settings.h>
 #include <filesystem>
 #include <functional>
@@ -33,6 +34,10 @@ using TerminalSource = std::variant<LocalShellConnectionSettings, RemoteConnecti
 struct TerminalHost {
   /** Opens the shared file browser when this terminal offers a file service. */
   std::function<void()> show_files;
+  /** Reserves the raw stream and notifies the caller once on completion. */
+  std::function<bool(TerminalTransferRequest)> start_modem;
+  /** Requests cancellation without closing the terminal. */
+  std::function<void()> cancel_modem;
   /** Explanation to display after a transport error, empty on a normal exit. */
   std::string disconnect_reason;
   virtual ~TerminalHost() = default;

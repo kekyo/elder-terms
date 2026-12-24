@@ -23,6 +23,9 @@ WORKER := $(BUILD_DIR)/elder-terms-smb1-worker.exe
 SETTINGS_LIBRARY := $(SETTINGS_DIR)/libelder-terms-local.a
 
 CPPFLAGS += -DUNICODE -D_UNICODE -DCARDIO_SHARED_LIB=1
+CPPFLAGS += -I../deps/libxyzm/include
+XYZM_DIR := $(abspath $(BUILD_DIR)/xyzm)
+XYZM_LIB := $(XYZM_DIR)/libxyzm_async.a
 CPPFLAGS += $(shell $(WX_CONFIG) --cxxflags)
 CPPFLAGS += -I$(BOXRIG_PREFIX)/include -I../deps/cardio/include
 CPPFLAGS += -I../shared/include -I$(GLIB_PREFIX)/include -I$(GLIB_PREFIX)/include/glib-2.0 -I$(GLIB_PREFIX)/lib/glib-2.0/include
@@ -38,6 +41,7 @@ LDLIBS += -L$(SMB2_PREFIX)/lib -lsmb2 -lintl
 SOURCES := src/wx/terminal-app.cpp src/wx/terminal-win32.cpp src/wx/ssh-win32.cpp src/wx/ssh-relay-win32.cpp src/wx/remote-win32.cpp src/wx/telnet-win32.cpp src/wx/serial-win32.cpp
 OBJECTS := $(addprefix $(BUILD_DIR)/,$(SOURCES:.cpp=.o))
 OBJECTS += $(BUILD_DIR)/src/wx/sftp-win32.o
+OBJECTS += $(BUILD_DIR)/src/wx/wx-modem-local.o $(BUILD_DIR)/src/wx/wx-modem-transfer.o $(BUILD_DIR)/src/wx/modem-session.o
 OBJECTS += $(BUILD_DIR)/transfer/wx-transfer-window.o $(BUILD_DIR)/transfer/wx-transfer-job.o
 OBJECTS += $(BUILD_DIR)/transfer/wx-local-list.o
 OBJECTS += $(BUILD_DIR)/transfer/wx-file-profile.o $(BUILD_DIR)/ftp-settings.o
@@ -101,7 +105,7 @@ $(BUILD_DIR)/wx-resources.o: $(WX_PREFIX)/include/wx-3.2/wx/msw/wx.rc Makefile.w
 	mkdir -p $(dir $@)
 	$(shell $(WX_CONFIG) --rescomp) --define wxUSE_DPI_AWARE_MANIFEST=2 -O coff -i $< -o $@
 
-$(APPLICATION): $(OBJECTS) $(BUILD_DIR)/wx-resources.o $(SETTINGS_LIBRARY)
+$(APPLICATION): $(OBJECTS) $(BUILD_DIR)/wx-resources.o $(SETTINGS_LIBRARY) $(XYZM_LIB)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 # Use DLLs from the same cross toolchain as the import libraries.
@@ -222,3 +226,12 @@ test-nfs: stage
 	set -e; for version in 2 3 4; do \
 		ELDER_NFS_WX_TERMINAL="$(abspath $(APPLICATION))" node ../elder-terms-file-transfer/tests/nfs/run-vm.mts --ui-window-only --ui-version=$$version; \
 	done
+
+$(XYZM_LIB): FORCE
+	$(MAKE) -C ../deps/libxyzm -f $(abspath libxyzm-cardio.mk) CC=x86_64-w64-mingw32-gcc \
+	  CXX=$(CXX) AR=x86_64-w64-mingw32-ar CARDIO_DIR=$(abspath ../deps/cardio) \
+	  BUILD_DIR=$(XYZM_DIR) LIBXYZM_EXTRA_CXXFLAGS=-g0 $@
+
+.PHONY: test-modem
+test-modem: stage
+	timeout 180 xvfb-run -a tests/wx-terminal-modem.sh "$(abspath $(APPLICATION))"

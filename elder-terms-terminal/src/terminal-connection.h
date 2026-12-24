@@ -19,6 +19,12 @@
 
 namespace elder_terms {
 
+struct TerminalTransferTransport;
+
+/** Runs the host's file and protocol policy on a reserved binary transport. */
+using TerminalTransferRunner = cardio::promise<void> (*)(
+    TerminalTransferRequest, TerminalTransferTransport, cardio::cancellation);
+
 /** Connection lifecycle, independent of terminal display ownership. */
 enum class TerminalConnectionPhase {
   /** No command has been accepted yet. */
@@ -393,6 +399,7 @@ bool terminal_connection_prepare_transfer(TerminalConnection *connection);
  * @param connection Owner with an accepted transfer reservation.
  * @param request Protocol, files and presentation callbacks.
  * @param cancellation Caller cancellation, combined with connection shutdown.
+ * @param runner Host-specific file handling, or null for the GTK application's policy.
  * @return True on complete transfer success.
  * @remarks Binary bytes bypass conversion, logs and the terminal parser.
  * Successful completion returns prefetched normal output to the same stream.
@@ -401,7 +408,8 @@ bool terminal_connection_prepare_transfer(TerminalConnection *connection);
  * The runtime owns active/finished callbacks and input resumption.
  */
 cardio::promise<bool> terminal_connection_transfer(TerminalConnection *connection,
-    TerminalTransferRequest request, cardio::cancellation cancellation);
+    TerminalTransferRequest request, cardio::cancellation cancellation,
+    TerminalTransferRunner runner = nullptr);
 
 /**
  * Configures raw ZMODEM header detection for subsequent normal input.

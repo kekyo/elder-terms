@@ -5,6 +5,7 @@
 
 #include "terminal-host.h"
 #include "terminal-shortcut.h"
+#include "modem-session.h"
 #include "../terminal-runtime.h"
 #include "../terminal-transports.h"
 #include "../../../shared/src/connection-runtime/inline-prompt.h"
@@ -155,7 +156,12 @@ public:
           static_cast<wxFrame *>(wxGetTopLevelParent(&parent))->SetTitle(wxString::FromUTF8(title));
         },
         .bell = {},
+        .transfer_runner = run_modem_session,
     });
+    start_modem = [this](TerminalTransferRequest request) {
+      return !stopping && terminal_runtime_start_transfer(runtime, std::move(request));
+    };
+    cancel_modem = [this] { terminal_runtime_cancel_transfer(runtime); };
     terminal_runtime_set_changed_callback(runtime, [](void *context) {
       auto *host = static_cast<GtkTerminalHost *>(context);
       const auto state = terminal_runtime_connection_state(host->runtime);

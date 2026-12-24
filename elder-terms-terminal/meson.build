@@ -900,6 +900,10 @@ if wxgtk_dep.found()
     '../elder-terms/src/wx-local-launcher.cpp',
     '../elder-terms/src/connection-catalog.cpp',
   ]
+  wx_modem = static_library('wx-modem',
+    ['src/wx/wx-modem-transfer.cpp', 'src/wx/wx-modem-local.cpp', 'src/wx/modem-session.cpp'],
+    cpp_args: ['-I' + libxyzm_include_dir],
+    link_with: libxyzm_async_static_library, dependencies: [cardio_dep])
   wx_terminal = executable('wx-terminal',
     wx_shell_sources + ['src/wx/terminal-gtk.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-window.cpp',
@@ -925,14 +929,22 @@ if wxgtk_dep.found()
       '../elder-terms-file-transfer/src/nfs/nfs-v2.cpp',
       '../elder-terms-file-transfer/src/tls/certificate-policy.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-job.cpp'],
+    cpp_args: ['-I' + libxyzm_include_dir], link_with: wx_modem,
     dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep,
                    file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep, libsmb2_dep, nfs_dep])
   if get_option('build_tests') and find_program('xvfb-run', required: false).found()
+    wx_modem_test = executable('wx-modem-test', 'tests/cpp/wx-modem-transfer-test.cpp',
+      cpp_args: ['-I' + libxyzm_include_dir], link_with: wx_modem, dependencies: [cardio_dep])
+    test('wx-modem-stream', wx_modem_test)
     test('wx-terminal-profile', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-profile.sh'), wx_terminal], timeout: 30)
   endif
   if get_option('build_tests') and find_program('xvfb-run', required: false).found() and find_program('xdotool', required: false).found() and find_program('xprop', required: false).found()
     if find_program('socat', required: false).found()
+      if find_program('rz', required: false).found() and find_program('sz', required: false).found()
+        test('wx-terminal-modem', find_program('xvfb-run'),
+          args: ['-a', files('tests/wx-terminal-modem.sh'), wx_terminal], timeout: 180)
+      endif
       test('wx-terminal-telnet', find_program('xvfb-run'),
         args: ['-a', files('tests/wx-terminal-telnet.sh'), wx_terminal], timeout: 45)
       test('wx-terminal-inherited-port', find_program('xvfb-run'),

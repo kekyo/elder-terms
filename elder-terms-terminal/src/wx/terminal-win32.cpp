@@ -6,6 +6,7 @@
 #include "terminal-host.h"
 #include "terminal-shortcut.h"
 #include "remote-win32.h"
+#include "modem-session.h"
 #include "../../../elder-terms-file-transfer/src/file-transfer/wx-transfer-window.h"
 
 #include <elder-terms/settings/local-session-settings.h>
@@ -82,6 +83,108 @@ class Win32TerminalHost final : public TerminalHost {
   bool servicing = false;
   bool selecting = false;
   unsigned int watches_pending = 2;
+
+  // The connection's existing read loop owns the only outstanding read.
+  // Keep at most its current chunk while the file sink catches up.
+  std::span<const std::uint8_t> modem_input;
+  std::vector<std::uint8_t> modem_prefetch;
+  cardio::primitives::conditional modem_data;
+  cardio::primitives::conditional modem_space;
+  cardio::cancellation_source modem_cancel;
+  std::optional<cardio::promise<void>> modem_task;
+  bool transferring = false;
+
+  struct Deadline {
+    cardio::cancellation_source timer;
+    cardio::cancellation_source signal;
+
+    Deadline(std::uint32_t timeout, cardio::cancellation cancel)
+        : timer(cardio::cancellations::timeout(timeout)),
+          signal(cardio::cancellations::any(cancel, timer.get_cancellation())) {}
+    ~Deadline() {
+      signal.cancel();
+      timer.cancel();
+    }
+  };
+
+  cardio::promise<void> send_modem(std::span<const std::uint8_t> bytes,
+      std::uint32_t timeout, std::size_t &sent, cardio::cancellation cancel) {
+    Deadline deadline(timeout, cancel);
+    try {
+      co_await remote->write(bytes, deadline.signal.get_cancellation());
+      sent = bytes.size();
+    } catch (const cardio::canceled_exception &) {
+      if (cancel.is_cancellation_requested()) throw xyzm_async_cancelled_error("Transfer canceled");
+      throw xyzm_async_timeout_error("Transfer write timed out");
+    }
+  }
+
+  cardio::promise<void> receive_modem(std::span<std::uint8_t> bytes,
+      std::uint32_t timeout, std::size_t &received, cardio::cancellation cancel) {
+    cancel.throw_if_cancellation_requested();
+    if (modem_input.empty()) {
+      if (!timeout) throw xyzm_async_timeout_error("Transfer data not ready");
+      Deadline deadline(timeout, cancel);
+      try {
+        while (modem_input.empty()) co_await modem_data.wait(deadline.signal.get_cancellation());
+      } catch (const cardio::canceled_exception &) {
+        if (cancel.is_cancellation_requested()) throw xyzm_async_cancelled_error("Transfer canceled");
+        throw xyzm_async_timeout_error("Transfer read timed out");
+      }
+    }
+    received = std::min(bytes.size(), modem_input.size());
+    std::copy_n(modem_input.begin(), received, bytes.begin());
+    modem_input = modem_input.subspan(received);
+    if (modem_input.empty()) modem_space.trigger();
+  }
+
+  void display_remote(std::span<const std::uint8_t> bytes) {
+    if (bytes.empty() || stopping) return;
+    std::size_t consumed = 0;
+    if (boxrig_terminal_feed(terminal, bytes.data(), bytes.size(), &consumed) != BOXRIG_STATUS_OK ||
+        consumed != bytes.size())
+      throw std::runtime_error("Cannot display the remote terminal stream");
+  }
+
+
+  cardio::promise<void> transfer(TerminalTransferRequest request) {
+    transferring = true;
+    auto shutdown = cardio::cancellations::any(cancellation.get_cancellation(), modem_cancel.get_cancellation());
+    bool succeeded = false;
+    try {
+      TerminalTransferTransport stream{
+        [this](auto bytes, auto timeout, auto &sent, auto stop) {
+          return send_modem(bytes, timeout, sent, stop);
+        },
+        [this](auto bytes, auto timeout, auto &received, auto stop) {
+          return receive_modem(bytes, timeout, received, stop);
+        },
+        [] { return static_cast<std::uint64_t>(GetTickCount64()); },
+        [this](auto bytes) { modem_prefetch.assign(bytes.begin(), bytes.end()); }
+      };
+      co_await run_modem_session(request, std::move(stream),
+                                           shutdown.get_cancellation());
+      succeeded = true;
+    } catch (const std::exception &error) {
+      if (request.status) request.status(error.what());
+    }
+    shutdown.cancel();
+    if (succeeded) {
+      try {
+        display_remote(modem_prefetch);
+        display_remote(modem_input);
+      } catch (const std::exception &error) {
+        disconnect_reason = error.what();
+        stop();
+      }
+    }
+    modem_prefetch.clear();
+    modem_input = {};
+    transferring = false;
+    modem_space.trigger();
+    if (!stopping) service();
+    if (request.finished) request.finished(succeeded);
+  }
 
   static bool report_failure(const char *stage) {
     std::fprintf(stderr, "elder-terms-terminal: %s failed (Win32 error %lu)\n",
@@ -224,7 +327,7 @@ class Win32TerminalHost final : public TerminalHost {
       if (peer_closed || !more) break;
     }
     const std::uint8_t *bytes = nullptr;
-    if (remote && !failed && !writing && !stopping &&
+    if (remote && !failed && !writing && !transferring && !stopping &&
         (resize_pending || boxrig_terminal_output_peek(terminal, &bytes)))
       remote_write.emplace(flush_remote());
     servicing = false;
@@ -266,6 +369,13 @@ class Win32TerminalHost final : public TerminalHost {
       const auto cancel = cancellation.get_cancellation();
       auto opening = request.open(rows, columns, cancel);
       remote.emplace(std::move(co_await opening));
+      start_modem = [this](TerminalTransferRequest task) {
+        if (stopping || transferring || writing) return false;
+        modem_cancel = {};
+        modem_task.emplace(transfer(std::move(task)));
+        return true;
+      };
+      cancel_modem = [this] { modem_cancel.cancel(); };
       if (remote->open_files) {
         show_files = [this] {
           if (!stopping) show_transfer_window(files, "SFTP", remote->open_files);
@@ -279,11 +389,16 @@ class Win32TerminalHost final : public TerminalHost {
       while (!stopping) {
         const auto count = co_await remote->read(buffer, cancel);
         if (count == 0) break;
-        std::size_t consumed = 0;
-        if (boxrig_terminal_feed(terminal, buffer.data(), count, &consumed) != BOXRIG_STATUS_OK ||
-            consumed != count)
-          throw std::runtime_error("Cannot display the remote terminal stream");
-        service();
+        if (transferring) {
+          modem_input = std::span(buffer).first(count);
+          modem_data.trigger();
+          // The pending transfer borrows buffer. Do not reuse it until the
+          // protocol consumed it or returned the remainder to the display.
+          while (!modem_input.empty()) co_await modem_space.wait();
+        } else {
+          display_remote(std::span(buffer).first(count));
+          service();
+        }
       }
     } catch (const std::exception &error) {
       if (!stopping) {
@@ -292,6 +407,7 @@ class Win32TerminalHost final : public TerminalHost {
       }
     }
     stop();
+    if (modem_task) co_await *modem_task;
     if (remote_write) co_await *remote_write;
     co_await stop_transfer_window(files);
     if (remote) co_await remote->close();

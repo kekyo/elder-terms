@@ -37,6 +37,8 @@ struct TerminalRuntimeHostCallbacks {
   std::function<void()> bell;
   /** Optional application pointer routing before selection and terminal reporting. */
   std::function<boxrig_input_mouse_route(const boxrig_mouse_event *, const boxrig_ui_hit_test_result *)> mouse = {};
+  /** Optional host policy for the reserved X/Y/ZMODEM byte stream. */
+  TerminalTransferRunner transfer_runner = nullptr;
 };
 
 /**

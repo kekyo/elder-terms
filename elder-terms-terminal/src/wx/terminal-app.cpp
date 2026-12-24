@@ -15,6 +15,9 @@
 #include <optional>
 #include <wx/app.h>
 #include <wx/button.h>
+#include <wx/choice.h>
+#include <wx/dialog.h>
+#include <wx/textctrl.h>
 #include <wx/frame.h>
 #include <wx/menu.h>
 #include <wx/panel.h>
@@ -24,6 +27,7 @@
 namespace elder_terms {
 
 static constexpr int move_terminal = wxID_HIGHEST + 1;
+static constexpr int open_modem = wxID_HIGHEST + 3;
 static constexpr int open_files = wxID_HIGHEST + 2;
 
 bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event,
@@ -32,16 +36,16 @@ bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event,
   const auto key = event.base_layout_codepoint ? event.base_layout_codepoint : event.codepoint;
   // The native router captures an application key until its release. If a
   // separate window takes focus first, the next ordinary 'f' can be lost.
-  if (open_on_release && key == 'f' && event.action == BOXRIG_KEY_RELEASE) {
+  if (open_on_release && (key == 'f' || key == 'm') && event.action == BOXRIG_KEY_RELEASE) {
     open_on_release = false;
-    wxQueueEvent(wxGetTopLevelParent(&parent), new wxCommandEvent(wxEVT_MENU, open_files));
+    wxQueueEvent(wxGetTopLevelParent(&parent), new wxCommandEvent(wxEVT_MENU, key == 'f' ? open_files : open_modem));
     return true;
   }
   if (event.key == BOXRIG_KEY_F6 && !event.modifiers) id = move_terminal;
   if (event.modifiers == (BOXRIG_MODIFIER_CONTROL | BOXRIG_MODIFIER_SHIFT)) {
     if (key == 'c') id = wxID_COPY;
     if (key == 'v') id = wxID_PASTE;
-    if (key == 'f' && event.action == BOXRIG_KEY_PRESS) {
+    if ((key == 'f' || key == 'm') && event.action == BOXRIG_KEY_PRESS) {
       open_on_release = true;
       return true;
     }
@@ -63,6 +67,90 @@ class TerminalApp final : public wxApp {
   std::optional<RemoteConnectionProfile> remote;
   bool stopping = false;
 
+  void modem_transfer() {
+    if (!terminal || !terminal->start_modem) return;
+    // The transport can disconnect while the nested event loop is active.
+    // Its frame must not destroy this stack-owned dialog on disconnect.
+    wxDialog dialog(nullptr, wxID_ANY, _("Modem transfer"), wxDefaultPosition, wxDefaultSize,
+                    wxDEFAULT_DIALOG_STYLE | wxDIALOG_NO_PARENT | wxRESIZE_BORDER);
+    auto *content = new wxBoxSizer(wxVERTICAL);
+    const auto gap = dialog.FromDIP(8);
+    content->Add(new wxStaticText(&dialog, wxID_ANY,
+        _("Send a file or receive into a directory. XMODEM receives as received.bin.")), 0, wxALL, gap);
+    auto *path = new wxTextCtrl(&dialog, wxID_ANY);
+    content->Add(path, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, gap);
+    auto *protocol = new wxChoice(&dialog, wxID_ANY);
+    for (const auto &label : {_("Send XMODEM"), _("Send YMODEM"), _("Send ZMODEM"),
+                              _("Receive XMODEM"), _("Receive YMODEM"), _("Receive ZMODEM")})
+      protocol->Append(label);
+    protocol->SetSelection(0);
+    content->Add(protocol, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
+    auto *message = new wxStaticText(&dialog, wxID_ANY, _("Enter an absolute path."),
+                                     wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
+    content->Add(message, 0, wxEXPAND | wxALL, gap);
+    auto *buttons = new wxBoxSizer(wxHORIZONTAL);
+    auto *start = new wxButton(&dialog, wxID_ANY, _("&Transfer"));
+    auto *cancel = new wxButton(&dialog, wxID_CANCEL);
+    buttons->Add(start, 0, wxRIGHT, gap);
+    buttons->Add(cancel);
+    content->Add(buttons, 0, wxALIGN_RIGHT | wxLEFT | wxRIGHT | wxBOTTOM, gap);
+    dialog.SetSizerAndFit(content);
+    start->SetDefault();
+    path->SetFocus();
+    bool running = false;
+    bool canceled = false;
+    auto stop = [&] {
+      if (!running) dialog.EndModal(wxID_CANCEL);
+      else if (terminal && terminal->cancel_modem && !canceled) {
+        canceled = true;
+        cancel->Disable();
+        terminal->cancel_modem();
+      }
+    };
+    cancel->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { stop(); });
+    dialog.Bind(wxEVT_CLOSE_WINDOW, [&](wxCloseEvent &) { stop(); });
+    start->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) {
+      if (running || !terminal || !terminal->start_modem) return;
+      if (!path_argument(path->GetValue()).is_absolute()) {
+        message->SetLabel(_("An absolute file or directory path is required."));
+        path->SetFocus();
+        return;
+      }
+      const auto index = protocol->GetSelection();
+      TerminalTransferRequest request;
+      request.protocol = index % 3 == 0 ? TerminalTransferProtocol::xmodem :
+          index % 3 == 1 ? TerminalTransferProtocol::ymodem : TerminalTransferProtocol::zmodem;
+      if (index < 3) request.source_file_uris.push_back(path->GetValue().utf8_string());
+      else {
+        request.direction = TerminalTransferDirection::receive;
+        request.base_path = path->GetValue().utf8_string();
+      }
+      request.status = [message](const std::string &text) { message->SetLabel(wxString::FromUTF8(text)); };
+      request.finished = [&](bool succeeded) {
+        running = false;
+        dialog.SetTitle(succeeded ? _("Transfer complete") :
+                        canceled ? _("Transfer canceled") : _("Transfer failed"));
+        cancel->SetLabel(_("&Close"));
+        cancel->Enable();
+        cancel->SetFocus();
+      };
+      running = true;
+      dialog.SetTitle(_("Transferring"));
+      message->SetLabel(_("Waiting for the peer"));
+      path->Disable();
+      protocol->Disable();
+      start->Disable();
+      cancel->SetFocus();
+      if (!terminal->start_modem(std::move(request))) {
+        running = false;
+        dialog.SetTitle(_("Transfer failed"));
+        message->SetLabel(_("The connection is unavailable or busy."));
+      }
+    });
+    dialog.ShowModal();
+    if (!stopping && terminal) terminal->focus();
+  }
+
   wxFrame *create_frame() {
     auto *window = new wxFrame(nullptr, wxID_ANY, "elder-terms");
     window->SetSizer(new wxBoxSizer(wxVERTICAL));
@@ -70,6 +158,10 @@ class TerminalApp final : public wxApp {
     menu->Append(move_terminal, _("Move to new window\tF6"));
     menu->Append(wxID_COPY, _("Copy\tCtrl+Shift+C"));
     menu->Append(wxID_PASTE, _("Paste\tCtrl+Shift+V"));
+    menu->Append(open_modem, _("Modem transfer...\tCtrl+Shift+M"));
+    window->Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent &event) {
+      event.Enable(!stopping && terminal && terminal->start_modem);
+    }, open_modem);
     if (remote) {
       menu->Append(open_files, _("Open SFTP\tCtrl+Shift+F"));
       window->Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent &event) {
@@ -90,6 +182,7 @@ class TerminalApp final : public wxApp {
       }
       switch (event.GetId()) {
         case move_terminal: move(); break;
+        case open_modem: modem_transfer(); break;
         case open_files:
           if (terminal->show_files) terminal->show_files();
           break;
