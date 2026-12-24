@@ -35,7 +35,7 @@ const connect = async () => {
 };
 
 it.runIf(directory)(
-  'edits local profiles and keeps ConPTY input, dimensions and shell state across a frame change',
+  'edits local profiles, preserves ConPTY across a frame change and reconnects TELNET',
   async () => {
     if (!directory) throw new Error('Missing Win32 build directory');
     const agent = await connect();
@@ -193,6 +193,100 @@ it.runIf(directory)(
           expect(await child.stderrText()).toBe('');
         } finally {
           await child.releaseAsync({ timeoutMs });
+        }
+
+        // Keep this fixture and all traffic on the Windows loopback interface.
+        const peer = await agent.processes.launchManaged({
+          path: 'powershell.exe',
+          workingDirectory: remote,
+          createNoWindow: true,
+          captureStdout: true,
+          captureStderr: true,
+          arguments: [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `$ErrorActionPreference = 'Stop'
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$listener.Start()
+try {
+  [Console]::WriteLine($listener.LocalEndpoint.Port)
+  foreach ($stage in 'first','second') {
+    $client = $listener.AcceptTcpClient()
+    try {
+      $stream = $client.GetStream()
+      $stream.ReadTimeout = 20000
+      $title = [Text.Encoding]::ASCII.GetBytes(([char]27).ToString()+']2;'+$stage+[char]7)
+      $stream.Write($title,0,$title.Length)
+      do {
+        $byte = $stream.ReadByte()
+        if ($byte -lt 0) {throw 'Missing terminal input'}
+      } until ($byte -eq 106)
+      [Console]::WriteLine($stage)
+    } finally { $client.Dispose() }
+  }
+} finally { $listener.Stop() }`,
+          ],
+        });
+        try {
+          await expect
+            .poll(async () => (await peer.stdoutText()).trim(), {
+              timeout: timeoutMs,
+            })
+            .toMatch(/^\d+$/);
+          const port = Number((await peer.stdoutText()).trim());
+          await agent.files.writeFile(
+            profile,
+            Buffer.from(
+              '[general]\ntype=telnet\n[telnet]\naddress=127.0.0.1\nport=' +
+                port +
+                '\n'
+            )
+          );
+          const network = await agent.processes.launchManaged({
+            path: win32.join(remote, executable),
+            arguments: ['-c', profile],
+            workingDirectory: remote,
+            createNoWindow: true,
+            captureStderr: true,
+          });
+          try {
+            const find = async (title: string) =>
+              await network.waitForWindow(
+                { processId: network.id, title, visible: true },
+                { timeoutMs }
+              );
+            const shortcut = async (key: string) =>
+              await agent.keyboard.press(key, {
+                modifiers: ['Control', 'Shift'],
+              });
+            for (const stage of ['first', 'second']) {
+              const original = await find(stage);
+              await original.activate();
+              await agent.keyboard.press('F6');
+              await original.waitForClosed({ timeoutMs });
+              await (await find(stage)).activate();
+              await agent.keyboard.press('j');
+              await (await find('Disconnected - elder-terms')).activate();
+              await shortcut(stage === 'first' ? 'r' : 'w');
+            }
+            expect(
+              (await network.waitForExit({ timeoutMs })).root.exitCode
+            ).toBe(0);
+            expect(await network.stderrText()).toBe('');
+            expect((await peer.waitForExit({ timeoutMs })).root.exitCode).toBe(
+              0
+            );
+            expect((await peer.stdoutText()).trim().split(/\s+/)).toEqual([
+              String(port),
+              'first',
+              'second',
+            ]);
+          } finally {
+            await network.releaseAsync({ timeoutMs });
+          }
+        } finally {
+          await peer.releaseAsync({ timeoutMs });
         }
 
         const launcher = await agent.processes.launchManaged({
