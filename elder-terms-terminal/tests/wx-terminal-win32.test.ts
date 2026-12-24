@@ -47,6 +47,8 @@ it.runIf(directory)(
       try {
         for (const name of [
           executable,
+          'green-on.png',
+          'green-off.png',
           'libcardio.dll',
           'libglib-2.0-0.dll',
           'libintl-8.dll',

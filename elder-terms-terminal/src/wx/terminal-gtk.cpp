@@ -35,7 +35,6 @@ class GtkTerminalHost final : public TerminalHost {
   std::function<void()> closed;
   std::function<bool()> open_when_ready;
   bool stopping = false;
-  bool serial_session = false;
   bool prompting = false;
   bool preserve_window = false;
   TerminalCursorSettings cursor{TerminalCursorShape::block, true};
@@ -278,6 +277,11 @@ public:
         if (!signal) return;
         if (id == ActivityIndicatorId::sd) signal(TerminalSignal::sent);
         if (id == ActivityIndicatorId::rd) signal(TerminalSignal::received);
+      };
+      callbacks.indicator_state = [this](ActivityIndicatorId id, bool active) {
+        if (!activity_indicator_is_serial_line(id)) return;
+        indicators[activity_indicator_index(id)] = active;
+        if (signal) signal(TerminalSignal::connection);
       };
       callbacks.ssh_prompt = [this](const SshUserPrompt &question,
                                     cardio::cancellation cancellation) {

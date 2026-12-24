@@ -112,6 +112,7 @@ $(APPLICATION): $(OBJECTS) $(BUILD_DIR)/wx-resources.o $(SETTINGS_LIBRARY) $(XYZ
 # Use DLLs from the same cross toolchain as the import libraries.
 .PHONY: stage test test-ssh
 stage: $(APPLICATION) $(WORKER)
+	cp ../shared/indicators/green-on.png ../shared/indicators/green-off.png $(BUILD_DIR)/
 	cp $(WX_PREFIX)/bin/wxbase32u_gcc_custom.dll $(WX_PREFIX)/bin/wxmsw32u_core_gcc_custom.dll $(BUILD_DIR)/
 	cp $(CARDIO_LIB_DIR)/libcardio.dll $(BUILD_DIR)/
 	cp $(GLIB_PREFIX)/bin/libglib-2.0-0.dll $(GLIB_PREFIX)/bin/libintl-8.dll $(GLIB_PREFIX)/bin/libiconv-2.dll $(BUILD_DIR)/

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "../terminal-transfer.h"
+#include "../../../shared/src/connection-runtime/activity-indicator-id.h"
 #include <elder-terms/settings/local-session-settings.h>
 #include <filesystem>
 #include <functional>
@@ -46,6 +47,10 @@ enum class TerminalSignal {
 struct TerminalHost {
   /** Whether the current transport accepts input. */
   bool connected = false;
+  /** Whether this session exposes serial modem line states. */
+  bool serial_session = false;
+  /** Persistent states supplied by the transport and stream logger. */
+  std::array<bool, activity_indicator_count()> indicators{};
   /** Observes activity on the GUI thread, including inactive tabs. */
   std::function<void(TerminalSignal)> signal;
   /**

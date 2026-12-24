@@ -24,7 +24,11 @@
 #include <wx/choice.h>
 #include <wx/dialog.h>
 #include <wx/textctrl.h>
+#include <wx/filename.h>
 #include <wx/frame.h>
+#include <wx/imagpng.h>
+#include <wx/statbmp.h>
+#include <wx/stdpaths.h>
 #include <wx/menu.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
@@ -135,10 +139,14 @@ class TerminalApp final : public wxApp {
     TerminalCaption caption;
     wxPanel *strip = nullptr;
     wxPanel *status = nullptr;
-    wxPanel *connection = nullptr;
-    wxPanel *sent = nullptr;
-    wxPanel *received = nullptr;
-    wxPanel *bell = nullptr;
+    struct Lamp {
+      wxStaticBitmap *icon = nullptr;
+      wxBoxSizer *column = nullptr;
+      bool active = false;
+    };
+    wxBitmapBundle off, on;
+    std::array<Lamp, activity_indicator_count()> lamps;
+    bool serial = false;
     std::vector<TabPtr> tabs;
     TabPtr selected;
     std::weak_ptr<Group> origin;
@@ -250,14 +258,25 @@ class TerminalApp final : public wxApp {
     }
     if (group->selected != tab) return;
     if (group->frame->GetTitle() != title) group->frame->SetTitle(title);
-    const auto light = [](wxPanel *led, bool on, const wxColour &colour) {
-      if (led->SetBackgroundColour(on ? colour : wxColour(122, 127, 131))) led->Refresh();
-    };
-    const wxColour active(40, 168, 87);
-    light(group->connection, tab->terminal && tab->terminal->connected, active);
-    light(group->sent, tab->sent, active);
-    light(group->received, tab->received, active);
-    light(group->bell, tab->bell, wxColour(236, 143, 34));
+    const auto &host = tab->terminal;
+    const bool serial = host && host->serial_session;
+    for (const auto id : activity_indicator_ids) {
+      const auto index = activity_indicator_index(id);
+      auto &lamp = group->lamps[index];
+      if (activity_indicator_is_serial_line(id) && group->serial != serial)
+        group->status->GetSizer()->Show(lamp.column, serial);
+      const bool active = id == ActivityIndicatorId::conn ? host && host->connected :
+          id == ActivityIndicatorId::sd ? tab->sent :
+          id == ActivityIndicatorId::rd ? tab->received : host && host->indicators[index];
+      if (lamp.active != active) {
+        lamp.active = active;
+        lamp.icon->SetBitmap(active ? group->on : group->off);
+      }
+    }
+    if (group->serial != serial) {
+      group->serial = serial;
+      group->status->Layout();
+    }
   }
 
   static void update_title(const TabPtr &tab, wxString title) {
@@ -537,25 +556,41 @@ class TerminalApp final : public wxApp {
     }
   }
 
+  static wxBitmapBundle lamp(const wxString &file) {
+    if (!wxImage::FindHandler(wxBITMAP_TYPE_PNG)) wxImage::AddHandler(new wxPNGHandler());
+    const auto directory = wxFileName(wxStandardPaths::Get().GetExecutablePath()).GetPath();
+    const wxImage image(wxFileName(directory, file).GetFullPath(), wxBITMAP_TYPE_PNG);
+    if (!image.IsOk()) return {};
+    return wxBitmapBundle::FromBitmaps(
+        wxBitmap(image.Scale(18, 18, wxIMAGE_QUALITY_HIGH)),
+        wxBitmap(image.Scale(36, 36, wxIMAGE_QUALITY_HIGH)));
+  }
+
   static void create_status(const GroupPtr &group) {
     auto *bar = new wxPanel(group->frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0);
     group->status = bar;
+    group->off = lamp("green-off.png");
+    group->on = lamp("green-on.png");
     auto *row = new wxBoxSizer(wxHORIZONTAL);
     bar->SetSizer(row);
-    const auto gap = bar->FromDIP(5);
-    const auto indicator = [&](const wxString &name) {
-      auto *led = new wxPanel(bar, wxID_ANY, wxDefaultPosition, bar->FromDIP(wxSize(10, 10)), 0);
-      row->Add(led, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 2 * gap);
-      row->Add(new wxStaticText(bar, wxID_ANY, name), 0, wxALIGN_CENTER_VERTICAL | wxALL, gap);
-      return led;
-    };
-    group->connection = indicator(_("Connection"));
-    group->sent = indicator(_("Send"));
-    group->received = indicator(_("Receive"));
-    group->bell = indicator(_("Bell"));
-    row->AddStretchSpacer();
-    row->Add(new wxStaticText(bar, wxID_ANY, _("F7  Compact mode")), 0, wxALIGN_CENTER_VERTICAL | wxALL, gap);
-    group->frame->GetSizer()->Add(bar, 0, wxEXPAND);
+    row->Add(new wxStaticText(bar, wxID_ANY, _("F7  Compact mode")), 1,
+             wxLEFT | wxALIGN_CENTER_VERTICAL, bar->FromDIP(8));
+    auto font = bar->GetFont();
+    font.Scale(0.75f);
+    for (const auto id : activity_indicator_ids) {
+      auto &led = group->lamps[activity_indicator_index(id)];
+      led.column = new wxBoxSizer(wxVERTICAL);
+      led.column->SetMinSize(bar->FromDIP(20), -1);
+      led.icon = new wxStaticBitmap(bar, wxID_ANY, group->off);
+      auto *label = new wxStaticText(bar, wxID_ANY, activity_indicator_label(id));
+      label->SetFont(font);
+      led.column->Add(led.icon, 0, wxALIGN_CENTER_HORIZONTAL);
+      led.column->Add(label, 0, wxALIGN_CENTER_HORIZONTAL);
+      row->Add(led.column, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, bar->FromDIP(6));
+      if (activity_indicator_is_serial_line(id)) row->Hide(led.column);
+    }
+    row->AddSpacer(bar->FromDIP(8));
+    group->frame->GetSizer()->Add(bar, 0, wxEXPAND | wxTOP | wxBOTTOM, bar->FromDIP(2));
   }
 
   GroupPtr create_frame(bool remote) {

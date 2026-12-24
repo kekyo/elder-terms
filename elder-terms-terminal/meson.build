@@ -1049,6 +1049,10 @@ if wxgtk_dep.found()
       args: ['-a', files('tests/wx-terminal-zoom.sh'), wx_terminal], timeout: 30)
     test('wx-terminal-tabs', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-tabs.sh'), wx_terminal], timeout: 60)
+    if find_program('ffmpeg', required: false).found()
+      test('wx-terminal-indicators', find_program('xvfb-run'),
+        args: ['-a', files('tests/wx-terminal-indicators.sh'), wx_terminal], timeout: 30)
+    endif
     test('wx-terminal-compact', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-compact.sh'), wx_terminal], timeout: 30)
     test('wx-terminal-move', find_program('xvfb-run'),
