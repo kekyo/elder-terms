@@ -463,7 +463,6 @@ class LocalLauncher final : public wxFrame {
         error(_("Could not start the connection."));
         return false;
       }
-      Hide();
       return true;
     }
     auto candidate = store;
@@ -473,7 +472,6 @@ class LocalLauncher final : public wxFrame {
         error(_("Could not start the local shell."));
         return false;
       }
-      Hide();
       return true;
     }
     const auto saved = selected_kind == "local"

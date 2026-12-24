@@ -309,11 +309,9 @@ class TerminalApp final : public wxApp {
     if (!group->tabs.empty()) select(group, group->selected ? group->selected : group->tabs.front());
   }
 
-  void restore_launcher() {
+  void update_top_window() {
     if (launcher && groups.empty()) {
       SetTopWindow(launcher);
-      launcher->Show();
-      launcher->Raise();
     }
   }
 
@@ -323,7 +321,7 @@ class TerminalApp final : public wxApp {
     std::erase(groups, group);
     group->frame->Destroy();
     if (!groups.empty()) SetTopWindow(groups.back()->frame);
-    else restore_launcher();
+    else update_top_window();
   }
 
   void remove_tab(const TabPtr &tab) {
@@ -570,7 +568,7 @@ class TerminalApp final : public wxApp {
     if (profile) {
       const auto defaults = profile->global_path.empty()
           ? default_connection_directory().parent_path() / "global.ini" : profile->global_path;
-      if (open_wx_file_profile(profile->path, defaults, [this] { restore_launcher(); })) return true;
+      if (open_wx_file_profile(profile->path, defaults, [this] { update_top_window(); })) return true;
     }
     auto group = create_frame(profile != nullptr);
     group->frame->SetClientSize(group->frame->FromDIP(wxSize(800, 500)));
