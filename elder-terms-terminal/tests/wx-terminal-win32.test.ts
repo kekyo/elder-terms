@@ -35,7 +35,7 @@ const connect = async () => {
 };
 
 it.runIf(directory)(
-  'edits local profiles, preserves ConPTY across a frame change and reconnects TELNET',
+  'edits local and remote profiles, preserves ConPTY across a frame change and reconnects TELNET',
   async () => {
     if (!directory) throw new Error('Missing Win32 build directory');
     const agent = await connect();
@@ -345,6 +345,52 @@ try {
           });
           await agent.keyboard.press('w', { modifiers: ['Control', 'Shift'] });
           await (await find(title)).activate();
+          // Exercise each remote editor without contacting a real device.
+          for (const [index, kind, field, value, replacement] of [
+            [1, 'ssh', 'address', 'one.example', 'two.example'],
+            [2, 'telnet', 'address', 'one.example', 'two.example'],
+            [3, 'serial', 'device', 'COM77', 'COM78'],
+          ] as const) {
+            const name = kind + ' 接続';
+            const target = win32.join(remote, 'connections', name + '.ini');
+            await control('n');
+            await find('New connection - elder-terms');
+            await control('1');
+            await agent.keyboard.pasteText(name);
+            for (let choice = 0; choice < index; ++choice) {
+              await control('4');
+              await agent.keyboard.press('Down');
+            }
+            await control('2');
+            await control('a');
+            await agent.keyboard.pasteText(value);
+            if (kind === 'ssh') {
+              await control('3');
+              await control('a');
+              await agent.keyboard.pasteText('70000');
+              await control('s');
+              await find('Invalid settings - elder-terms');
+              await control('3');
+              await control('a');
+              await agent.keyboard.pasteText('2222');
+            }
+            await control('s');
+            await find(name + ' - elder-terms');
+            const first = (await agent.files.readFile(target)).toString();
+            expect(first).toContain('type=' + kind);
+            expect(first).toContain(field + '=' + value);
+            if (kind === 'ssh') expect(first).toContain('port=2222');
+            await control('r');
+            await control('2');
+            await control('a');
+            await agent.keyboard.pasteText(replacement);
+            await find('* ' + name + ' - elder-terms');
+            await control('s');
+            await find(name + ' - elder-terms');
+            expect((await agent.files.readFile(target)).toString()).toContain(
+              field + '=' + replacement
+            );
+          }
           await control('q');
           expect(
             (await launcher.waitForExit({ timeoutMs })).root.exitCode
