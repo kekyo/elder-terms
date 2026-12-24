@@ -895,11 +895,12 @@ if wxgtk_dep.found()
   wx_smb1_worker = custom_target('wx-smb1-worker', input: smb1_worker,
     output: 'elder-terms-smb1-worker', command: ['ln', '-sfr', '@INPUT@', '@OUTPUT@'],
     build_by_default: true)
-  wx_shell_sources = [
-    'src/wx/terminal-app.cpp',
+  wx_launcher_sources = [
     '../elder-terms/src/wx-local-launcher.cpp',
+    '../elder-terms/src/wx-serial-ports.cpp',
     '../elder-terms/src/connection-catalog.cpp',
   ]
+  wx_shell_sources = ['src/wx/terminal-app.cpp'] + wx_launcher_sources
   wx_modem = static_library('wx-modem',
     ['src/wx/wx-modem-transfer.cpp', 'src/wx/wx-modem-local.cpp', 'src/wx/modem-session.cpp'],
     cpp_args: ['-I' + libxyzm_include_dir],
@@ -996,10 +997,16 @@ if wxgtk_dep.found()
     endforeach
     test('wx-remote-editor', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-remote-editor.sh'), wx_terminal], timeout: 30)
+    wx_ports_test = executable('wx-serial-ports-test',
+      ['../elder-terms/tests/wx-serial-ports-test.cpp', '../elder-terms/src/wx-serial-ports.cpp'])
+    test('wx-serial-ports', wx_ports_test)
+    wx_selector_test = executable('wx-serial-selector-test',
+      wx_launcher_sources + ['../elder-terms/tests/wx-serial-selector-test.cpp'],
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep])
+    test('wx-serial-selector', find_program('xvfb-run'),
+      args: ['-a', wx_selector_test], timeout: 30)
     wx_launcher_connect_enabled = executable('wx-launcher-connect-enabled',
-      ['../elder-terms/src/wx-local-launcher.cpp',
-       '../elder-terms/src/connection-catalog.cpp',
-       'tests/wx-launcher-connect-enabled.cpp'],
+      wx_launcher_sources + ['tests/wx-launcher-connect-enabled.cpp'],
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep])
     test('wx-launcher-connect-enabled', find_program('xvfb-run'),
       args: ['-a', wx_launcher_connect_enabled], timeout: 30)
@@ -1013,7 +1020,7 @@ if wxgtk_dep.found()
     endif
     wx_refuse = executable('wx-terminal-refuse',
       wx_shell_sources + ['tests/wx-terminal-refuse.cpp'],
-      dependencies: [boxrig_runtime_dep, wxgtk_dep])
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep])
     test('wx-terminal-refuse', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-refuse.sh'), wx_refuse], timeout: 30)
     test('wx-terminal-move', find_program('xvfb-run'),

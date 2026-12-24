@@ -25,6 +25,8 @@ wineboot --init
 wineserver -w
 wine reg add 'HKLM\Software\Wine\Ports' /v COM77 /t REG_SZ /d "$temp/device" /f
 wineserver -w
+if [[ $# -gt 1 ]]; then ELDER_TERMS_TEST_COM_PORT=COM77 wine "$2"; fi
+if [[ $# -gt 2 ]]; then ELDER_TERMS_TEST_COM_PORT=COM77 wine "$3"; fi
 cat > "$temp/serial.ini" <<'PROFILE'
 [general]
 type=serial

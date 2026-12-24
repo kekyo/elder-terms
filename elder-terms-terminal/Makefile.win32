@@ -53,6 +53,7 @@ OBJECTS += $(addprefix $(BUILD_DIR)/files/webdav/,webdav-client.o webdav-stream.
 OBJECTS += $(BUILD_DIR)/smb-settings.o $(BUILD_DIR)/win32-network.o
 OBJECTS += $(addprefix $(BUILD_DIR)/files/smb/,smb-client.o smb-share-list.o smb1-client.o)
 OBJECTS += $(BUILD_DIR)/launcher/wx-local-launcher.o $(BUILD_DIR)/launcher/connection-catalog.o
+OBJECTS += $(BUILD_DIR)/launcher/wx-serial-ports.o
 OBJECTS += $(BUILD_DIR)/ssh-settings.o $(BUILD_DIR)/telnet-settings.o $(BUILD_DIR)/telnet-channel.o $(BUILD_DIR)/telnet-protocol.o $(BUILD_DIR)/ssh-proxy-settings.o
 OBJECTS += $(BUILD_DIR)/serial-settings.o $(BUILD_DIR)/serial-device-match.o
 OBJECTS += $(BUILD_DIR)/nfs-settings.o
@@ -177,8 +178,14 @@ test-unc: stage $(BUILD_DIR)/wx-local-list-test.exe
 	timeout 60 xvfb-run -a ../elder-terms-file-transfer/tests/wx-local-list-unc-wine.sh "$(abspath $(BUILD_DIR)/wx-local-list-test.exe)"
 
 .PHONY: test-serial
-test-serial: stage
-	timeout 90 xvfb-run -a tests/wx-terminal-win32-serial.sh "$(abspath $(APPLICATION))"
+$(BUILD_DIR)/wx-serial-ports-test.exe: ../elder-terms/tests/wx-serial-ports-test.cpp $(BUILD_DIR)/launcher/wx-serial-ports.o
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $^ -o $@
+
+$(BUILD_DIR)/wx-serial-selector-test.exe: ../elder-terms/tests/wx-serial-selector-test.cpp $(filter $(BUILD_DIR)/launcher/% %-settings.o %/serial-device-match.o %/http-url.o,$(OBJECTS)) $(SETTINGS_LIBRARY)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+test-serial: stage $(BUILD_DIR)/wx-serial-ports-test.exe $(BUILD_DIR)/wx-serial-selector-test.exe
+	timeout 90 xvfb-run -a tests/wx-terminal-win32-serial.sh "$(abspath $(APPLICATION))" "$(abspath $(BUILD_DIR)/wx-serial-ports-test.exe)" "$(abspath $(BUILD_DIR)/wx-serial-selector-test.exe)"
 
 .PHONY: smb2-sdk test-smb
 smb2-sdk:

@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "wx-local-launcher.h"
+#include "wx-serial-ports.h"
 #include "connection-catalog.h"
 #include "../../elder-terms-terminal/src/wx/terminal-host.h"
 #include "../../shared/src/settings/settings-path.h"
@@ -131,6 +132,9 @@ class LocalLauncher final : public wxFrame {
       {serial_bits_setting_key()}, {serial_parity_setting_key()},
       {serial_stop_bit_setting_key()}, {serial_flow_control_setting_key()},
       {serial_carrier_detect_setting_key()}}};
+#ifdef _WIN32
+  wxChoice *serial_ports = nullptr;
+#endif
   std::array<Field, 9> ftp_fields{{
       {ftp_address_setting_key()}, {ftp_port_setting_key()},
       {ftp_username_setting_key()}, {ftp_tls_mode_setting_key()},
@@ -271,12 +275,20 @@ class LocalLauncher final : public wxFrame {
     field.text = new wxTextCtrl(&page, wxID_ANY, wxEmptyString,
                                 wxDefaultPosition, wxDefaultSize,
                                 multiple ? wxTE_MULTILINE : 0);
+    if (field.key.section == "serial" && field.key.name == "device")
+      field.text->SetName("serial-device");
     if (multiple) field.text->SetMinSize(wxSize(-1, FromDIP(56)));
     field.reset = new wxButton(&page, wxID_ANY, _("Inherit"));
     line->Add(field.text, 1, wxALIGN_CENTER_VERTICAL);
     line->Add(field.reset, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
     sizer->Add(line, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
     field.text->Bind(wxEVT_TEXT, [this, &field](wxCommandEvent &) {
+#ifdef _WIN32
+      if (serial_ports && field.key.section == "serial" && field.key.name == "device" &&
+          serial_ports->GetSelection() != wxNOT_FOUND &&
+          serial_ports->GetStringSelection() != field.text->GetValue())
+        serial_ports->SetSelection(wxNOT_FOUND);
+#endif
       field.reset->Enable();
       changed();
     });
@@ -286,6 +298,16 @@ class LocalLauncher final : public wxFrame {
       changed();
     });
   }
+
+#ifdef _WIN32
+  void refresh_serial_ports() {
+    if (!serial_ports) return;
+    serial_ports->Clear();
+    for (const auto &port : list_wx_serial_ports())
+      serial_ports->Append(wxString::FromUTF8(port));
+    serial_ports->Enable(!serial_ports->IsEmpty());
+  }
+#endif
 
   void select(int index) {
     current.reset();
@@ -324,6 +346,9 @@ class LocalLauncher final : public wxFrame {
     connection_kind->SetSelection(kind_index);
     connection_kind->Enable(index == wxNOT_FOUND);
     pages->SetSelection(kind_page());
+#ifdef _WIN32
+    if (selected_kind == "serial") refresh_serial_ports();
+#endif
     for (auto *field : active_fields()) show_field(*field);
     const bool valid = reason.empty();
     const bool repairable = std::any_of(store.entries.begin(), store.entries.end(),
@@ -524,8 +549,28 @@ public:
         _("Parity (n, e, o)"), _("Stop bits"),
         _("Flow control (none, xon, hard)"),
         _("Carrier detect (ignore, cd, cts, dsr)")};
-    for (std::size_t i = 0; i < serial_fields.size(); ++i)
+    for (std::size_t i = 0; i < serial_fields.size(); ++i) {
       add_field(*serial, serial_fields[i], serial_labels[i]);
+#ifdef _WIN32
+      if (i == 0) {
+        serial->GetSizer()->Add(new wxStaticText(serial, wxID_ANY, _("Detected COM ports")),
+                                0, wxLEFT | wxRIGHT | wxTOP, gap);
+        auto *line = new wxBoxSizer(wxHORIZONTAL);
+        serial_ports = new wxChoice(serial, wxID_ANY);
+        serial_ports->SetName("serial-port-choice");
+        auto *refresh = new wxButton(serial, wxID_ANY, _("Refresh ports"));
+        line->Add(serial_ports, 1, wxRIGHT, gap);
+        line->Add(refresh);
+        serial->GetSizer()->Add(line, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, gap);
+        serial_ports->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) {
+          if (serial_ports->GetSelection() != wxNOT_FOUND)
+            serial_fields[0].text->SetValue(serial_ports->GetStringSelection());
+        });
+        refresh->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { refresh_serial_ports(); });
+        refresh_serial_ports();
+      }
+#endif
+    }
     const std::array<wxString, 9> ftp_labels{
         _("Server address"), _("Port"), _("Username"),
         _("TLS mode (none, explicit, implicit)"),
@@ -677,6 +722,9 @@ public:
                              directory.parent_path() / "global.ini", std::nullopt,
                              &reason);
       pages->SetSelection(kind_page());
+#ifdef _WIN32
+      if (selected_kind == "serial") refresh_serial_ports();
+#endif
       for (auto *field : active_fields()) show_field(*field);
       pages->Enable(reason.empty());
       save->Enable(reason.empty());
