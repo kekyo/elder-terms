@@ -6,11 +6,13 @@
 #include "terminal-host.h"
 #include "terminal-shortcut.h"
 
+#include <elder-terms/settings/local-session-settings.h>
 #include <boxrig/win32.h>
 #include <boxrig/win32/session.h>
 #include <cardio.h>
 #include <wx/window.h>
 #include <wx/frame.h>
+#include <wx/utils.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -20,6 +22,35 @@
 #include <utility>
 
 namespace elder_terms {
+
+// ConPTY takes one CreateProcessW command line. Preserve the argument boundaries
+// already parsed by SettingsStore, including empty arguments and trailing '\'.
+static std::wstring local_command_line(const LocalShellConnectionSettings &settings) {
+  if (settings.argv.empty()) return L"cmd.exe";
+  std::wstring line;
+  for (const auto &text : settings.argv) {
+    if (!line.empty()) line.push_back(L' ');
+    const auto argument = wxString::FromUTF8(text).ToStdWstring();
+    if (!argument.empty() && argument.find_first_of(L" \t\"") == std::wstring::npos) {
+      line += argument;
+      continue;
+    }
+    line.push_back(L'"');
+    std::size_t slashes = 0;
+    for (const auto character : argument) {
+      if (character == L'\\') {
+        ++slashes;
+        continue;
+      }
+      line.append(character == L'"' ? 2 * slashes + 1 : slashes, L'\\');
+      slashes = 0;
+      line.push_back(character);
+    }
+    line.append(2 * slashes, L'\\');
+    line.push_back(L'"');
+  }
+  return line;
+}
 
 class Win32TerminalHost final : public TerminalHost {
   wxWindow *parent = nullptr;
@@ -232,7 +263,8 @@ public:
     boxrig_terminal_destroy(terminal);
   }
 
-  bool start(wxWindow &window, std::function<void()> on_close) {
+  bool start(wxWindow &window, const LocalShellConnectionSettings &settings,
+             std::function<void()> on_close) {
     parent = &window;
     closed = std::move(on_close);
     auto terminal_config = boxrig_terminal_config_default();
@@ -244,8 +276,18 @@ public:
       return report_failure("terminal creation");
     if (boxrig_ui_model_create(terminal, &model) != BOXRIG_UI_OK)
       return report_failure("UI model creation");
-    if (boxrig_win32_pty_spawn(L"cmd.exe", 24, 80, &pty) != 0)
-      return report_failure("cmd.exe ConPTY spawn");
+    const auto command = local_command_line(settings);
+    // The boxrig spawn API inherits the process environment. Only this
+    // prototype's initial shell is created here, before running the UI loop.
+    wxString previous;
+    const bool had_term = wxGetEnv("TERM", &previous);
+    if (!wxSetEnv("TERM", wxString::FromUTF8(settings.terminal_type)))
+      return report_failure("TERM setup");
+    const auto result = boxrig_win32_pty_spawn(command.c_str(), 24, 80, &pty);
+    if (result != 0) report_failure("ConPTY spawn");
+    if (!(had_term ? wxSetEnv("TERM", previous) : wxUnsetEnv("TERM")))
+      return report_failure("TERM restoration");
+    if (result != 0) return false;
     if (boxrig_win32_pty_session_create(terminal, pty, &session_config, &session) != BOXRIG_SESSION_OK)
       return report_failure("ConPTY session creation");
     if (boxrig_win32_terminal_component_create_child(GetModuleHandleW(nullptr),
@@ -318,9 +360,11 @@ public:
   void paste() override { clipboard(BOXRIG_UI_VIEW_ACTION_PASTE); }
 };
 
-std::unique_ptr<TerminalHost> create_terminal_host(wxWindow &parent, std::function<void()> closed) {
+std::unique_ptr<TerminalHost> create_terminal_host(
+    wxWindow &parent, const LocalShellConnectionSettings &settings,
+    std::function<void()> closed) {
   auto host = std::make_unique<Win32TerminalHost>();
-  if (!host->start(parent, std::move(closed))) return {};
+  if (!host->start(parent, settings, std::move(closed))) return {};
   return host;
 }
 

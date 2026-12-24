@@ -150,6 +150,7 @@ elder_terms_shared_sources = elder_terms_shared_resources + elder_terms_noto_pre
   'src/settings/hyperlink-settings.cpp',
   'src/settings/hyperlink-settings-format.cpp',
   'src/settings/local-session-settings.cpp',
+  'src/settings/local-session-settings-io.cpp',
   'src/settings/log-settings.cpp',
   'src/settings/macro-settings.cpp',
   'src/settings/regular-expression.cpp',

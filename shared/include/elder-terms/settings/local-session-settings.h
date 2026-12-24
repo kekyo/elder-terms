@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,36 @@ struct LocalShellConnectionSettings {
   std::vector<std::string> argv;
   /** TERM value supplied to the local shell or command. */
   std::string terminal_type;
+};
+
+/** Outcome of loading a local shell connection file. */
+enum class LocalShellSettingsLoadStatus {
+  /** A local shell profile was loaded. */
+  loaded,
+  /** The requested file does not exist. */
+  file_missing,
+  /** The file could not be read. */
+  read_error,
+  /** The file is not valid INI syntax. */
+  syntax_error,
+  /** A local setting or the connection kind has an invalid value. */
+  invalid_value,
+  /** The file selects a connection kind other than local. */
+  connection_kind_mismatch,
+};
+
+/** Local shell settings and diagnostics from one connection file. */
+struct LocalShellSettingsLoadResult {
+  /** Outcome of the load. */
+  LocalShellSettingsLoadStatus status = LocalShellSettingsLoadStatus::read_error;
+  /** Local settings with inherited fallbacks and file overrides. */
+  SettingsStore store;
+  /** Parsed command and terminal type when status is loaded. */
+  LocalShellConnectionSettings settings;
+  /** Validation messages for the file's local settings. */
+  std::vector<std::string> warnings;
+  /** Explanation of a non-success status. */
+  std::string error;
 };
 
 /**
@@ -68,5 +99,19 @@ local_command_line_is_valid(const std::string &command_line,
  */
 ELDER_TERMS_API LocalShellConnectionSettings
 local_shell_connection_settings(const SettingsStore &store);
+
+/**
+ * Loads a local shell connection over resolved inherited settings.
+ *
+ * @param path Connection INI file to read.
+ * @param inherited Effective global and theme settings. Only local keys are used.
+ * @returns Parsed local settings, store and distinct failure status.
+ *
+ * @remarks An absent [general] type selects local, matching the existing
+ * connection default. Any explicit non-local type is rejected.
+ */
+ELDER_TERMS_API LocalShellSettingsLoadResult
+load_local_shell_settings(const std::filesystem::path &path,
+                          const SettingsStore &inherited);
 
 } // namespace elder_terms

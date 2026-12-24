@@ -45,6 +45,10 @@ it.runIf(directory)(
         for (const name of [
           executable,
           'libcardio.dll',
+          'libglib-2.0-0.dll',
+          'libintl-8.dll',
+          'libiconv-2.dll',
+          'libpcre2-8-0.dll',
           'libgcc_s_seh-1.dll',
           'libstdc++-6.dll',
           'wxbase32u_gcc_custom.dll',
@@ -55,8 +59,16 @@ it.runIf(directory)(
             await readFile(join(directory, name))
           );
         }
+        const profile = win32.join(remote, '端末 接続.ini');
+        await agent.files.writeFile(
+          profile,
+          Buffer.from(
+            '[general]\ntype=local\n[local]\ncommand_line=cmd.exe /D /V:ON\nterminal_type=vt100\n'
+          )
+        );
         const child = await agent.processes.launchManaged({
           path: win32.join(remote, executable),
+          arguments: ['-c', profile],
           workingDirectory: remote,
           createNoWindow: true,
           captureStderr: true,
@@ -92,13 +104,14 @@ it.runIf(directory)(
           };
 
           const original = await window();
-          await paste(original, 'set ET33=保持&title saved', 'saved');
+          // Delayed variable expansion is enabled by /V:ON in this profile.
+          await paste(original, 'set ET33=保持&title !TERM!', 'vt100');
           await focus(original);
           await agent.keyboard.press('F6');
           await original.waitForClosed({ timeoutMs });
           const moved = await window();
           expect(moved.id).not.toBe(original.id);
-          expect(moved.title).toBe('saved');
+          expect(moved.title).toBe('vt100');
           await moved.setBounds({ ...moved.bounds, width: 920, height: 630 });
           await moved.waitForStableBounds({ timeoutMs });
           await paste(moved, 'title %ET33%', '保持');

@@ -45,7 +45,8 @@ public:
     group.shutdown();
   }
 
-  bool start(wxWindow &parent, std::function<void()> on_close) {
+  bool start(wxWindow &parent, const LocalShellConnectionSettings &settings,
+             std::function<void()> on_close) {
     closed = std::move(on_close);
     box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     auto *native = new wxNativeWindow(&parent, wxID_ANY, box);
@@ -76,10 +77,15 @@ public:
       if (state.phase == TerminalConnectionPhase::closed) host->stop();
     }, this);
     terminal_runtime_request_input_settings(runtime, {});
-    const auto *shell = std::getenv("SHELL");
-    return terminal_runtime_connect_local(runtime, {
-        .arguments = {shell && *shell ? shell : "/bin/sh"},
-    });
+    TerminalLocalCommand command{
+        .arguments = settings.argv,
+        .terminal_type = settings.terminal_type,
+    };
+    if (command.arguments.empty()) {
+      const auto *shell = std::getenv("SHELL");
+      command.arguments.emplace_back(shell && *shell ? shell : "/bin/sh");
+    }
+    return terminal_runtime_connect_local(runtime, std::move(command));
   }
 
   void moved() override {
@@ -107,9 +113,11 @@ public:
   }
 };
 
-std::unique_ptr<TerminalHost> create_terminal_host(wxWindow &parent, std::function<void()> closed) {
+std::unique_ptr<TerminalHost> create_terminal_host(
+    wxWindow &parent, const LocalShellConnectionSettings &settings,
+    std::function<void()> closed) {
   auto host = std::make_unique<GtkTerminalHost>();
-  if (!host->start(parent, std::move(closed))) return {};
+  if (!host->start(parent, settings, std::move(closed))) return {};
   return host;
 }
 

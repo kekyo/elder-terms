@@ -6,6 +6,9 @@
 #include "terminal-host.h"
 #include "terminal-shortcut.h"
 
+#include <elder-terms/settings/local-session-settings.h>
+#include <cstdio>
+#include <filesystem>
 #include <wx/app.h>
 #include <wx/frame.h>
 #include <wx/menu.h>
@@ -91,12 +94,28 @@ class TerminalApp final : public wxApp {
 
 public:
   bool OnInit() override {
+    const auto defaults = create_settings_store(local_shell_connection_setting_definitions());
+    auto settings = local_shell_connection_settings(defaults);
+    if (argc == 3 && argv[1] == "-c") {
+      // Use UTF-8 explicitly so a Windows path never passes through the ANSI code page.
+      const auto name = argv[2].utf8_string();
+      const auto path = std::filesystem::path(std::u8string(name.begin(), name.end()));
+      auto loaded = load_local_shell_settings(path, defaults);
+      if (loaded.status != LocalShellSettingsLoadStatus::loaded) {
+        std::fprintf(stderr, "Cannot open local connection: %s\n", loaded.error.c_str());
+        return false;
+      }
+      settings = std::move(loaded.settings);
+    } else if (argc != 1) {
+      std::fputs("Usage: wx-terminal [-c CONNECTION.ini]\n", stderr);
+      return false;
+    }
     frame = create_frame();
     // Native terminal controls own Tab and Return, including IME commits.
     panel = new wxPanel(frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0);
     frame->GetSizer()->Add(panel, 1, wxEXPAND);
     frame->SetClientSize(800, 500);
-    terminal = create_terminal_host(*panel, [this] {
+    terminal = create_terminal_host(*panel, settings, [this] {
       stopping = true;
       // The final I/O completion can still be using the host on its stack.
       CallAfter([this] {

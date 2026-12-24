@@ -10,15 +10,20 @@ WX_CONFIG ?= $(WX_PREFIX)/bin/wx-config
 BOXRIG_PREFIX ?= ../deps/boxrig/build/win32-sdk
 CARDIO_LIB_DIR ?= ../deps/cardio/build/win32/shared
 BUILD_DIR ?= ../.build/win32-terminal
+GLIB_PREFIX ?= /ucrt64
+RUNTIME_PREFIX ?= $(GLIB_PREFIX)
+SETTINGS_DIR ?= $(abspath ../.build/win32-settings)
+SETTINGS_LIBRARY := $(SETTINGS_DIR)/libelder-terms-local.a
 
 CPPFLAGS += -DUNICODE -D_UNICODE -DCARDIO_SHARED_LIB=1
 CPPFLAGS += $(shell $(WX_CONFIG) --cxxflags)
 CPPFLAGS += -I$(BOXRIG_PREFIX)/include -I../deps/cardio/include
+CPPFLAGS += -I../shared/include -I$(GLIB_PREFIX)/include/glib-2.0 -I$(GLIB_PREFIX)/lib/glib-2.0/include
 CXXFLAGS += -std=c++20 -Wall -Wextra -Werror
-LDFLAGS += -L$(BOXRIG_PREFIX)/lib -L$(CARDIO_LIB_DIR)
+LDFLAGS += -L$(BOXRIG_PREFIX)/lib -L$(CARDIO_LIB_DIR) -L$(GLIB_PREFIX)/lib
 LDLIBS += $(shell $(WX_CONFIG) --libs core,base) -lcardio
 LDLIBS += -Wl,--start-group -lboxrig-win32 -lboxrig-session -lboxrig-ui -lboxrig -Wl,--end-group
-LDLIBS += -limm32 -lgdi32 -lcomctl32 -lole32 -luuid -lshell32 -luser32
+LDLIBS += -lglib-2.0 -limm32 -lgdi32 -lcomctl32 -lole32 -luuid -lshell32 -luser32
 
 SOURCES := src/wx/terminal-app.cpp src/wx/terminal-win32.cpp
 OBJECTS := $(addprefix $(BUILD_DIR)/,$(SOURCES:.cpp=.o))
@@ -33,7 +38,11 @@ $(BUILD_DIR)/src/wx/%.o: src/wx/%.cpp Makefile.win32
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
-$(APPLICATION): $(OBJECTS)
+.PHONY: FORCE
+$(SETTINGS_LIBRARY): FORCE
+	$(MAKE) -C ../shared -f Makefile.win32 BUILD_DIR="$(SETTINGS_DIR)" GLIB_PREFIX="$(GLIB_PREFIX)" "$@"
+
+$(APPLICATION): $(OBJECTS) $(SETTINGS_LIBRARY)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 # Use DLLs from the same cross toolchain as the import libraries.
@@ -41,6 +50,8 @@ $(APPLICATION): $(OBJECTS)
 stage: $(APPLICATION)
 	cp $(WX_PREFIX)/bin/wxbase32u_gcc_custom.dll $(WX_PREFIX)/bin/wxmsw32u_core_gcc_custom.dll $(BUILD_DIR)/
 	cp $(CARDIO_LIB_DIR)/libcardio.dll $(BUILD_DIR)/
+	cp $(GLIB_PREFIX)/bin/libglib-2.0-0.dll $(GLIB_PREFIX)/bin/libintl-8.dll $(GLIB_PREFIX)/bin/libiconv-2.dll $(BUILD_DIR)/
+	cp $(RUNTIME_PREFIX)/bin/libpcre2-8-0.dll $(BUILD_DIR)/
 	cp $(shell $(CXX) -print-file-name=libstdc++-6.dll) $(shell $(CXX) -print-file-name=libgcc_s_seh-1.dll) $(BUILD_DIR)/
 
 test: stage
