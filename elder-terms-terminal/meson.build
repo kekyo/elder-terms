@@ -915,6 +915,8 @@ if wxgtk_dep.found()
       args: ['-a', files('tests/wx-local-launcher.sh'), wx_terminal], timeout: 30)
     test('wx-remote-launcher', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-remote-launcher.sh'), wx_terminal], timeout: 30)
+    test('wx-remote-editor', find_program('xvfb-run'),
+      args: ['-a', files('tests/wx-remote-editor.sh'), wx_terminal], timeout: 30)
     if find_program('/usr/sbin/sshd', required: false).found() and find_program('socat', required: false).found() and find_program('ssh-keygen', required: false).found()
       test('wx-terminal-ssh', find_program('xvfb-run'),
         args: ['-a', files('tests/wx-terminal-ssh.sh'), wx_terminal], timeout: 45)

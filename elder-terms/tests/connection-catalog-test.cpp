@@ -6,6 +6,8 @@
 #include "connection-catalog.h"
 
 #include <elder-terms/settings/local-session-settings.h>
+#include <elder-terms/settings/ssh-settings.h>
+#include <elder-terms/settings/serial-settings.h>
 
 #include <chrono>
 #include <filesystem>
@@ -163,10 +165,64 @@ static void test_clear_local_override_restores_inheritance() {
   std::filesystem::remove_all(directory);
 }
 
+static void test_remote_save_preserves_keys_and_rejects_wrong_kind() {
+  const auto directory = temporary_directory();
+  const auto original = directory / "Remote.ini";
+  write_file(original, "# Keep remote comment\n[general]\ntype=ssh\nconnection_id=abc\n"
+                       "[ssh]\naddress=old.example\nport=22\ncustom=keep\n"
+                       "[terminal]\nscrollback_lines=4321\n");
+  auto store = elder_terms::create_settings_store(
+      elder_terms::ssh_connection_setting_definitions());
+  expect(elder_terms::set_explicit_setting_value(
+             &store, elder_terms::ssh_address_setting_key(),
+             std::string("new.example")), "SSH address should be accepted");
+  const auto saved = elder_terms::save_remote_connection_profile(
+      directory, original, "Remote", "ssh", store);
+  expect(saved.saved, "existing SSH connection should save");
+  const auto contents = read_file(original);
+  expect(contents.find("address=new.example") != std::string::npos &&
+             contents.find("port=22") != std::string::npos &&
+             contents.find("custom=keep") != std::string::npos &&
+             contents.find("scrollback_lines=4321") != std::string::npos &&
+             contents.find("# Keep remote comment") != std::string::npos,
+         "remote save should preserve unedited data");
+  expect(!elder_terms::save_remote_connection_profile(
+              directory, original, "Remote", "telnet", store).saved &&
+             !elder_terms::save_remote_connection_profile(
+              directory, original, "Renamed", "ssh", store).saved,
+         "remote save should reject kind changes and renames");
+  std::filesystem::remove_all(directory);
+}
+
+static void test_new_remote_profile_validates_and_keeps_inheritance() {
+  const auto directory = temporary_directory();
+  auto store = elder_terms::create_settings_store(
+      elder_terms::serial_connection_setting_definitions());
+  expect(elder_terms::set_explicit_setting_value(
+             &store, elder_terms::serial_device_setting_key(),
+             std::string("/dev/ttyUSB0")), "serial device should be accepted");
+  const auto saved = elder_terms::save_remote_connection_profile(
+      directory, std::nullopt, "日本語", "serial", store);
+  expect(saved.saved, "new serial profile should save");
+  const auto contents = read_file(saved.path);
+  expect(contents.find("type=serial") != std::string::npos &&
+             contents.find("device=/dev/ttyUSB0") != std::string::npos &&
+             contents.find("baudrate=") == std::string::npos,
+         "new profile should omit inherited serial values");
+  expect(!elder_terms::save_remote_connection_profile(
+              directory, std::nullopt, "日本語", "serial", store).saved &&
+             !elder_terms::save_remote_connection_profile(
+              directory, std::nullopt, "Wrong", "local", store).saved,
+         "duplicate and unsupported connection kinds should be rejected");
+  std::filesystem::remove_all(directory);
+}
+
 int main() {
   test_save_local_preserves_unedited_values();
   test_rejects_collision_traversal_and_nonlocal();
   test_saves_new_local_and_unicode_path();
   test_new_profile_omits_inherited_values();
   test_clear_local_override_restores_inheritance();
+  test_remote_save_preserves_keys_and_rejects_wrong_kind();
+  test_new_remote_profile_validates_and_keeps_inheritance();
 }

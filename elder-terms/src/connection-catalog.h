@@ -84,4 +84,21 @@ ConnectionSaveResult save_local_connection_profile(
     const std::optional<std::filesystem::path> &original_path,
     const std::string &name, const SettingsStore &store);
 
+/**
+ * Saves one SSH, Telnet, or serial connection while retaining unedited keys.
+ * @param directory Directory containing connection INI files.
+ * @param original_path Existing profile path, or nullopt for a new profile.
+ * @param name User-visible name used for the INI filename.
+ * @param kind One of `ssh`, `telnet`, or `serial`.
+ * @param store Draft settings for the selected connection kind.
+ * @returns Save status, final path and diagnostics.
+ * @remarks Existing profiles may be edited only under their original name and
+ * kind. Unedited keys and unrelated INI groups remain intact.
+ */
+ConnectionSaveResult save_remote_connection_profile(
+    const std::filesystem::path &directory,
+    const std::optional<std::filesystem::path> &original_path,
+    const std::string &name, const std::string &kind,
+    const SettingsStore &store);
+
 } // namespace elder_terms

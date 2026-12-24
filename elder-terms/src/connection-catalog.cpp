@@ -123,11 +123,17 @@ static bool has_parent_component(const std::filesystem::path &path) {
          path.end();
 }
 
-ConnectionSaveResult save_local_connection_profile(
+static ConnectionSaveResult save_connection_profile(
     const std::filesystem::path &directory,
     const std::optional<std::filesystem::path> &original_path,
-    const std::string &name, const SettingsStore &store) {
+    const std::string &name, const std::string &kind,
+    const SettingsStore &store) {
   ConnectionSaveResult result;
+  if (kind != "local" && kind != "ssh" && kind != "telnet" &&
+      kind != "serial") {
+    add_error(&result, "unsupported connection type");
+    return result;
+  }
   if (directory.empty()) {
     add_error(&result, "connection directory is empty");
     return result;
@@ -154,7 +160,7 @@ ConnectionSaveResult save_local_connection_profile(
   }
   const auto target = directory / path_from_utf8(validation.name + ".ini");
   if (original_path && *original_path != target) {
-    add_error(&result, "existing local profile cannot be renamed by saving");
+    add_error(&result, "existing profile cannot be renamed by saving");
     return result;
   }
   std::error_code path_error;
@@ -189,38 +195,54 @@ ConnectionSaveResult save_local_connection_profile(
     }
     auto type = std::unique_ptr<gchar, decltype(&g_free)>(
         g_key_file_get_string(file.get(), "general", "type", nullptr), g_free);
-    if (type && std::string(type.get()) != "local") {
-      add_error(&result, "existing profile is not local");
+    if ((type ? std::string(type.get()) : "local") != kind) {
+      add_error(&result, "existing profile has a different connection type");
       return result;
     }
   }
 
+  bool has_kind_setting = false;
+  bool has_destination = kind == "local";
   for (const auto &entry : store.entries) {
-    if (entry.definition.key.section != "local") continue;
+    if (entry.definition.key.section != kind) continue;
+    has_kind_setting = true;
+    if (entry.definition.key.name == (kind == "serial" ? "device" : "address")) {
+      const auto *value = std::get_if<std::string>(&entry.value);
+      has_destination = value && !trim_ascii_whitespace(*value).empty();
+    }
     if (!entry.validation_error.empty() || entry.invalid_raw_value) {
-      add_error(&result, "invalid local setting: " + entry.definition.key.name);
+      add_error(&result, "invalid connection setting: " + entry.definition.key.name);
       return result;
     }
     if (original_path && !entry.dirty) continue;
     const auto &key = entry.definition.key.name;
     if (entry.loaded) {
-      const auto *value = std::get_if<std::string>(&entry.value);
-      if (!value) {
-        add_error(&result, "invalid local setting type: " + key);
+      if (const auto *value = std::get_if<std::string>(&entry.value))
+        g_key_file_set_string(file.get(), kind.c_str(), key.c_str(), value->c_str());
+      else if (const auto *value = std::get_if<gint64>(&entry.value))
+        g_key_file_set_int64(file.get(), kind.c_str(), key.c_str(), *value);
+      else {
+        add_error(&result, "unsupported connection setting type: " + key);
         return result;
       }
-      g_key_file_set_string(file.get(), "local", key.c_str(), value->c_str());
     } else {
-      (void)g_key_file_remove_key(file.get(), "local", key.c_str(), nullptr);
+      (void)g_key_file_remove_key(file.get(), kind.c_str(), key.c_str(), nullptr);
     }
   }
-  // Keep an empty local group so the profile explicitly declares its backend.
-  if (!g_key_file_has_group(file.get(), "local")) {
-    g_key_file_set_string(file.get(), "local", "command_line", "");
-    (void)g_key_file_remove_key(file.get(), "local", "command_line", nullptr);
+  if (!has_kind_setting || !has_destination) {
+    add_error(&result, has_kind_setting ? "connection destination is empty"
+                                        : "connection settings do not match the type");
+    return result;
+  }
+  // Keep an empty backend group so the profile explicitly declares its kind.
+  if (!g_key_file_has_group(file.get(), kind.c_str())) {
+    const auto placeholder = kind == "local" ? "command_line" :
+                             kind == "serial" ? "device" : "address";
+    g_key_file_set_string(file.get(), kind.c_str(), placeholder, "");
+    (void)g_key_file_remove_key(file.get(), kind.c_str(), placeholder, nullptr);
   }
   if (!original_path) {
-    g_key_file_set_string(file.get(), "general", "type", "local");
+    g_key_file_set_string(file.get(), "general", "type", kind.c_str());
     g_key_file_set_string(file.get(), "general", "name", validation.name.c_str());
     auto id = std::unique_ptr<gchar, decltype(&g_free)>(g_uuid_string_random(), g_free);
     g_key_file_set_string(file.get(), "general", "connection_id", id.get());
@@ -231,7 +253,7 @@ ConnectionSaveResult save_local_connection_profile(
   auto data = std::unique_ptr<gchar, decltype(&g_free)>(
       g_key_file_to_data(file.get(), &length, &error), g_free);
   if (error || !data) {
-    add_error(&result, "failed to serialize local profile: " +
+    add_error(&result, "failed to serialize connection profile: " +
                            std::string(error && error->message ? error->message : "unknown error"));
     g_clear_error(&error);
     return result;
@@ -244,7 +266,7 @@ ConnectionSaveResult save_local_connection_profile(
   if (!g_file_set_contents_full(filename.c_str(), data.get(),
                                 static_cast<gssize>(length),
                                 G_FILE_SET_CONTENTS_CONSISTENT, 0600, &error)) {
-    add_error(&result, "failed to save local profile: " +
+    add_error(&result, "failed to save connection profile: " +
                            std::string(error && error->message ? error->message : "unknown error"));
     g_clear_error(&error);
     return result;
@@ -252,6 +274,22 @@ ConnectionSaveResult save_local_connection_profile(
   result.saved = true;
   result.path = target;
   return result;
+}
+
+ConnectionSaveResult save_local_connection_profile(
+    const std::filesystem::path &directory,
+    const std::optional<std::filesystem::path> &original_path,
+    const std::string &name, const SettingsStore &store) {
+  return save_connection_profile(directory, original_path, name, "local", store);
+}
+
+ConnectionSaveResult save_remote_connection_profile(
+    const std::filesystem::path &directory,
+    const std::optional<std::filesystem::path> &original_path,
+    const std::string &name, const std::string &kind,
+    const SettingsStore &store) {
+  if (kind == "local") return {{}, {}, {"Warning: use local profile save for local settings"}};
+  return save_connection_profile(directory, original_path, name, kind, store);
 }
 
 } // namespace elder_terms

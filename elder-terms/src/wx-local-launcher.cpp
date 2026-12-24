@@ -7,11 +7,18 @@
 #include "connection-catalog.h"
 #include "../../elder-terms-terminal/src/wx/terminal-host.h"
 #include "../../shared/src/settings/settings-path.h"
+#include "../../shared/src/settings/settings-store-inheritance.h"
 
 #include <elder-terms/settings/local-session-settings.h>
+#include <elder-terms/settings/serial-settings.h>
+#include <elder-terms/settings/ssh-settings.h>
+#include <elder-terms/settings/telnet-settings.h>
+#include <array>
+#include <charconv>
 #include <memory>
 #include <glib.h>
 #include <wx/button.h>
+#include <wx/choice.h>
 #include <wx/frame.h>
 #include <wx/listbox.h>
 #include <wx/menu.h>
@@ -19,6 +26,7 @@
 #include <wx/notebook.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
+#include <wx/scrolwin.h>
 #include <wx/splitter.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
@@ -37,6 +45,56 @@ static std::string remote_kind(const std::filesystem::path &path) {
   return value == "ssh" || value == "telnet" || value == "serial" ? value : "";
 }
 
+static std::vector<SettingDefinition> kind_definitions(const std::string &kind) {
+  if (kind == "ssh") return ssh_connection_setting_definitions();
+  if (kind == "telnet") return telnet_connection_setting_definitions();
+  if (kind == "serial") return serial_connection_setting_definitions();
+  return local_shell_connection_setting_definitions();
+}
+
+static bool load_remote_store(SettingsStore *store, const std::string &kind,
+                              const std::filesystem::path &global_path,
+                              const std::optional<std::filesystem::path> &profile_path,
+                              std::string *reason) {
+  auto inherited = create_settings_store(kind_definitions(kind));
+  std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> file(
+      g_key_file_new(), &g_key_file_unref);
+  GError *error = nullptr;
+  const auto global_name = glib_filename(global_path);
+  if (g_key_file_load_from_file(file.get(), global_name.c_str(),
+                                G_KEY_FILE_NONE, &error)) {
+    std::vector<std::string> warnings;
+    load_settings_store_from_key_file(&inherited, file.get(), &warnings);
+    if (!warnings.empty()) {
+      *reason = warnings.front();
+      return false;
+    }
+  } else if (!g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_NOENT)) {
+    *reason = error && error->message ? error->message : "Cannot load global settings";
+    g_clear_error(&error);
+    return false;
+  }
+  g_clear_error(&error);
+  *store = create_settings_store(kind_definitions(kind));
+  apply_settings_fallbacks(store, inherited, nullptr);
+  if (!profile_path) return true;
+  file.reset(g_key_file_new());
+  const auto profile_name = glib_filename(*profile_path);
+  if (!g_key_file_load_from_file(file.get(), profile_name.c_str(),
+                                 G_KEY_FILE_NONE, &error)) {
+    *reason = error && error->message ? error->message : "Cannot load connection";
+    g_clear_error(&error);
+    return false;
+  }
+  std::vector<std::string> warnings;
+  load_settings_store_from_key_file(store, file.get(), &warnings);
+  if (!warnings.empty()) {
+    *reason = warnings.front();
+    return false;
+  }
+  return true;
+}
+
 class LocalLauncher final : public wxFrame {
   struct Field {
     SettingKey key;
@@ -53,12 +111,45 @@ class LocalLauncher final : public wxFrame {
   wxListBox *list;
   wxNotebook *pages;
   wxTextCtrl *name;
+  wxChoice *connection_kind;
   wxButton *save;
   wxButton *open;
   Field command{local_command_line_setting_key()};
   Field type{local_terminal_type_setting_key()};
+  std::array<Field, 5> ssh_fields{{
+      {ssh_address_setting_key()}, {ssh_port_setting_key()},
+      {ssh_username_setting_key()}, {ssh_identity_file_setting_key()},
+      {ssh_terminal_type_setting_key()}}};
+  std::array<Field, 3> telnet_fields{{
+      {telnet_address_setting_key()}, {telnet_port_setting_key()},
+      {telnet_terminal_type_setting_key()}}};
+  std::array<Field, 9> serial_fields{{
+      {serial_device_setting_key()}, {serial_device_match_mode_setting_key()},
+      {serial_device_usb_serial_setting_key()}, {serial_baudrate_setting_key()},
+      {serial_bits_setting_key()}, {serial_parity_setting_key()},
+      {serial_stop_bit_setting_key()}, {serial_flow_control_setting_key()},
+      {serial_carrier_detect_setting_key()}}};
   bool dirty = false;
-  bool selected_remote = false;
+  std::string selected_kind = "local";
+
+  int kind_page() const {
+    if (selected_kind == "ssh") return 2;
+    if (selected_kind == "telnet") return 3;
+    if (selected_kind == "serial") return 4;
+    return 1;
+  }
+
+  std::vector<Field *> active_fields() {
+    if (selected_kind == "local") return {&command, &type};
+    std::vector<Field *> fields;
+    if (selected_kind == "ssh")
+      for (auto &field : ssh_fields) fields.push_back(&field);
+    else if (selected_kind == "telnet")
+      for (auto &field : telnet_fields) fields.push_back(&field);
+    else if (selected_kind == "serial")
+      for (auto &field : serial_fields) fields.push_back(&field);
+    return fields;
+  }
 
   bool confirm_discard() {
     return !dirty || wxMessageBox(_("Discard unsaved changes?"), _("Connections"),
@@ -82,8 +173,10 @@ class LocalLauncher final : public wxFrame {
   }
 
   void show_field(Field &field) {
-    field.text->ChangeValue(wxString::FromUTF8(
-        setting_string_value_or_default(store, field.key, "")));
+    const auto value = setting_value_or_default(store, field.key, std::string());
+    field.text->ChangeValue(std::holds_alternative<gint64>(value)
+        ? wxString::Format("%lld", static_cast<long long>(std::get<gint64>(value)))
+        : wxString::FromUTF8(std::get<std::string>(value)));
     field.reset->Enable(setting_has_explicit_value(store, field.key));
   }
 
@@ -111,7 +204,7 @@ class LocalLauncher final : public wxFrame {
   void select(int index) {
     current.reset();
     dirty = false;
-    selected_remote = false;
+    selected_kind = "local";
     list->SetSelection(index);
     name->SetEditable(index == wxNOT_FOUND);
     store = create_local_shell_profile(inherited);
@@ -126,22 +219,29 @@ class LocalLauncher final : public wxFrame {
       if (loaded.status == LocalShellSettingsLoadStatus::loaded)
         store = std::move(loaded.store);
       else if (loaded.status == LocalShellSettingsLoadStatus::connection_kind_mismatch) {
-        selected_remote = !remote_kind(*current).empty();
-        if (!selected_remote) reason = _("Unsupported connection type").utf8_string();
+        selected_kind = remote_kind(*current);
+        if (selected_kind.empty()) reason = _("Unsupported connection type").utf8_string();
+        else load_remote_store(&store, selected_kind,
+                               directory.parent_path() / "global.ini", current, &reason);
       }
       else
         reason = loaded.error;
     }
-    show_field(command);
-    show_field(type);
+    const auto kind_index = selected_kind == "ssh" ? 1 :
+                            selected_kind == "telnet" ? 2 :
+                            selected_kind == "serial" ? 3 : 0;
+    connection_kind->SetSelection(kind_index);
+    connection_kind->Enable(index == wxNOT_FOUND);
+    pages->SetSelection(kind_page());
+    for (auto *field : active_fields()) show_field(*field);
     const bool valid = reason.empty();
-    pages->Enable(valid && !selected_remote);
-    save->Enable(valid && !selected_remote);
-    open->Enable(valid);
+    pages->Enable(valid);
+    save->Enable(valid);
+    open->Enable(valid && (selected_kind == "local" || current.has_value()));
     if (valid) {
       title();
-      SetStatusText(selected_remote
-          ? _("F5 opens the saved connection.")
+      SetStatusText(selected_kind != "local"
+          ? _("Save remote changes before connecting with F5.")
           : _("F5 opens the connection. Inherit restores the default value."));
     } else {
       error(wxString::FromUTF8(reason));
@@ -179,14 +279,51 @@ class LocalLauncher final : public wxFrame {
 
   void focus_field(wxTextCtrl *input) {
     if (!pages->IsEnabled()) return;
-    pages->SetSelection(input == name ? 0 : 1);
+    pages->SetSelection(input == name ? 0 : kind_page());
     input->SetFocus();
     input->SelectAll();
   }
 
+  void focus_setting(std::size_t index) {
+    const auto fields = active_fields();
+    if (index < fields.size()) focus_field(fields[index]->text);
+  }
+
+  bool update_candidate(SettingsStore *candidate) {
+    for (auto *field : active_fields()) {
+      if (!field->reset->IsEnabled()) continue;
+      const auto text = std::string(field->text->GetValue().utf8_string());
+      const auto previous = setting_value_or_default(*candidate, field->key, std::string());
+      bool accepted = false;
+      if (std::holds_alternative<gint64>(previous)) {
+        gint64 value = 0;
+        const auto [end, parse_error] = std::from_chars(text.data(), text.data() + text.size(), value);
+        accepted = parse_error == std::errc{} && end == text.data() + text.size() &&
+                   set_explicit_setting_value(candidate, field->key, value);
+      } else {
+        accepted = set_explicit_setting_value(candidate, field->key, text);
+      }
+      if (!accepted) {
+        std::string reason;
+        if (field == &command) local_command_line_is_valid(text, &reason);
+        error(reason.empty()
+            ? wxString::FromUTF8("Invalid value for [" + field->key.section +
+                                 "] " + field->key.name)
+            : wxString::FromUTF8(reason));
+        focus_field(field->text);
+        return false;
+      }
+    }
+    return true;
+  }
+
   bool apply(bool persist) {
-    if (selected_remote) {
-      if (persist || !current || !open->IsEnabled()) return false;
+    if (!pages->IsEnabled()) return false;
+    if (selected_kind != "local" && !persist && (dirty || !current)) {
+      if (!apply(true)) return false;
+    }
+    if (selected_kind != "local" && !persist) {
+      if (!current) return false;
       if (!connect_remote(RemoteConnectionProfile{*current, {}})) {
         error(_("Could not start the connection."));
         return false;
@@ -194,19 +331,8 @@ class LocalLauncher final : public wxFrame {
       Hide();
       return true;
     }
-    if (!pages->IsEnabled()) return false;
     auto candidate = store;
-    for (auto *field : {&command, &type}) {
-      if (!field->reset->IsEnabled()) continue;
-      const auto text = field->text->GetValue().utf8_string();
-      if (!set_explicit_setting_value(&candidate, field->key, text)) {
-        std::string reason;
-        if (field == &command) local_command_line_is_valid(text, &reason);
-        error(reason.empty() ? _("Terminal type must not be blank.") : wxString::FromUTF8(reason));
-        focus_field(field->text);
-        return false;
-      }
-    }
+    if (!update_candidate(&candidate)) return false;
     if (!persist) {
       if (!connect_local(local_shell_connection_settings(candidate))) {
         error(_("Could not start the local shell."));
@@ -215,8 +341,12 @@ class LocalLauncher final : public wxFrame {
       Hide();
       return true;
     }
-    const auto saved = save_local_connection_profile(
-        directory, current, name->GetValue().utf8_string(), candidate);
+    const auto saved = selected_kind == "local"
+        ? save_local_connection_profile(
+              directory, current, name->GetValue().utf8_string(), candidate)
+        : save_remote_connection_profile(
+              directory, current, name->GetValue().utf8_string(),
+              selected_kind, candidate);
     if (!saved.saved) {
       error(saved.warnings.empty() ? _("Could not save the connection.") :
             wxString::FromUTF8(saved.warnings.front()));
@@ -244,17 +374,52 @@ public:
     pages = new wxNotebook(split, wxID_ANY);
     auto *general = new wxPanel(pages);
     auto *local = new wxPanel(pages);
+    auto *ssh = new wxScrolledWindow(pages);
+    auto *telnet = new wxScrolledWindow(pages);
+    auto *serial = new wxScrolledWindow(pages);
     auto *form = new wxBoxSizer(wxVERTICAL);
     const auto gap = FromDIP(8);
     form->Add(new wxStaticText(general, wxID_ANY, _("Connection name")), 0, wxALL, gap);
     name = new wxTextCtrl(general, wxID_ANY);
     form->Add(name, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
+    form->Add(new wxStaticText(general, wxID_ANY, _("Connection type")), 0, wxALL, gap);
+    connection_kind = new wxChoice(general, wxID_ANY);
+    for (const auto &label : {_("Local"), _("SSH"), _("Telnet"), _("Serial")})
+      connection_kind->Append(label);
+    form->Add(connection_kind, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
     general->SetSizer(form);
     local->SetSizer(new wxBoxSizer(wxVERTICAL));
+    for (auto *page : {ssh, telnet, serial}) {
+      page->SetSizer(new wxBoxSizer(wxVERTICAL));
+      page->SetScrollRate(0, FromDIP(12));
+    }
     add_field(*local, command, _("Command line (blank for the default shell)"));
     add_field(*local, type, _("Terminal type (TERM)"));
+    const std::array<wxString, 5> ssh_labels{
+        _("Server address"), _("Port"), _("Username"),
+        _("Private key file"), _("Terminal type (TERM)")};
+    for (std::size_t i = 0; i < ssh_fields.size(); ++i)
+      add_field(*ssh, ssh_fields[i], ssh_labels[i]);
+    const std::array<wxString, 3> telnet_labels{
+        _("Server address"), _("Port"), _("Terminal type (TERM)")};
+    for (std::size_t i = 0; i < telnet_fields.size(); ++i)
+      add_field(*telnet, telnet_fields[i], telnet_labels[i]);
+    const std::array<wxString, 9> serial_labels{
+        _("Device"), _("Device match mode (by-id or path)"),
+        _("USB serial number"), _("Baud rate"), _("Data bits"),
+        _("Parity (n, e, o)"), _("Stop bits"),
+        _("Flow control (none, xon, hard)"),
+        _("Carrier detect (ignore, cd, cts, dsr)")};
+    for (std::size_t i = 0; i < serial_fields.size(); ++i)
+      add_field(*serial, serial_fields[i], serial_labels[i]);
+    ssh->FitInside();
+    telnet->FitInside();
+    serial->FitInside();
     pages->AddPage(general, _("General"));
     pages->AddPage(local, _("Local"));
+    pages->AddPage(ssh, _("SSH"));
+    pages->AddPage(telnet, _("Telnet"));
+    pages->AddPage(serial, _("Serial"));
     split->SetMinimumPaneSize(FromDIP(100));
     split->SplitVertically(list, pages, FromDIP(175));
     main->Add(split, 1, wxEXPAND | wxALL, gap);
@@ -275,13 +440,21 @@ public:
     menu->Append(wxID_REFRESH, _("Reload\tCtrl+R"));
     menu->Append(wxID_OPEN, _("Connect\tF5"));
     menu->AppendSeparator();
-    for (const auto &[label, input] : {
-        std::pair{_("Connection name\tCtrl+1"), name},
-        std::pair{_("Command line\tCtrl+2"), command.text},
-        std::pair{_("Terminal type\tCtrl+3"), type.text}}) {
+    const auto name_id = menu->Append(wxID_ANY, _("Connection name\tCtrl+1"))->GetId();
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) { focus_field(name); }, name_id);
+    for (std::size_t index = 0; index < 2; ++index) {
+      const auto label = index == 0 ? _("First connection setting\tCtrl+2")
+                                    : _("Second connection setting\tCtrl+3");
       const auto id = menu->Append(wxID_ANY, label)->GetId();
-      Bind(wxEVT_MENU, [this, input](wxCommandEvent &) { focus_field(input); }, id);
+      Bind(wxEVT_MENU, [this, index](wxCommandEvent &) { focus_setting(index); }, id);
     }
+    const auto kind_id = menu->Append(wxID_ANY, _("Connection type\tCtrl+4"))->GetId();
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) {
+      if (connection_kind->IsEnabled()) {
+        pages->SetSelection(0);
+        connection_kind->SetFocus();
+      }
+    }, kind_id);
     menu->AppendSeparator();
     menu->Append(wxID_EXIT, _("Quit\tCtrl+Q"));
     auto *bar = new wxMenuBar();
@@ -316,6 +489,24 @@ public:
     });
     list->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent &) { apply(false); });
     name->Bind(wxEVT_TEXT, [this](wxCommandEvent &) { changed(); });
+    connection_kind->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) {
+      if (current) return;
+      const auto selection = connection_kind->GetSelection();
+      selected_kind = selection == 1 ? "ssh" : selection == 2 ? "telnet" :
+                      selection == 3 ? "serial" : "local";
+      std::string reason;
+      if (selected_kind == "local") store = create_local_shell_profile(inherited);
+      else load_remote_store(&store, selected_kind,
+                             directory.parent_path() / "global.ini", std::nullopt,
+                             &reason);
+      pages->SetSelection(kind_page());
+      for (auto *field : active_fields()) show_field(*field);
+      pages->Enable(reason.empty());
+      save->Enable(reason.empty());
+      open->Enable(reason.empty() && selected_kind == "local");
+      if (reason.empty()) changed();
+      else error(wxString::FromUTF8(reason));
+    });
     reload();
     if (profiles.empty()) focus_field(name);
     else list->SetFocus();
