@@ -3,7 +3,7 @@
 // Under MIT.
 // https://github.com/kekyo/elder-terms/
 
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
 import { connectRemoteAgent, type AppWindow } from 'agent-rover';
 import { PNG } from 'pngjs';
@@ -204,12 +204,117 @@ it.runIf(directory)(
             expect(await agent.clipboard.readText()).toBe('Microsoft');
           });
 
-          await focus(moved);
+          const exerciseTabs = async () => {
+            await focus(moved);
+            await agent.keyboard.press('F7');
+            const compact = await grid(moved, 'compact');
+            expect(compact[0]).toBe(resized[0]);
+            expect(compact[1]).toBeGreaterThan(resized[1]);
+            await agent.keyboard.press('F7');
+            expect(await grid(moved, 'ok')).toEqual(resized);
+
+            // The second pseudoconsole must own a different environment and
+            // stay usable when its neighbor detaches, returns and then closes.
+            await focus(moved);
+            await agent.keyboard.press('t', {
+              modifiers: ['Control', 'Shift'],
+            });
+            await expect
+              .poll(async () => (await moved.refresh()).title, {
+                timeout: timeoutMs,
+              })
+              .not.toBe('ok');
+            await paste(moved, 'set ET33=second&title !ET33!', 'second');
+            await agent.keyboard.press('Tab', { modifiers: ['Control'] });
+            await window('ok');
+            await paste(moved, 'title !ET33!', '保持');
+            await agent.keyboard.press('F6');
+            expect((await window('second')).id).toBe(moved.id);
+            const detached = await window('保持');
+            expect(detached.id).not.toBe(moved.id);
+            await paste(detached, 'title away-!ET33!', 'away-保持');
+            await agent.keyboard.press('F6');
+            await detached.waitForClosed({ timeoutMs });
+            expect((await window('away-保持')).id).toBe(moved.id);
+            await paste(moved, 'title back-!ET33!', 'back-保持');
+            await agent.keyboard.press('w', {
+              modifiers: ['Control', 'Shift'],
+            });
+            expect((await window('second')).id).toBe(moved.id);
+            await paste(moved, 'title remaining-!ET33!', 'remaining-second');
+          };
+          const video = process.env.ELDER_WX_WIN32_VIDEO;
+          if (video) {
+            const [recording] = await Promise.all([
+              moved.recordVideo(6500, video, { fps: 30 }),
+              exerciseTabs(),
+            ]);
+            expect(recording.frameCount).toBeGreaterThan(1);
+          } else await exerciseTabs();
+          // While ConPTY is receiving output, each key toggles a fixed block
+          // on row one. Include the remote input and screenshot costs.
+          const load = [
+            '[Console]::Clear(); $n=0;',
+            'for ($i=0; $i -le 12; $i++) {',
+            '  [Console]::SetCursorPosition(0,0);',
+            "  [Console]::BackgroundColor=@('Green','Yellow')[$i%2];",
+            "  [Console]::Write('        '); [Console]::ResetColor();",
+            "  [Console]::Title='sample-'+$i;",
+            '  while (-not [Console]::KeyAvailable) {',
+            '    [Console]::SetCursorPosition(0,2);',
+            "    [Console]::Write('update '+$n++); Start-Sleep -Milliseconds 10",
+            '  };',
+            "  if ([Console]::ReadKey($true).KeyChar -ne 'k') {exit 1}",
+            '};',
+            'Set-Content -Encoding ASCII updates.txt $n',
+          ].join(' ');
+          await paste(
+            moved,
+            'powershell.exe -NoProfile -Command "' +
+              load +
+              '" && title load-complete',
+            'sample-0'
+          );
+          const control = await focus(moved);
+          const marker = async () => {
+            const shot = await moved.screenshot();
+            const png = PNG.sync.read(shot.image);
+            const x = control.bounds.x - shot.visibleBounds.x + 9;
+            const y = control.bounds.y - shot.visibleBounds.y + 6;
+            return png.data.readUInt32BE((y * png.width + x) * 4);
+          };
+          const samples: number[] = [];
+          let prior = await marker();
+          for (let i = 1; i <= 12; ++i) {
+            const start = performance.now();
+            await agent.keyboard.press('k');
+            let current = await marker();
+            while (current === prior && performance.now() - start < timeoutMs)
+              current = await marker();
+            samples.push(performance.now() - start);
+            expect(current).not.toBe(prior);
+            prior = current;
+            await window('sample-' + i);
+          }
+          await agent.keyboard.press('k');
+          await window('load-complete');
+          const updates = Number(
+            (
+              await agent.files.readFile(win32.join(remote, 'updates.txt'))
+            ).toString()
+          );
+          expect(updates).toBeGreaterThan(0);
+          const report = process.env.ELDER_WX_WIN32_LATENCY_REPORT;
+          if (report)
+            await writeFile(
+              report,
+              JSON.stringify({ updates, samplesMs: samples })
+            );
           for (const key of ['e', 'x', 'i', 't', 'Enter']) {
             await agent.keyboard.press(key);
           }
           const result = await child.waitForExit({ timeoutMs });
-          expect(result.root.exitCode).toBe(0);
+          expect(result.root.exitCode, await child.stderrText()).toBe(0);
           expect(await child.stderrText()).toBe('');
         } finally {
           await child.releaseAsync({ timeoutMs });
@@ -241,6 +346,7 @@ try {
       do {
         $byte = $stream.ReadByte()
         if ($byte -lt 0) {throw 'Missing terminal input'}
+        if ($byte -eq 98) { $stream.WriteByte(7) }
       } until ($byte -eq 106)
       [Console]::WriteLine($stage)
     } finally { $client.Dispose() }
@@ -286,6 +392,9 @@ try {
               await agent.keyboard.press('F6');
               await original.waitForClosed({ timeoutMs });
               await (await find(stage)).activate();
+              await agent.keyboard.press('b');
+              await find('[BEL] ' + stage);
+              await find(stage);
               await agent.keyboard.press('j');
               await (await find('Disconnected - elder-terms')).activate();
               await shortcut(stage === 'first' ? 'r' : 'w');

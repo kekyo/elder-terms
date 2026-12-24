@@ -30,8 +30,35 @@ struct RemoteConnectionProfile {
 /** A local command or a saved connection requiring a transport. */
 using TerminalSource = std::variant<LocalShellConnectionSettings, RemoteConnectionProfile>;
 
+/** Events that affect a terminal's status line and title. */
+enum class TerminalSignal {
+  /** Connection or carrier availability changed. */
+  connection,
+  /** Bytes were successfully written to the peer. */
+  sent,
+  /** Bytes arrived from the peer. */
+  received,
+  /** The terminal parser received BEL. */
+  bell
+};
+
 /** A live shell with a native display owned by the current UI thread. */
 struct TerminalHost {
+  /** Whether the current transport accepts input. */
+  bool connected = false;
+  /** Observes activity on the GUI thread, including inactive tabs. */
+  std::function<void(TerminalSignal)> signal;
+  /**
+   * Records a transition, including those preceding window attachment.
+   * @param value True once the transport is available.
+   */
+  void set_connected(bool value) {
+    if (connected == value) return;
+    connected = value;
+    if (signal) signal(TerminalSignal::connection);
+  }
+  /** Updates the caption without replacing the title of an unrelated tab. */
+  std::function<void(const std::string &)> title_changed;
   /** Opens the shared file browser when this terminal offers a file service. */
   std::function<void()> show_files;
   /** Reserves the raw stream and notifies the caller once on completion. */

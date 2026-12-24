@@ -36,7 +36,7 @@ read -r ready <&"${WRITER[0]}"
 [[ "$ready" == READY ]]
 xdotool key --clearmodifiers ctrl+shift+v Return
 window=$(xdotool search --sync --onlyvisible --name '^probe-moved$' | head -1)
-xdotool mousemove --window "$window" 38 34 click --repeat 2 1
+xdotool mousemove --window "$window" 43 85 click --repeat 2 1
 xdotool key --clearmodifiers ctrl+shift+c
 [[ $("$3") == BEFOREMOVE ]]
 xdotool key --clearmodifiers ctrl+shift+v Return

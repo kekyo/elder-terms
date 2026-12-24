@@ -35,6 +35,13 @@ if [ "\${SSH_ORIGINAL_COMMAND% }" = /usr/lib/openssh/sftp-server ]; then
   echo \$\$ > "$temp/sftp-pid"
   exec /usr/lib/openssh/sftp-server -d "$temp/remote"
 fi
+if ! mkdir "$temp/first-shell" 2>/dev/null; then
+  printf '\033]2;ssh-second\007'
+  while IFS= read -r line; do
+    if [ -n "\$line" ]; then printf '%s\n' "\$line" >> "$temp/second-input"; fi
+  done
+  exit
+fi
 echo "\$SSH_CONNECTION" >> "$temp/shell-connection"
 printf '\033]2;ssh-ready\007'
 echo \$\$ > "$temp/session-pid"
@@ -171,11 +178,49 @@ if $sftp; then
   xdotool key F5
   timeout 10 xdotool search --sync --onlyvisible --name '^SFTP - elder-terms$' >/dev/null
   [[ $(sort -u "$temp/sftp-connection") == "$(cat "$temp/shell-connection")" ]]
+  # Leave a transfer outstanding while the owning SSH tab changes top-level
+  # window twice. The other tab must keep its own transport and focus.
+  activate "$window"
+  xdotool key ctrl+shift+t
+  for _ in {1..200}; do
+    if xdotool search --onlyvisible --name '^ssh-second$' >/dev/null 2>&1; then break; fi
+    if ! $wine_mode; then xdotool key Return; fi
+    sleep 0.05
+  done
+  [[ $(xdotool search --onlyvisible --name '^ssh-second$' | head -1) == "$window" ]]
+  xdotool key ctrl+Tab
+  timeout 10 xdotool search --sync --onlyvisible --name '^ssh-ready$' >/dev/null
+  activate "$browser"
+  paused=$(cat "$temp/sftp-pid")
+  kill -STOP "$paused"
   xdotool key ctrl+1 Home ctrl+u
+  timeout 10 xdotool search --sync --onlyvisible --name '^Working - SFTP$' >/dev/null
+  activate "$window"
+  xdotool key F6
+  [[ $(timeout 10 xdotool search --sync --onlyvisible --name '^ssh-second$' | head -1) == "$window" ]]
+  other=$(timeout 10 xdotool search --sync --onlyvisible --name '^ssh-ready$' | head -1)
+  [[ $other != "$window" ]]
+  activate "$other"
+  coproc AWAY { timeout 12 xprop -spy -id "$other" WM_NAME; }
+  away_pid=$AWAY_PID
+  read -r _ <&"${AWAY[0]}"
+  xdotool key F6
+  wait "$away_pid"
+  [[ $(timeout 10 xdotool search --sync --onlyvisible --name '^ssh-ready$' | head -1) == "$window" ]]
+  kill -CONT "$paused"
+  paused=
   timeout 10 xdotool search --sync --onlyvisible --name '^Uploaded - SFTP$' >/dev/null
   cmp "$temp/local/転送.bin" "$temp/remote/転送.bin"
   mv "$temp/local/転送.bin" "$temp/reference"
   activate "$window"
+  xdotool key ctrl+Tab
+  timeout 10 xdotool search --sync --onlyvisible --name '^ssh-second$' >/dev/null
+  xdotool type --clearmodifiers independent
+  xdotool key Return
+  timeout 10 bash -c 'until grep -qsx independent "$1"; do sleep .05; done' _ "$temp/second-input"
+  xdotool key ctrl+shift+w
+  timeout 10 xdotool search --sync --onlyvisible --name '^ssh-ready$' >/dev/null
+  [[ $(sort -u "$temp/sftp-connection") == "$(cat "$temp/shell-connection")" ]]
 fi
 coproc ORIGINAL { timeout 12 xprop -spy -id "$window" WM_NAME; }
 original_pid=$ORIGINAL_PID

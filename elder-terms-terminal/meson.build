@@ -901,7 +901,7 @@ if wxgtk_dep.found()
     '../elder-terms/src/wx-serial-ports.cpp',
     '../elder-terms/src/connection-catalog.cpp',
   ]
-  wx_shell_sources = ['src/wx/terminal-app.cpp'] + wx_launcher_sources
+  wx_shell_sources = ['src/wx/terminal-app.cpp', 'src/wx/terminal-caption-gtk.cpp'] + wx_launcher_sources
   wx_modem = static_library('wx-modem',
     ['src/wx/wx-modem-transfer.cpp', 'src/wx/wx-modem-local.cpp', 'src/wx/modem-session.cpp'],
     cpp_args: ['-I' + libxyzm_include_dir],
@@ -1032,6 +1032,10 @@ if wxgtk_dep.found()
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-terminal-refuse', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-refuse.sh'), wx_refuse], timeout: 30)
+    test('wx-terminal-tabs', find_program('xvfb-run'),
+      args: ['-a', files('tests/wx-terminal-tabs.sh'), wx_terminal], timeout: 60)
+    test('wx-terminal-compact', find_program('xvfb-run'),
+      args: ['-a', files('tests/wx-terminal-compact.sh'), wx_terminal], timeout: 30)
     test('wx-terminal-move', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal.sh'), wx_terminal], timeout: 30)
     test('wx-terminal-clipboard', find_program('xvfb-run'),
@@ -1042,5 +1046,10 @@ if wxgtk_dep.found()
     test('wx-terminal-wayland', find_program('xvfb-run'),
       args: ['-a', '-s', '-screen 0 3240x1400x24', files('tests/wx-terminal-wayland.sh'), wx_terminal],
       timeout: 30)
+    if find_program('/usr/sbin/sshd', required: false).found() and find_program('socat', required: false).found() and find_program('ssh-keygen', required: false).found() and find_program('/usr/lib/openssh/sftp-server', required: false).found()
+      test('wx-terminal-wayland-ssh-sftp', find_program('xvfb-run'),
+        args: ['-a', '-s', '-screen 0 3240x1400x24', files('tests/wx-terminal-wayland-ssh-sftp.sh'), wx_terminal],
+        timeout: 75)
+    endif
   endif
 endif

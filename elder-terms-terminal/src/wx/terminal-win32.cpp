@@ -4,6 +4,8 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "terminal-host.h"
+#include "terminal-caption.h"
+#include "terminal-dispatcher.h"
 #include "terminal-shortcut.h"
 #include "remote-win32.h"
 #include "modem-session.h"
@@ -14,6 +16,7 @@
 #include <boxrig/win32/session.h>
 #include <cardio.h>
 #include <wx/window.h>
+#include <wx/frame.h>
 #include <wx/frame.h>
 #include <wx/textdlg.h>
 #include <wx/utils.h>
@@ -27,6 +30,14 @@
 #include <utility>
 
 namespace elder_terms {
+
+TerminalCaption create_terminal_caption(wxFrame &frame) {
+  TerminalCaption caption;
+  caption.bell = [&frame] {
+    if (!frame.IsActive()) frame.RequestUserAttention();
+  };
+  return caption;
+}
 
 // ConPTY takes one CreateProcessW command line. Preserve the argument boundaries
 // already parsed by SettingsStore, including empty arguments and trailing '\'.
@@ -59,11 +70,10 @@ static std::wstring local_command_line(const LocalShellConnectionSettings &setti
 
 class Win32TerminalHost final : public TerminalHost {
   wxWindow *parent = nullptr;
-  bool open_on_release = false;
+  int command_on_release = 0;
   std::function<void()> closed;
   std::shared_ptr<bool> alive = std::make_shared<bool>(true);
-  cardio::dispatcher_group group;
-  cardio::dispatcher_host_win32_auto dispatcher{group};
+  std::shared_ptr<TerminalDispatcher> loop = terminal_dispatcher();
   cardio::cancellation_source cancellation;
   std::optional<cardio::promise<void>> activity_watch;
   std::optional<cardio::promise<void>> process_watch;
@@ -201,7 +211,7 @@ class Win32TerminalHost final : public TerminalHost {
 
   static boxrig_input_key_route route_key(const boxrig_key_event *event, void *context) {
     auto *host = static_cast<Win32TerminalHost *>(context);
-    return route_terminal_shortcut(*host->parent, *event, host->open_on_release)
+    return route_terminal_shortcut(*host->parent, *event, host->command_on_release)
         ? BOXRIG_INPUT_KEY_ROUTE_APPLICATION : BOXRIG_INPUT_KEY_ROUTE_TERMINAL;
   }
 
@@ -306,13 +316,14 @@ class Win32TerminalHost final : public TerminalHost {
         failed = true;
         break;
       }
+      if (signal && dispatch.transport_bytes_read) signal(TerminalSignal::received);
+      if (signal && dispatch.transport_bytes_written) signal(TerminalSignal::sent);
       boxrig_host_item item{};
       while (boxrig_terminal_host_item_peek(terminal, &item)) {
         if (item.type == BOXRIG_HOST_ITEM_TITLE && item.payload) {
-          auto *window = dynamic_cast<wxFrame *>(wxGetTopLevelParent(parent));
-          if (window) window->SetTitle(wxString::FromUTF8(
+          if (title_changed) title_changed(std::string(
               reinterpret_cast<const char *>(item.payload), item.payload_length));
-        }
+        } else if (item.type == BOXRIG_HOST_ITEM_BELL && signal) signal(TerminalSignal::bell);
         if (boxrig_terminal_host_item_consume(terminal) != BOXRIG_STATUS_OK) {
           report_failure("host item consumption");
           failed = true;
@@ -353,6 +364,7 @@ class Win32TerminalHost final : public TerminalHost {
         if (boxrig_terminal_output_consume(terminal, count) != BOXRIG_STATUS_OK)
           throw std::runtime_error("Cannot consume terminal output");
         co_await remote->write(copy, cancel);
+        if (signal) signal(TerminalSignal::sent);
       }
     } catch (const std::exception &error) {
       if (!stopping) {
@@ -369,6 +381,7 @@ class Win32TerminalHost final : public TerminalHost {
       const auto cancel = cancellation.get_cancellation();
       auto opening = request.open(rows, columns, cancel);
       remote.emplace(std::move(co_await opening));
+      set_connected(true);
       start_modem = [this](TerminalTransferRequest task) {
         if (stopping || transferring || writing) return false;
         modem_cancel = {};
@@ -389,6 +402,7 @@ class Win32TerminalHost final : public TerminalHost {
       while (!stopping) {
         const auto count = co_await remote->read(buffer, cancel);
         if (count == 0) break;
+        if (signal) signal(TerminalSignal::received);
         if (transferring) {
           modem_input = std::span(buffer).first(count);
           modem_data.trigger();
@@ -455,8 +469,8 @@ class Win32TerminalHost final : public TerminalHost {
   bool start_local(const LocalShellConnectionSettings &settings) {
     const auto session_config = boxrig_session_config_default();
     const auto command = local_command_line(settings);
-    // The boxrig spawn API inherits the process environment. This
-    // prototype creates one shell at a time on the UI thread.
+    // The boxrig spawn API inherits the process environment. Spawn each
+    // tab synchronously on the UI thread and restore TERM before returning.
     wxString previous;
     const bool had_term = wxGetEnv("TERM", &previous);
     if (!wxSetEnv("TERM", wxString::FromUTF8(settings.terminal_type)))
@@ -487,7 +501,6 @@ public:
     (void)cancellation.cancel();
     activity_watch.reset();
     process_watch.reset();
-    group.shutdown();
     boxrig_win32_terminal_component_destroy(component);
     boxrig_win32_pty_session_destroy(session);
     boxrig_win32_pty_destroy(pty);
@@ -510,6 +523,7 @@ public:
     std::optional<TerminalTransportRequest> request;
     if (const auto *settings = std::get_if<LocalShellConnectionSettings>(&source)) {
       if (!start_local(*settings)) return false;
+      set_connected(true);
     } else {
       try {
         request = load_win32_transport(std::get<RemoteConnectionProfile>(source),

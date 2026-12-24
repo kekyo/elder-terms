@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "terminal-host.h"
+#include "terminal-dispatcher.h"
 #include "terminal-shortcut.h"
 #include "modem-session.h"
 #include "../terminal-runtime.h"
@@ -14,6 +15,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 #include <wx/frame.h>
 #include <wx/nativewin.h>
 #include <wx/sizer.h>
@@ -21,16 +23,16 @@
 namespace elder_terms {
 
 class GtkTerminalHost final : public TerminalHost {
-  cardio::dispatcher_group_glib group;
-  cardio::dispatcher_host_glib_auto dispatcher{group};
+  std::shared_ptr<TerminalDispatcher> loop = terminal_dispatcher();
   GtkWidget *box = nullptr;
   GtkWidget *attachment = nullptr;
   TerminalRuntime *runtime = nullptr;
   WxTransferWindow *files = nullptr;
   wxWindow *panel = nullptr;
-  bool open_on_release = false;
+  int command_on_release = 0;
   std::shared_ptr<InlinePromptController> prompt;
   std::function<void()> closed;
+  std::function<bool()> open_when_ready;
   bool stopping = false;
   bool serial_session = false;
   std::uint64_t reported_closed_generation = 0;
@@ -83,7 +85,6 @@ public:
   ~GtkTerminalHost() override {
     if (prompt) cancel_inline_prompt(prompt);
     if (runtime) destroy_terminal_runtime(runtime);
-    group.shutdown();
   }
 
   bool start(wxWindow &parent, const TerminalSource &source,
@@ -148,14 +149,14 @@ public:
           boxrig_gtk3_terminal_widget_set_key_router(widget,
               [](const boxrig_key_event *key, void *context) {
                 auto *host = static_cast<GtkTerminalHost *>(context);
-                return route_terminal_shortcut(*host->panel, *key, host->open_on_release)
+                return route_terminal_shortcut(*host->panel, *key, host->command_on_release)
                     ? BOXRIG_INPUT_KEY_ROUTE_APPLICATION : BOXRIG_INPUT_KEY_ROUTE_TERMINAL;
               }, this);
         },
-        .title = [&parent](std::string title) {
-          static_cast<wxFrame *>(wxGetTopLevelParent(&parent))->SetTitle(wxString::FromUTF8(title));
+        .title = [this](std::string title) {
+          if (title_changed) title_changed(title);
         },
-        .bell = {},
+        .bell = [this] { if (signal) signal(TerminalSignal::bell); },
         .transfer_runner = run_modem_session,
     });
     start_modem = [this](TerminalTransferRequest request) {
@@ -164,7 +165,27 @@ public:
     cancel_modem = [this] { terminal_runtime_cancel_transfer(runtime); };
     terminal_runtime_set_changed_callback(runtime, [](void *context) {
       auto *host = static_cast<GtkTerminalHost *>(context);
+      // A shell can draw its complete initial screen before its first
+      // SIGWINCH. Start it with the actual grid, as the GTK launcher does.
+      if (!host->stopping && host->open_when_ready && terminal_runtime_is_settled(host->runtime)) {
+        // Cairo may present the new size before the next runtime pass
+        // commits its pending grid action to the terminal.
+        auto *widget = terminal_runtime_widget(host->runtime);
+        boxrig_ui_layout_result layout{};
+        std::size_t rows = 0, columns = 0;
+        boxrig_terminal_size(boxrig_ui_view_terminal(boxrig_gtk3_terminal_widget_view(widget)),
+                             &rows, &columns);
+        if (boxrig_gtk3_terminal_widget_get_layout(widget, &layout) != BOXRIG_UI_OK ||
+            rows != layout.rows || columns != layout.columns) return;
+        auto open = std::exchange(host->open_when_ready, {});
+        if (!open()) {
+          host->disconnect_reason = "Could not start the terminal connection.";
+          host->stop();
+          return;
+        }
+      }
       const auto state = terminal_runtime_connection_state(host->runtime);
+      host->set_connected(state.phase == TerminalConnectionPhase::connected && state.carrier_connected);
       if (state.phase == TerminalConnectionPhase::closed &&
           state.generation != host->reported_closed_generation) {
         host->reported_closed_generation = state.generation;
@@ -190,6 +211,11 @@ public:
       }
       terminal_runtime_request_input_settings(runtime, remote->text_settings);
       TerminalSessionCallbacks callbacks;
+      callbacks.activity = [this](ActivityIndicatorId id) {
+        if (!signal) return;
+        if (id == ActivityIndicatorId::sd) signal(TerminalSignal::sent);
+        if (id == ActivityIndicatorId::rd) signal(TerminalSignal::received);
+      };
       callbacks.ssh_prompt = [this](const SshUserPrompt &question,
                                     cardio::cancellation cancellation) {
         return ask_ssh(question, cancellation);
@@ -208,19 +234,30 @@ public:
               : make_serial_transport_request(
                     std::get<SerialConnectionSettings>(remote->settings),
                     remote->text_settings.encoding, callbacks);
-      return terminal_runtime_connect_transport(runtime, std::move(request));
+      open_when_ready = [this, request = std::move(request)]() mutable {
+        return terminal_runtime_connect_transport(runtime, std::move(request));
+      };
+      terminal_runtime_refresh(runtime);
+      return true;
     }
     const auto &settings = std::get<LocalShellConnectionSettings>(source);
     terminal_runtime_request_input_settings(runtime, {});
     TerminalLocalCommand command{
         .arguments = settings.argv,
         .terminal_type = settings.terminal_type,
+        .activity = [this](bool outgoing) {
+          if (signal) signal(outgoing ? TerminalSignal::sent : TerminalSignal::received);
+        },
     };
     if (command.arguments.empty()) {
       const auto *shell = std::getenv("SHELL");
       command.arguments.emplace_back(shell && *shell ? shell : "/bin/sh");
     }
-    return terminal_runtime_connect_local(runtime, std::move(command));
+    open_when_ready = [this, command = std::move(command)]() mutable {
+      return terminal_runtime_connect_local(runtime, std::move(command));
+    };
+    terminal_runtime_refresh(runtime);
+    return true;
   }
 
   bool moved() override {

@@ -4,12 +4,16 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "terminal-host.h"
+#include "terminal-caption.h"
 #include "../../../elder-terms/src/wx-local-launcher.h"
 #include "../../../elder-terms/src/connection-catalog.h"
 #include "../../../elder-terms-file-transfer/src/file-transfer/wx-file-profile.h"
 #include "terminal-shortcut.h"
 
 #include <elder-terms/settings/local-session-settings.h>
+#include <algorithm>
+#include <vector>
+#include <wx/tglbtn.h>
 #include <cstdio>
 #include <filesystem>
 #include <optional>
@@ -23,32 +27,44 @@
 #include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
+#include <wx/timer.h>
+#include <wx/utils.h>
 
 namespace elder_terms {
 
 static constexpr int move_terminal = wxID_HIGHEST + 1;
 static constexpr int open_modem = wxID_HIGHEST + 3;
+static constexpr int new_tab = wxID_HIGHEST + 4;
+static constexpr int next_tab = wxID_HIGHEST + 5;
+static constexpr int compact_mode = wxID_HIGHEST + 6;
 static constexpr int open_files = wxID_HIGHEST + 2;
 
 bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event,
-                             bool &open_on_release) {
+                             int &command_on_release) {
   int id = wxID_NONE;
   const auto key = event.base_layout_codepoint ? event.base_layout_codepoint : event.codepoint;
   // The native router captures an application key until its release. If a
-  // separate window takes focus first, the next ordinary 'f' can be lost.
-  if (open_on_release && (key == 'f' || key == 'm') && event.action == BOXRIG_KEY_RELEASE) {
-    open_on_release = false;
-    wxQueueEvent(wxGetTopLevelParent(&parent), new wxCommandEvent(wxEVT_MENU, key == 'f' ? open_files : open_modem));
+  // separate tab or window takes focus first, the next ordinary key can be lost.
+  const auto command = key == 'f' ? open_files : key == 'm' ? open_modem :
+                       key == 't' ? new_tab : event.key == BOXRIG_KEY_TAB ? next_tab : 0;
+  if (command && command_on_release == command) {
+    if (event.action == BOXRIG_KEY_RELEASE) {
+      command_on_release = 0;
+      wxQueueEvent(wxGetTopLevelParent(&parent), new wxCommandEvent(wxEVT_MENU, command));
+    }
+    return true;
+  }
+  if (command && event.action == BOXRIG_KEY_PRESS &&
+      event.modifiers == (command == next_tab ? BOXRIG_MODIFIER_CONTROL :
+                          (BOXRIG_MODIFIER_CONTROL | BOXRIG_MODIFIER_SHIFT))) {
+    command_on_release = command;
     return true;
   }
   if (event.key == BOXRIG_KEY_F6 && !event.modifiers) id = move_terminal;
+  if (event.key == BOXRIG_KEY_F7 && !event.modifiers) id = compact_mode;
   if (event.modifiers == (BOXRIG_MODIFIER_CONTROL | BOXRIG_MODIFIER_SHIFT)) {
     if (key == 'c') id = wxID_COPY;
     if (key == 'v') id = wxID_PASTE;
-    if ((key == 'f' || key == 'm') && event.action == BOXRIG_KEY_PRESS) {
-      open_on_release = true;
-      return true;
-    }
     if (key == 'w') id = wxID_CLOSE;
   }
   if (id == wxID_NONE) return false;
@@ -61,13 +77,46 @@ bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event,
 
 class TerminalApp final : public wxApp {
   wxFrame *launcher = nullptr;
-  wxFrame *frame = nullptr;
-  wxPanel *panel = nullptr;
-  std::unique_ptr<TerminalHost> terminal;
-  std::optional<RemoteConnectionProfile> remote;
-  bool stopping = false;
+  struct Group;
+  struct Tab {
+    std::weak_ptr<Group> group;
+    TerminalSource source;
+    std::unique_ptr<TerminalHost> terminal;
+    wxPanel *panel = nullptr;
+    wxToggleButton *button = nullptr;
+    wxButton *retry = nullptr;
+    wxString title = "elder-terms";
+    bool stopping = false;
+    bool sent = false;
+    bool received = false;
+    bool bell = false;
+    wxEvtHandler notifications;
+    wxTimer pulse{&notifications};
+  };
+  using TabPtr = std::shared_ptr<Tab>;
+  struct Group {
+    wxFrame *frame = nullptr;
+    TerminalCaption caption;
+    wxPanel *strip = nullptr;
+    wxPanel *status = nullptr;
+    wxPanel *connection = nullptr;
+    wxPanel *sent = nullptr;
+    wxPanel *received = nullptr;
+    wxPanel *bell = nullptr;
+    std::vector<TabPtr> tabs;
+    TabPtr selected;
+    std::weak_ptr<Group> origin;
+    std::size_t original_index = 0;
+    bool closing = false;
+    bool retired = false;
+    bool compact = false;
+  };
+  using GroupPtr = std::shared_ptr<Group>;
+  std::vector<GroupPtr> groups;
 
-  void modem_transfer() {
+  void modem_transfer(const TabPtr &tab) {
+    auto &terminal = tab->terminal;
+    auto &stopping = tab->stopping;
     if (!terminal || !terminal->start_modem) return;
     // The transport can disconnect while the nested event loop is active.
     // Its frame must not destroy this stack-owned dialog on disconnect.
@@ -151,170 +200,382 @@ class TerminalApp final : public wxApp {
     if (!stopping && terminal) terminal->focus();
   }
 
-  wxFrame *create_frame() {
-    auto *window = new wxFrame(nullptr, wxID_ANY, "elder-terms");
-    window->SetSizer(new wxBoxSizer(wxVERTICAL));
-    auto *menu = new wxMenu();
-    menu->Append(move_terminal, _("Move to new window\tF6"));
-    menu->Append(wxID_COPY, _("Copy\tCtrl+Shift+C"));
-    menu->Append(wxID_PASTE, _("Paste\tCtrl+Shift+V"));
-    menu->Append(open_modem, _("Modem transfer...\tCtrl+Shift+M"));
-    window->Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent &event) {
-      event.Enable(!stopping && terminal && terminal->start_modem);
-    }, open_modem);
-    if (remote) {
-      menu->Append(open_files, _("Open SFTP\tCtrl+Shift+F"));
-      window->Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent &event) {
-        event.Enable(!stopping && terminal && terminal->show_files);
-      }, open_files);
+  static bool is_remote(const Tab &tab) {
+    return std::holds_alternative<RemoteConnectionProfile>(tab.source);
+  }
+
+  static void show_activity(const TabPtr &tab) {
+    const auto group = tab->group.lock();
+    if (!group || group->retired) return;
+    const auto title = tab->bell ? "[BEL] " + tab->title : tab->title;
+    if (tab->button) {
+      if (tab->button->GetLabelText() != title.Left(24))
+        tab->button->SetLabelText(title.Left(24));
     }
-    if (remote) menu->Append(wxID_REFRESH, _("Reconnect\tCtrl+Shift+R"))->Enable(false);
-    menu->Append(wxID_CLOSE, _("Close\tCtrl+Shift+W"));
-    auto *bar = new wxMenuBar();
-    bar->Append(menu, _("Terminal"));
-    window->SetMenuBar(bar);
-    window->Bind(wxEVT_MENU, [this, window](wxCommandEvent &event) {
-      if (stopping || frame != window) return;
-      if (!terminal) {
-        if (event.GetId() == wxID_REFRESH && remote) retry();
-        else if (event.GetId() == wxID_CLOSE) frame->Close();
-        return;
-      }
-      switch (event.GetId()) {
-        case move_terminal: move(); break;
-        case open_modem: modem_transfer(); break;
-        case open_files:
-          if (terminal->show_files) terminal->show_files();
-          break;
-        case wxID_COPY: terminal->copy(); break;
-        case wxID_PASTE: terminal->paste(); break;
-        case wxID_CLOSE: frame->Close(); break;
-        default: event.Skip(); break;
+    if (group->selected != tab) return;
+    if (group->frame->GetTitle() != title) group->frame->SetTitle(title);
+    const auto light = [](wxPanel *led, bool on, const wxColour &colour) {
+      if (led->SetBackgroundColour(on ? colour : wxColour(122, 127, 131))) led->Refresh();
+    };
+    const wxColour active(40, 168, 87);
+    light(group->connection, tab->terminal && tab->terminal->connected, active);
+    light(group->sent, tab->sent, active);
+    light(group->received, tab->received, active);
+    light(group->bell, tab->bell, wxColour(236, 143, 34));
+  }
+
+  static void update_title(const TabPtr &tab, wxString title) {
+    tab->title = std::move(title);
+    if (tab->button) tab->button->SetToolTip(tab->title);
+    show_activity(tab);
+  }
+
+  static void notify(const TabPtr &tab, TerminalSignal signal) {
+    if (tab->stopping) return;
+    if (signal == TerminalSignal::bell) {
+      if (tab->bell) return;
+      tab->bell = true;
+      wxBell();
+      tab->pulse.StartOnce(450);
+    } else if (signal != TerminalSignal::connection) {
+      auto &led = signal == TerminalSignal::sent ? tab->sent : tab->received;
+      if (led) return;
+      led = true;
+      if (!tab->pulse.IsRunning()) tab->pulse.StartOnce(160);
+    }
+    if (auto group = tab->group.lock(); group && !group->retired && group->selected == tab) {
+      if (signal == TerminalSignal::received && group->caption.receive) group->caption.receive();
+      if (signal == TerminalSignal::bell && group->caption.bell) group->caption.bell();
+    }
+    show_activity(tab);
+  }
+
+  static void set_compact(const GroupPtr &group, bool compact) {
+    group->compact = compact;
+    group->status->Show(!compact);
+    if (group->caption.compact) group->caption.compact(compact);
+    group->frame->GetMenuBar()->Check(compact_mode, compact);
+    group->frame->Layout();
+  }
+
+  void select(const GroupPtr &group, const TabPtr &tab) {
+    if (group->retired || group->closing || tab->group.lock() != group) return;
+    group->selected = tab;
+    group->strip->Show(group->tabs.size() > 1);
+    for (const auto &item : group->tabs) {
+      item->button->SetValue(item == tab);
+      item->panel->Show(item == tab);
+    }
+    auto *window = group->frame;
+    show_activity(tab);
+    auto *menu = window->GetMenuBar();
+    const bool live = tab->terminal && !tab->stopping;
+    for (int id : {move_terminal, int(wxID_COPY), int(wxID_PASTE)}) menu->Enable(id, live);
+    menu->Enable(next_tab, group->tabs.size() > 1);
+    menu->SetLabel(move_terminal, group->tabs.size() == 1 && !group->origin.expired() ?
+        _("Return to previous window\tF6") : _("Move to new window\tF6"));
+    if (is_remote(*tab)) menu->Enable(wxID_REFRESH, !tab->terminal && !tab->stopping);
+    window->Layout();
+    if (!window->IsShown()) window->Show();
+    if (live) tab->terminal->focus();
+    else if (tab->retry) tab->retry->SetFocus();
+  }
+
+  void attach(const GroupPtr &group, const TabPtr &tab, std::size_t position) {
+    position = std::min(position, group->tabs.size());
+    group->tabs.insert(group->tabs.begin() + position, tab);
+    tab->group = group;
+    auto *button = new wxToggleButton(group->strip, wxID_ANY, "");
+    button->SetLabelText(tab->title.Left(24));
+    button->SetToolTip(tab->title);
+    button->Bind(wxEVT_TOGGLEBUTTON, [this, weak = std::weak_ptr<Tab>(tab)](wxCommandEvent &) {
+      if (auto item = weak.lock()) {
+        if (auto target = item->group.lock()) select(target, item);
       }
     });
-    window->Bind(wxEVT_CLOSE_WINDOW, [this, window](wxCloseEvent &) {
-      if (stopping || frame != window) return;
-      stopping = true;
-      if (terminal) terminal->stop();
-      else close_frame();
-    });
-    return window;
+    tab->button = button;
+    group->strip->GetSizer()->Insert(position, button, 1, wxEXPAND);
+    group->frame->GetSizer()->Insert(1, tab->panel, 1, wxEXPAND);
+  }
+
+  void detach(const GroupPtr &group, const TabPtr &tab) {
+    group->frame->GetSizer()->Detach(tab->panel);
+    group->strip->GetSizer()->Detach(tab->button);
+    tab->button->Destroy();
+    tab->button = nullptr;
+    tab->group.reset();
+    std::erase(group->tabs, tab);
+    if (group->selected == tab) group->selected.reset();
+    if (!group->tabs.empty()) select(group, group->selected ? group->selected : group->tabs.front());
   }
 
   void restore_launcher() {
-    if (launcher) {
+    if (launcher && groups.empty()) {
       SetTopWindow(launcher);
       launcher->Show();
       launcher->Raise();
     }
   }
 
-  void close_frame() {
-    frame->Destroy();
-    frame = nullptr;
-    panel = nullptr;
-    restore_launcher();
+  void retire_empty_group(const GroupPtr &group) {
+    if (!group->tabs.empty() || group->retired) return;
+    group->retired = true;
+    std::erase(groups, group);
+    group->frame->Destroy();
+    if (!groups.empty()) SetTopWindow(groups.back()->frame);
+    else restore_launcher();
   }
 
-  void disconnected(const std::string &reason) {
-    frame->SetTitle(_("Disconnected") + " - elder-terms");
-    auto *menu = frame->GetMenuBar();
-    for (int id : {move_terminal, int(wxID_COPY), int(wxID_PASTE)}) menu->Enable(id, false);
-    menu->Enable(wxID_REFRESH, true);
-    frame->GetSizer()->Clear(true);
-    panel = new wxPanel(frame);
+  void remove_tab(const TabPtr &tab) {
+    auto group = tab->group.lock();
+    if (!group) return;
+    tab->panel->Hide();
+    detach(group, tab);
+    tab->panel->Destroy();
+    retire_empty_group(group);
+  }
+
+  void close_tab(const TabPtr &tab) {
+    if (tab->stopping) return;
+    tab->stopping = true;
+    if (tab->terminal) tab->terminal->stop();
+    else remove_tab(tab);
+  }
+
+  void disconnected(const TabPtr &tab, const std::string &reason) {
+    auto group = tab->group.lock();
+    if (!group) return;
+    tab->stopping = false;
+    update_title(tab, _("Disconnected") + " - elder-terms");
+    auto *panel = tab->panel;
+    if (panel->GetSizer()) panel->GetSizer()->Clear(true);
     auto *content = new wxBoxSizer(wxVERTICAL);
     const auto gap = panel->FromDIP(12);
     auto *message = new wxStaticText(panel, wxID_ANY, reason.empty() ?
         _("The remote connection has closed.") : wxString::FromUTF8(reason));
-    message->Wrap(frame->GetClientSize().x - 2 * gap);
+    message->Wrap(group->frame->GetClientSize().x - 2 * gap);
     content->Add(message, 0, wxALL, gap);
     auto *button = new wxButton(panel, wxID_REFRESH, _("Reconnect"));
-    button->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { retry(); });
+    tab->retry = button;
+    button->Bind(wxEVT_BUTTON, [this, weak = std::weak_ptr<Tab>(tab)](wxCommandEvent &) {
+      if (auto item = weak.lock()) retry(item);
+    });
     content->Add(button, 0, wxLEFT | wxRIGHT, gap);
     panel->SetSizer(content);
-    frame->GetSizer()->Add(panel, 1, wxEXPAND);
-    frame->Layout();
-    button->SetFocus();
-    stopping = false;
+    if (group->selected == tab) select(group, tab);
   }
 
-  void retry() {
-    if (terminal || stopping || !remote) return;
-    auto *previous = frame;
-    const auto source = *remote;
-    if (open_terminal(source)) previous->Destroy();
-    else {
-      frame = previous;
-      disconnected("Cannot reopen the connection. Check the saved settings.");
-    }
+  bool connect(const TabPtr &tab) {
+    auto weak = std::weak_ptr<Tab>(tab);
+    tab->terminal = create_terminal_host(*tab->panel, tab->source, [this, weak] {
+      // The final I/O completion can still be using the host on its stack.
+      CallAfter([this, weak] {
+        const auto tab = weak.lock();
+        if (!tab || !tab->terminal) return;
+        const auto reason = tab->terminal->disconnect_reason;
+        tab->terminal.reset();
+        if (is_remote(*tab) && !tab->stopping) disconnected(tab, reason);
+        else remove_tab(tab);
+      });
+    });
+    if (!tab->terminal) return false;
+    tab->terminal->signal = [weak](TerminalSignal signal) {
+      if (auto item = weak.lock()) notify(item, signal);
+    };
+    tab->terminal->title_changed = [weak](const std::string &title) {
+      if (auto item = weak.lock()) update_title(item, wxString::FromUTF8(title));
+    };
+    return true;
   }
 
-  void move() {
-    auto *next = create_frame();
-    next->SetTitle(frame->GetTitle());
-    next->SetClientSize(next->FromDIP(frame->ToDIP(frame->GetClientSize())));
-    // Keep the previous parent alive until the native move has succeeded.
-    if (!panel->Reparent(next)) {
-      next->Destroy();
-      terminal->focus();
+  void retry(const TabPtr &tab) {
+    if (tab->terminal || tab->stopping || !tab->retry) return;
+    auto group = tab->group.lock();
+    if (!group) return;
+    auto *previous = tab->panel;
+    tab->panel = new wxPanel(group->frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0);
+    if (!connect(tab)) {
+      tab->panel->Destroy();
+      tab->panel = previous;
+      disconnected(tab, "Cannot reopen the connection. Check the saved settings.");
       return;
     }
-    if (!terminal->moved()) {
-      if (panel->Reparent(frame)) {
-        if (!terminal->moved())
-          std::fputs("Cannot restore terminal layout\n", stderr);
-        next->Destroy();
-        frame->Layout();
-        terminal->focus();
+    tab->retry = nullptr;
+    group->frame->GetSizer()->Replace(previous, tab->panel);
+    previous->Destroy();
+    update_title(tab, "elder-terms");
+    select(group, tab);
+  }
+
+  void command(const GroupPtr &group, wxCommandEvent &event) {
+    if (group->closing || group->retired) return;
+    const auto tab = group->selected;
+    if (!tab) return;
+    const auto id = event.GetId();
+    if (id == compact_mode) { set_compact(group, !group->compact); return; }
+    if (id == next_tab) {
+      const auto position = std::find(group->tabs.begin(), group->tabs.end(), tab);
+      const auto next = std::next(position);
+      select(group, next == group->tabs.end() ? group->tabs.front() : *next);
+      return;
+    }
+    if (tab->stopping) return;
+    if (id == new_tab) { add_tab(group, tab->source); return; }
+    if (id == wxID_CLOSE) { close_tab(tab); return; }
+    if (id == wxID_REFRESH && is_remote(*tab)) { retry(tab); return; }
+    if (!tab->terminal) return;
+    switch (id) {
+      case move_terminal: move(group, tab); break;
+      case open_modem: modem_transfer(tab); break;
+      case open_files:
+        if (tab->terminal->show_files) tab->terminal->show_files();
+        break;
+      case wxID_COPY: tab->terminal->copy(); break;
+      case wxID_PASTE: tab->terminal->paste(); break;
+      default: event.Skip(); break;
+    }
+  }
+
+  static void create_status(const GroupPtr &group) {
+    auto *bar = new wxPanel(group->frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0);
+    group->status = bar;
+    auto *row = new wxBoxSizer(wxHORIZONTAL);
+    bar->SetSizer(row);
+    const auto gap = bar->FromDIP(5);
+    const auto indicator = [&](const wxString &name) {
+      auto *led = new wxPanel(bar, wxID_ANY, wxDefaultPosition, bar->FromDIP(wxSize(10, 10)), 0);
+      row->Add(led, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 2 * gap);
+      row->Add(new wxStaticText(bar, wxID_ANY, name), 0, wxALIGN_CENTER_VERTICAL | wxALL, gap);
+      return led;
+    };
+    group->connection = indicator(_("Connection"));
+    group->sent = indicator(_("Send"));
+    group->received = indicator(_("Receive"));
+    group->bell = indicator(_("Bell"));
+    row->AddStretchSpacer();
+    row->Add(new wxStaticText(bar, wxID_ANY, _("F7  Compact mode")), 0, wxALIGN_CENTER_VERTICAL | wxALL, gap);
+    group->frame->GetSizer()->Add(bar, 0, wxEXPAND);
+  }
+
+  GroupPtr create_frame(bool remote) {
+    auto group = std::make_shared<Group>();
+    auto *window = new wxFrame(nullptr, wxID_ANY, wxString());
+    group->frame = window;
+    group->caption = create_terminal_caption(*window);
+    window->SetSizer(new wxBoxSizer(wxVERTICAL));
+    group->strip = new wxPanel(window);
+    group->strip->SetSizer(new wxBoxSizer(wxHORIZONTAL));
+    group->strip->Hide();
+    window->GetSizer()->Add(group->strip, 0, wxEXPAND);
+    create_status(group);
+    auto *menu = new wxMenu();
+    menu->Append(new_tab, _("New tab with this connection\tCtrl+Shift+T"));
+    // GTK does not accept Tab as a menu accelerator. The focused terminal
+    // routes it directly through route_terminal_shortcut on both desktops.
+    menu->Append(next_tab, _("Next tab (Ctrl+Tab)"));
+    menu->Append(move_terminal, _("Move to new window\tF6"));
+    menu->AppendCheckItem(compact_mode, _("Compact mode\tF7"));
+    menu->Append(wxID_COPY, _("Copy\tCtrl+Shift+C"));
+    menu->Append(wxID_PASTE, _("Paste\tCtrl+Shift+V"));
+    menu->Append(open_modem, _("Modem transfer...\tCtrl+Shift+M"));
+    window->Bind(wxEVT_UPDATE_UI, [group](wxUpdateUIEvent &event) {
+      auto tab = group->selected;
+      event.Enable(tab && !tab->stopping && tab->terminal && tab->terminal->start_modem);
+    }, open_modem);
+    if (remote) {
+      menu->Append(open_files, _("Open SFTP\tCtrl+Shift+F"));
+      window->Bind(wxEVT_UPDATE_UI, [group](wxUpdateUIEvent &event) {
+        auto tab = group->selected;
+        event.Enable(tab && !tab->stopping && tab->terminal && tab->terminal->show_files);
+      }, open_files);
+      menu->Append(wxID_REFRESH, _("Reconnect\tCtrl+Shift+R"))->Enable(false);
+    }
+    menu->Append(wxID_CLOSE, _("Close tab\tCtrl+Shift+W"));
+    auto *bar = new wxMenuBar();
+    bar->Append(menu, _("Terminal"));
+    window->SetMenuBar(bar);
+    window->Bind(wxEVT_MENU, [this, group](wxCommandEvent &event) { command(group, event); });
+    window->Bind(wxEVT_CLOSE_WINDOW, [this, group](wxCloseEvent &) {
+      if (group->closing || group->retired) return;
+      group->closing = true;
+      const auto tabs = group->tabs;
+      for (const auto &tab : tabs) close_tab(tab);
+      retire_empty_group(group);
+    });
+    groups.push_back(group);
+    return group;
+  }
+
+  void move(const GroupPtr &group, const TabPtr &tab) {
+    auto destination = group->tabs.size() == 1 ? group->origin.lock() : GroupPtr{};
+    if (!destination || destination->retired || destination->closing) {
+      destination = create_frame(is_remote(*tab));
+      if (group->tabs.size() > 1) {
+        destination->origin = group;
+        destination->original_index = std::find(group->tabs.begin(), group->tabs.end(), tab) - group->tabs.begin();
+      }
+      auto *next = destination->frame;
+      if (group->compact) set_compact(destination, true);
+      next->SetClientSize(next->FromDIP(group->frame->ToDIP(group->frame->GetClientSize())));
+    }
+    auto *panel = tab->panel;
+    // Keep the previous parent alive until the native move has succeeded.
+    if (!panel->Reparent(destination->frame)) {
+      retire_empty_group(destination);
+      tab->terminal->focus();
+      return;
+    }
+    if (!tab->terminal->moved()) {
+      if (panel->Reparent(group->frame)) {
+        if (!tab->terminal->moved()) std::fputs("Cannot restore terminal layout\n", stderr);
+        retire_empty_group(destination);
+        group->frame->Layout();
+        tab->terminal->focus();
         return;
       }
-      // The panel still belongs to next. Destroying it would also destroy
-      // the live native control. Keep that window and allow a further move.
+      // The panel still belongs to the destination. Destroying it would also
+      // destroy the live native control. Keep it and allow a further move.
       std::fputs("Cannot return terminal to its previous window\n", stderr);
     }
-    auto *old = frame;
-    old->GetSizer()->Detach(panel);
-    frame = next;
-    SetTopWindow(frame);
-    frame->GetSizer()->Add(panel, 1, wxEXPAND);
-    frame->Show();
-    terminal->focus();
-    old->Destroy();
+    detach(group, tab);
+    attach(destination, tab, group->original_index);
+    retire_empty_group(group);
+    SetTopWindow(destination->frame);
+    select(destination, tab);
+    destination->frame->Raise();
+  }
+
+  bool add_tab(const GroupPtr &group, const TerminalSource &source) {
+    auto tab = std::make_shared<Tab>();
+    tab->source = source;
+    tab->notifications.Bind(wxEVT_TIMER, [weak = std::weak_ptr<Tab>(tab)](wxTimerEvent &) {
+      if (auto item = weak.lock()) {
+        item->sent = item->received = item->bell = false;
+        show_activity(item);
+      }
+    });
+    // Native terminal controls own Tab and Return, including IME commits.
+    tab->panel = new wxPanel(group->frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0);
+    attach(group, tab, group->tabs.size());
+    if (!connect(tab)) {
+      remove_tab(tab);
+      return false;
+    }
+    select(group, tab);
+    return true;
   }
 
   bool open_terminal(const TerminalSource &source) {
-    stopping = false;
-    if (const auto *profile = std::get_if<RemoteConnectionProfile>(&source)) {
+    const auto *profile = std::get_if<RemoteConnectionProfile>(&source);
+    if (profile) {
       const auto defaults = profile->global_path.empty()
           ? default_connection_directory().parent_path() / "global.ini" : profile->global_path;
       if (open_wx_file_profile(profile->path, defaults, [this] { restore_launcher(); })) return true;
-      remote = *profile;
-    } else remote.reset();
-    frame = create_frame();
-    // Native terminal controls own Tab and Return, including IME commits.
-    panel = new wxPanel(frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0);
-    frame->GetSizer()->Add(panel, 1, wxEXPAND);
-    frame->SetClientSize(frame->FromDIP(wxSize(800, 500)));
-    terminal = create_terminal_host(*panel, source, [this] {
-      const bool offer_retry = remote.has_value() && !stopping;
-      stopping = true;
-      // The final I/O completion can still be using the host on its stack.
-      CallAfter([this, offer_retry] {
-        const auto reason = terminal->disconnect_reason;
-        terminal.reset();
-        if (offer_retry) disconnected(reason);
-        else close_frame();
-      });
-    });
-    if (!terminal) {
-      frame->Destroy();
-      return false;
     }
-    SetTopWindow(frame);
-    frame->Show();
-    terminal->focus();
-    return true;
+    auto group = create_frame(profile != nullptr);
+    group->frame->SetClientSize(group->frame->FromDIP(wxSize(800, 500)));
+    SetTopWindow(group->frame);
+    return add_tab(group, source);
   }
 
   static std::filesystem::path path_argument(const wxString &argument) {

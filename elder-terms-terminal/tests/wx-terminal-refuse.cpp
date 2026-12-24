@@ -4,11 +4,15 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "../src/wx/terminal-host.h"
+#include "../../elder-terms-file-transfer/src/file-transfer/wx-file-profile.h"
 
 #include <wx/frame.h>
 #include <wx/textctrl.h>
 
 namespace elder_terms {
+// This driver supplies a terminal host only. It has no standalone file service.
+bool open_wx_file_profile(const std::filesystem::path &, const std::filesystem::path &,
+                          std::function<void()>) { return false; }
 
 // The native control rejects the new frame after wx has changed the parent.
 class RefusingHost final : public TerminalHost {
