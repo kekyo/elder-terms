@@ -16,6 +16,7 @@
 #include <wx/choice.h>
 #include <wx/frame.h>
 #include <wx/listbox.h>
+#include <wx/menu.h>
 #include <wx/notebook.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
@@ -80,6 +81,16 @@ public:
     launcher->SetClientSize(760, 440);
     auto *notebook = find_notebook(launcher);
     if (!notebook) std::exit(1);
+    const auto select_page = [&](const wxString &label) {
+      const auto id = launcher->GetMenuBar()->FindMenuItem("Connections", label);
+      if (id == wxNOT_FOUND) return false;
+      wxCommandEvent event(wxEVT_MENU, id);
+      launcher->GetEventHandler()->ProcessEvent(event);
+      return notebook->GetPageText(notebook->GetSelection()) == label;
+    };
+    const bool navigation = select_page("Macros") && select_page("Links") &&
+        launcher->GetMenuBar()->FindMenuItem("Connections", "Application settings") == wxID_PREFERENCES;
+    if (!navigation) std::fputs("Cannot navigate to the shared editors from Connections\n", stderr);
     notebook->SetSelection(0);
     launcher->Layout();
     wxYield();
@@ -167,7 +178,7 @@ public:
     if (!rules_loaded || !rule_saved)
       std::fputs("Macro or hyperlink rule edit failed\n", stderr);
     if (!global_saved) std::fputs("Application settings edit failed\n", stderr);
-    std::exit(aligned && common_pages && connection_pages && inherited &&
+    std::exit(navigation && aligned && common_pages && connection_pages && inherited &&
               persisted && reset_to_global && rules_loaded && rule_saved &&
               global_saved ? 0 : 1);
   }

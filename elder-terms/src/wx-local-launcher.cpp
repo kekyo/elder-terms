@@ -871,6 +871,19 @@ public:
       }
     }, kind_id);
     menu->AppendSeparator();
+    // Make both rule editors reachable even when their tabs are scrolled out
+    // of view on a narrow desktop.
+    const auto add_page_action = [this, menu](wxWindow *page, const wxString &label) {
+      const auto id = menu->Append(wxID_ANY, label)->GetId();
+      Bind(wxEVT_MENU, [this, page](wxCommandEvent &) {
+        const auto index = pages->FindPage(page);
+        if (pages->IsEnabled() && index != wxNOT_FOUND) pages->SetSelection(index);
+      }, id);
+    };
+    add_page_action(macros, _("Macros\tCtrl+5"));
+    add_page_action(links, _("Links\tCtrl+6"));
+    menu->Append(wxID_PREFERENCES, _("Application settings"));
+    menu->AppendSeparator();
     menu->Append(wxID_EXIT, _("Quit\tCtrl+Q"));
     auto *bar = new wxMenuBar();
     bar->Append(menu, _("Connections"));
