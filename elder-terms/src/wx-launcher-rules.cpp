@@ -194,7 +194,8 @@ WxLauncherRules::WxLauncherRules(wxWindow *parent, bool macros,
     impl->source->Append(_("Terminal text"));
     row(_("Recognition source"), impl->source);
   }
-  impl->value = new wxTextCtrl(this, wxID_ANY);
+  impl->value = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+                               macros ? wxTE_MULTILINE : 0);
   row(macros ? _("Text or command") : _("Command"), impl->value);
   impl->arguments = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition,
                                     FromDIP(wxSize(-1, 70)), wxTE_MULTILINE);
@@ -217,8 +218,8 @@ WxLauncherRules::WxLauncherRules(wxWindow *parent, bool macros,
     impl->selected = impl->list->GetSelection();
     impl->show_selected();
   });
-  for (auto *field : {impl->id, impl->regex, impl->value, impl->arguments})
-    field->Bind(wxEVT_TEXT, [this](wxCommandEvent &) { impl->mark_changed(); });
+  for (auto *field : {impl->id, impl->regex, impl->value, impl->arguments, impl->path})
+    if (field) field->Bind(wxEVT_TEXT, [this](wxCommandEvent &) { impl->mark_changed(); });
   for (auto *field : {impl->action, impl->source, impl->validation})
     if (field) field->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) { impl->mark_changed(); });
   for (auto *field : {impl->enabled, impl->whole})
@@ -277,7 +278,8 @@ void WxLauncherRules::load(const SettingsStore &store) {
   } else {
     for (const auto &rule : impl->link_rules) impl->list->Append(wxString::FromUTF8(rule.id));
   }
-  impl->selected = wxNOT_FOUND;
+  impl->selected = impl->list->IsEmpty() ? wxNOT_FOUND : 0;
+  if (impl->selected != wxNOT_FOUND) impl->list->SetSelection(impl->selected);
   impl->show_selected();
   impl->loading = false;
 }

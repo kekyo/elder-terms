@@ -91,6 +91,14 @@ public:
     const bool navigation = select_page("Macros") && select_page("Links") &&
         launcher->GetMenuBar()->FindMenuItem("Connections", "Application settings") == wxID_PREFERENCES;
     if (!navigation) std::fputs("Cannot navigate to the shared editors from Connections\n", stderr);
+    wxYield();
+    auto *link_id = dynamic_cast<wxTextCtrl *>(find_named(notebook, "hyperlink-rule-id"));
+    auto *links = find_named(notebook, "hyperlink-rule-list");
+    auto *fonts = dynamic_cast<wxTextCtrl *>(find_named(notebook, "setting-terminal-font_families"));
+    const bool usable_editors = links && link_id && link_id->GetValue() == "example" &&
+        links->GetSize().x >= notebook->GetClientSize().x - launcher->FromDIP(60) &&
+        fonts && fonts->IsMultiLine();
+    if (!usable_editors) std::fputs("Link rule should use the full page and multi-value fields need multiple lines\n", stderr);
     notebook->SetSelection(0);
     launcher->Layout();
     wxYield();
@@ -178,7 +186,7 @@ public:
     if (!rules_loaded || !rule_saved)
       std::fputs("Macro or hyperlink rule edit failed\n", stderr);
     if (!global_saved) std::fputs("Application settings edit failed\n", stderr);
-    std::exit(navigation && aligned && common_pages && connection_pages && inherited &&
+    std::exit(navigation && usable_editors && aligned && common_pages && connection_pages && inherited &&
               persisted && reset_to_global && rules_loaded && rule_saved &&
               global_saved ? 0 : 1);
   }

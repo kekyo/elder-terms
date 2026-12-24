@@ -152,7 +152,9 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
     form->Add(new wxStaticText(page, wxID_ANY, wxString::FromUTF8(label)),
               0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
     auto *line = new wxBoxSizer(wxHORIZONTAL);
-    auto *text = new wxTextCtrl(page, wxID_ANY);
+    const bool multiple = std::holds_alternative<std::vector<std::string>>(entry.value);
+    auto *text = new wxTextCtrl(page, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+                                multiple ? wxTE_MULTILINE : 0);
     text->SetName(wxString::FromUTF8("global-" + key.section + "-" + key.name));
     text->ChangeValue(wxString::FromUTF8(entry.invalid_raw_value
         ? *entry.invalid_raw_value : field_text(entry.value)));

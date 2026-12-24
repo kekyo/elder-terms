@@ -342,10 +342,11 @@ class LocalLauncher final : public wxFrame {
     sizer->Add(new wxStaticText(&page, wxID_ANY, label), 0,
                wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
     auto *line = new wxBoxSizer(wxHORIZONTAL);
-    const bool multiple = field.key.section == "nfs" &&
+    const bool multiple = (field.key.section == "terminal" && field.key.name == "font_families") ||
+        (field.key.section == "nfs" &&
         (field.key.name == "known_exports" ||
          field.key.name == "known_namespace_paths" ||
-         field.key.name == "supplementary_gids");
+         field.key.name == "supplementary_gids"));
     field.text = new wxTextCtrl(&page, wxID_ANY, wxEmptyString,
                                 wxDefaultPosition, wxDefaultSize,
                                 multiple ? wxTE_MULTILINE : 0);
@@ -672,7 +673,7 @@ public:
     local->SetSizer(local_form);
     for (auto *page : {ssh, telnet, serial, ftp, http, webdav, smb, nfs,
                        sftp, proxy, terminal_settings, appearance, transfer,
-                       logging, macros, links}) {
+                       logging, links}) {
       auto *page_form = new wxFlexGridSizer(2, gap, gap);
       page_form->AddGrowableCol(1);
       page->SetSizer(page_form);
@@ -794,12 +795,17 @@ public:
       add_shared(*proxy, definition.key);
     for (const auto &definition : sftp_connection_setting_definitions())
       add_shared(*sftp, definition.key);
+    macros->SetSizer(new wxBoxSizer(wxVERTICAL));
+    macros->SetScrollRate(0, FromDIP(12));
     macro_editor = new WxLauncherRules(macros, true, [this] { changed(); });
-    macros->GetSizer()->AddSpacer(1);
-    macros->GetSizer()->Add(macro_editor, 1, wxEXPAND | wxRIGHT, gap);
+    macros->GetSizer()->Add(macro_editor, 1, wxEXPAND | wxLEFT | wxRIGHT, gap);
+    // Link decorations use the label/value grid. The rule list and its
+    // own fields need the whole page width, including the label column.
+    auto *decorations = links->GetSizer();
+    links->SetSizer(new wxBoxSizer(wxVERTICAL), false);
+    links->GetSizer()->Add(decorations, 0, wxEXPAND | wxBOTTOM, gap);
     link_editor = new WxLauncherRules(links, false, [this] { changed(); });
-    links->GetSizer()->AddSpacer(1);
-    links->GetSizer()->Add(link_editor, 1, wxEXPAND | wxRIGHT, gap);
+    links->GetSizer()->Add(link_editor, 1, wxEXPAND | wxLEFT | wxRIGHT, gap);
     general->FitInside();
     ssh->FitInside();
     telnet->FitInside();
