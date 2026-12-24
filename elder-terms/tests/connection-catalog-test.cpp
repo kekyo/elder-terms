@@ -141,9 +141,32 @@ static void test_new_profile_omits_inherited_values() {
   std::filesystem::remove_all(directory);
 }
 
+static void test_clear_local_override_restores_inheritance() {
+  const auto directory = temporary_directory();
+  const auto original = directory / "Local.ini";
+  write_file(original, "[general]\ntype=local\n[local]\nterminal_type=vt100\n"
+                       "custom_local=keep\n");
+  auto store = elder_terms::create_settings_store(
+      elder_terms::local_shell_connection_setting_definitions());
+  const auto key = elder_terms::local_terminal_type_setting_key();
+  expect(elder_terms::set_explicit_setting_value(&store, key,
+                                                std::string("vt100")) &&
+             elder_terms::clear_explicit_setting_value(&store, key),
+         "local override should be clearable");
+  const auto saved = elder_terms::save_local_connection_profile(
+      directory, original, "Local", store);
+  expect(saved.saved, "cleared local override should save");
+  const auto contents = read_file(original);
+  expect(contents.find("terminal_type=") == std::string::npos &&
+             contents.find("custom_local=keep") != std::string::npos,
+         "cleared override should inherit while other local keys remain");
+  std::filesystem::remove_all(directory);
+}
+
 int main() {
   test_save_local_preserves_unedited_values();
   test_rejects_collision_traversal_and_nonlocal();
   test_saves_new_local_and_unicode_path();
   test_new_profile_omits_inherited_values();
+  test_clear_local_override_restores_inheritance();
 }
