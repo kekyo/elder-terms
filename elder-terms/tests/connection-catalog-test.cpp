@@ -5,6 +5,8 @@
 
 #include "connection-catalog.h"
 #include <elder-terms/settings/ftp-settings.h>
+#include <elder-terms/settings/http-settings.h>
+#include <elder-terms/settings/webdav-settings.h>
 
 #include <elder-terms/settings/local-session-settings.h>
 #include <elder-terms/settings/ssh-settings.h>
@@ -242,6 +244,52 @@ static void test_ftp_profile_preserves_existing_values() {
   std::filesystem::remove_all(directory);
 }
 
+static void test_http_and_webdav_profiles_preserve_existing_values() {
+  const auto directory = temporary_directory();
+  for (const auto &kind : {std::string("http"), std::string("webdav")}) {
+    const auto original = directory / (kind + ".ini");
+    write_file(original, "# Keep web settings\n[general]\ntype=" + kind +
+                         "\n[" + kind + "]\ncustom=keep\n"
+                         "[terminal]\nscrollback_lines=1234\n");
+    auto store = elder_terms::create_settings_store(
+        kind == "http" ? elder_terms::http_connection_setting_definitions()
+                       : elder_terms::webdav_connection_setting_definitions());
+    const auto key = kind == "http" ? elder_terms::http_setting_key("base_url")
+                                     : elder_terms::webdav_setting_key("address");
+    const auto value = kind == "http" ? "https://example.test/files/" : "example.test";
+    expect(elder_terms::set_explicit_setting_value(&store, key, std::string(value)),
+           "web connection value should be accepted");
+    const auto saved = elder_terms::save_remote_connection_profile(
+        directory, original, kind, kind, store);
+    expect(saved.saved, "existing HTTP or WebDAV connection should save");
+    const auto contents = read_file(original);
+    expect(contents.find(std::string(kind == "http" ? "base_url=" : "address=") + value) != std::string::npos &&
+               contents.find("custom=keep") != std::string::npos &&
+               contents.find("scrollback_lines=1234") != std::string::npos &&
+               contents.find("# Keep web settings") != std::string::npos,
+           "web save should preserve unedited settings");
+  }
+  std::filesystem::remove_all(directory);
+}
+
+static void test_http_profile_rejects_page_outside_base_url() {
+  const auto directory = temporary_directory();
+  auto store = elder_terms::create_settings_store(
+      elder_terms::http_connection_setting_definitions());
+  expect(elder_terms::set_explicit_setting_value(
+             &store, elder_terms::http_setting_key("base_url"),
+             std::string("https://example.test/files/")) &&
+             elder_terms::set_explicit_setting_value(
+                 &store, elder_terms::http_setting_key("start_url"),
+                 std::string("https://other.test/")),
+         "individual HTTP values should be accepted");
+  expect(!elder_terms::save_remote_connection_profile(
+              directory, std::nullopt, "Outside", "http", store).saved &&
+             !std::filesystem::exists(directory / "Outside.ini"),
+         "HTTP start page outside the base URL must not be saved");
+  std::filesystem::remove_all(directory);
+}
+
 int main() {
   test_save_local_preserves_unedited_values();
   test_rejects_collision_traversal_and_nonlocal();
@@ -251,4 +299,6 @@ int main() {
   test_remote_save_preserves_keys_and_rejects_wrong_kind();
   test_new_remote_profile_validates_and_keeps_inheritance();
   test_ftp_profile_preserves_existing_values();
+  test_http_and_webdav_profiles_preserve_existing_values();
+  test_http_profile_rejects_page_outside_base_url();
 }

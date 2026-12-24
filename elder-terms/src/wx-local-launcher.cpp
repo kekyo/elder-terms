@@ -11,6 +11,8 @@
 
 #include <elder-terms/settings/local-session-settings.h>
 #include <elder-terms/settings/ftp-settings.h>
+#include <elder-terms/settings/http-settings.h>
+#include <elder-terms/settings/webdav-settings.h>
 #include <elder-terms/settings/serial-settings.h>
 #include <elder-terms/settings/ssh-settings.h>
 #include <elder-terms/settings/telnet-settings.h>
@@ -45,7 +47,7 @@ static std::string remote_kind(const std::filesystem::path &path) {
   if (!kind) return {};
   const std::string value = kind.get();
   return value == "ssh" || value == "telnet" || value == "serial" ||
-      value == "ftp" ? value : "";
+      value == "ftp" || value == "http" || value == "webdav" ? value : "";
 }
 
 static std::vector<SettingDefinition> kind_definitions(const std::string &kind) {
@@ -53,6 +55,8 @@ static std::vector<SettingDefinition> kind_definitions(const std::string &kind) 
   if (kind == "telnet") return telnet_connection_setting_definitions();
   if (kind == "serial") return serial_connection_setting_definitions();
   if (kind == "ftp") return ftp_connection_setting_definitions();
+  if (kind == "http") return http_connection_setting_definitions();
+  if (kind == "webdav") return webdav_connection_setting_definitions();
   return local_shell_connection_setting_definitions();
 }
 
@@ -128,6 +132,22 @@ class LocalLauncher final : public wxFrame {
       {ftp_certificate_error_action_setting_key()},
       {ftp_local_directory_setting_key()}, {ftp_remote_directory_setting_key()},
       {ftp_data_connection_mode_setting_key()}, {ftp_ca_file_setting_key()}}};
+  std::array<Field, 9> http_fields{{
+      {http_setting_key("base_url")}, {http_setting_key("start_url")},
+      {http_setting_key("authentication")}, {http_setting_key("username")},
+      {http_setting_key("local_directory")}, {http_setting_key("ca_file")},
+      {http_setting_key("certificate_error_action")},
+      {http_setting_key("connect_timeout_seconds")},
+      {http_setting_key("idle_timeout_seconds")}}};
+  std::array<Field, 12> webdav_fields{{
+      {webdav_setting_key("scheme")}, {webdav_setting_key("address")},
+      {webdav_setting_key("port")}, {webdav_setting_key("base_path")},
+      {webdav_setting_key("authentication")},
+      {webdav_setting_key("username")}, {webdav_setting_key("local_directory")},
+      {webdav_setting_key("remote_directory")}, {webdav_setting_key("ca_file")},
+      {webdav_setting_key("certificate_error_action")},
+      {webdav_setting_key("connect_timeout_seconds")},
+      {webdav_setting_key("idle_timeout_seconds")}}};
   bool dirty = false;
   std::string selected_kind = "local";
 
@@ -136,6 +156,8 @@ class LocalLauncher final : public wxFrame {
     if (selected_kind == "telnet") return 3;
     if (selected_kind == "serial") return 4;
     if (selected_kind == "ftp") return 5;
+    if (selected_kind == "http") return 6;
+    if (selected_kind == "webdav") return 7;
     return 1;
   }
 
@@ -150,6 +172,10 @@ class LocalLauncher final : public wxFrame {
       for (auto &field : serial_fields) fields.push_back(&field);
     else if (selected_kind == "ftp")
       for (auto &field : ftp_fields) fields.push_back(&field);
+    else if (selected_kind == "http")
+      for (auto &field : http_fields) fields.push_back(&field);
+    else if (selected_kind == "webdav")
+      for (auto &field : webdav_fields) fields.push_back(&field);
     return fields;
   }
 
@@ -237,7 +263,9 @@ class LocalLauncher final : public wxFrame {
     const auto kind_index = selected_kind == "ssh" ? 1 :
                             selected_kind == "telnet" ? 2 :
                             selected_kind == "serial" ? 3 :
-                            selected_kind == "ftp" ? 4 : 0;
+                            selected_kind == "ftp" ? 4 :
+                            selected_kind == "http" ? 5 :
+                            selected_kind == "webdav" ? 6 : 0;
     connection_kind->SetSelection(kind_index);
     connection_kind->Enable(index == wxNOT_FOUND);
     pages->SetSelection(kind_page());
@@ -388,6 +416,8 @@ public:
     auto *telnet = new wxScrolledWindow(pages);
     auto *serial = new wxScrolledWindow(pages);
     auto *ftp = new wxScrolledWindow(pages);
+    auto *http = new wxScrolledWindow(pages);
+    auto *webdav = new wxScrolledWindow(pages);
     auto *form = new wxBoxSizer(wxVERTICAL);
     const auto gap = FromDIP(8);
     form->Add(new wxStaticText(general, wxID_ANY, _("Connection name")), 0, wxALL, gap);
@@ -395,12 +425,13 @@ public:
     form->Add(name, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
     form->Add(new wxStaticText(general, wxID_ANY, _("Connection type")), 0, wxALL, gap);
     connection_kind = new wxChoice(general, wxID_ANY);
-    for (const auto &label : {_("Local"), _("SSH"), _("Telnet"), _("Serial"), _("FTP/FTPS")})
+    for (const auto &label : {_("Local"), _("SSH"), _("Telnet"), _("Serial"),
+                              _("FTP/FTPS"), _("HTTP/HTTPS"), _("WebDAV")})
       connection_kind->Append(label);
     form->Add(connection_kind, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
     general->SetSizer(form);
     local->SetSizer(new wxBoxSizer(wxVERTICAL));
-    for (auto *page : {ssh, telnet, serial, ftp}) {
+    for (auto *page : {ssh, telnet, serial, ftp, http, webdav}) {
       page->SetSizer(new wxBoxSizer(wxVERTICAL));
       page->SetScrollRate(0, FromDIP(12));
     }
@@ -431,16 +462,37 @@ public:
         _("Data connection (passive, active)"), _("CA certificate file")};
     for (std::size_t i = 0; i < ftp_fields.size(); ++i)
       add_field(*ftp, ftp_fields[i], ftp_labels[i]);
+    const std::array<wxString, 9> http_labels{
+        _("Base URL (http or https)"), _("Initial page"),
+        _("Authentication (none, auto, basic, digest)"), _("Username"),
+        _("Initial local directory"), _("CA certificate file"),
+        _("Certificate failure (reject, prompt)"),
+        _("Connection timeout (seconds)"), _("Idle timeout (seconds)")};
+    for (std::size_t i = 0; i < http_fields.size(); ++i)
+      add_field(*http, http_fields[i], http_labels[i]);
+    const std::array<wxString, 12> webdav_labels{
+        _("Scheme (http or https)"), _("Server address"), _("Port"),
+        _("Base path"), _("Authentication (auto, basic, digest, none)"),
+        _("Username"), _("Initial local directory"),
+        _("Initial remote directory"), _("CA certificate file"),
+        _("Certificate failure (reject, prompt)"),
+        _("Connection timeout (seconds)"), _("Idle timeout (seconds)")};
+    for (std::size_t i = 0; i < webdav_fields.size(); ++i)
+      add_field(*webdav, webdav_fields[i], webdav_labels[i]);
     ssh->FitInside();
     telnet->FitInside();
     serial->FitInside();
     ftp->FitInside();
+    http->FitInside();
+    webdav->FitInside();
     pages->AddPage(general, _("General"));
     pages->AddPage(local, _("Local"));
     pages->AddPage(ssh, _("SSH"));
     pages->AddPage(telnet, _("Telnet"));
     pages->AddPage(serial, _("Serial"));
     pages->AddPage(ftp, _("FTP/FTPS"));
+    pages->AddPage(http, _("HTTP/HTTPS"));
+    pages->AddPage(webdav, _("WebDAV"));
     split->SetMinimumPaneSize(FromDIP(100));
     split->SplitVertically(list, pages, FromDIP(175));
     main->Add(split, 1, wxEXPAND | wxALL, gap);
@@ -514,7 +566,8 @@ public:
       if (current) return;
       const auto selection = connection_kind->GetSelection();
       selected_kind = selection == 1 ? "ssh" : selection == 2 ? "telnet" :
-                      selection == 3 ? "serial" : selection == 4 ? "ftp" : "local";
+                      selection == 3 ? "serial" : selection == 4 ? "ftp" :
+                      selection == 5 ? "http" : selection == 6 ? "webdav" : "local";
       std::string reason;
       if (selected_kind == "local") store = create_local_shell_profile(inherited);
       else load_remote_store(&store, selected_kind,

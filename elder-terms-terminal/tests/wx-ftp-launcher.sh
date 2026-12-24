@@ -73,7 +73,8 @@ window=$(wait_title 'New connection') || { cat "$temp/new-error" >&2; exit 1; }
 xdotool windowfocus --sync "$window"
 xdotool key ctrl+1
 xdotool type --clearmodifiers FTPS
-xdotool key ctrl+4 End Return ctrl+2
+for _ in {1..4}; do xdotool key ctrl+4 Down; done
+xdotool key ctrl+2
 xdotool type --clearmodifiers secure.example
 xdotool key Tab Tab ctrl+a
 xdotool type --clearmodifiers 990

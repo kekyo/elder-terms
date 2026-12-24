@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "connection-catalog.h"
+#include <elder-terms/settings/http-settings.h>
 
 #include <algorithm>
 #include <memory>
@@ -130,7 +131,8 @@ static ConnectionSaveResult save_connection_profile(
     const SettingsStore &store) {
   ConnectionSaveResult result;
   if (kind != "local" && kind != "ssh" && kind != "telnet" &&
-      kind != "serial" && kind != "ftp") {
+      kind != "serial" && kind != "ftp" && kind != "http" &&
+      kind != "webdav") {
     add_error(&result, "unsupported connection type");
     return result;
   }
@@ -206,7 +208,9 @@ static ConnectionSaveResult save_connection_profile(
   for (const auto &entry : store.entries) {
     if (entry.definition.key.section != kind) continue;
     has_kind_setting = true;
-    if (entry.definition.key.name == (kind == "serial" ? "device" : "address")) {
+    const auto destination_key = kind == "serial" ? "device" :
+                                 kind == "http" ? "base_url" : "address";
+    if (entry.definition.key.name == destination_key) {
       const auto *value = std::get_if<std::string>(&entry.value);
       has_destination = value && !trim_ascii_whitespace(*value).empty();
     }
@@ -234,10 +238,18 @@ static ConnectionSaveResult save_connection_profile(
                                         : "connection settings do not match the type");
     return result;
   }
+  if (kind == "http") {
+    const auto connection = http_connection_settings(store);
+    if (!connection.validation_errors.empty()) {
+      add_error(&result, connection.validation_errors.front());
+      return result;
+    }
+  }
   // Keep an empty backend group so the profile explicitly declares its kind.
   if (!g_key_file_has_group(file.get(), kind.c_str())) {
     const auto placeholder = kind == "local" ? "command_line" :
-                             kind == "serial" ? "device" : "address";
+                             kind == "serial" ? "device" :
+                             kind == "http" ? "base_url" : "address";
     g_key_file_set_string(file.get(), kind.c_str(), placeholder, "");
     (void)g_key_file_remove_key(file.get(), kind.c_str(), placeholder, nullptr);
   }

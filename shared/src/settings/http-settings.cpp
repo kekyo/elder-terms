@@ -4,7 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 #include <elder-terms/settings/http-settings.h>
 #include "validation-issues.h"
-#include <elder-terms/settings/general-settings.h>
+#include "settings-path.h"
 #include <elder-terms/http-url.h>
 #include <curl/curl.h>
 #include <memory>
@@ -41,7 +41,7 @@ static bool validate_certificate(const SettingValue &value, std::string *reason)
 }
 static bool validate_ca(const SettingValue &value, std::string *reason) {
   const auto &text = std::get<std::string>(value);
-  if (validate_text(value, reason) && (text.empty() || text.starts_with('/'))) return true;
+  if (validate_text(value, reason) && (text.empty() || is_absolute_settings_path(text))) return true;
   *reason = "must be an absolute PEM CA bundle path or empty"; return false;
 }
 SettingKey http_setting_key(std::string name) { return make_setting_key("http", std::move(name)); }
@@ -62,7 +62,8 @@ HttpConnectionSettings http_connection_settings(const SettingsStore &store) {
   const auto text = [&store](const char *name, const char *fallback) { return setting_string_value_or_default(store, http_setting_key(name), fallback); };
   HttpConnectionSettings result;
   result.base_url = text("base_url", ""); result.start_url = text("start_url", "");
-  if (result.base_url.empty() && general_connection_kind(store) == ConnectionKind::http)
+  if (result.base_url.empty() &&
+      setting_string_value_or_default(store, make_setting_key("general", "type"), "") == "http")
     add_validation_issue(result, {http_setting_key("base_url")}, "HTTP base URL is required");
   result.username = text("username", ""); result.local_directory = text("local_directory", "");
   result.ca_file = text("ca_file", ""); result.prompt_certificate = text("certificate_error_action", "reject") == "prompt";

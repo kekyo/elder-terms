@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include <elder-terms/settings/webdav-settings.h>
+#include "settings-path.h"
 
 #include <algorithm>
 #include <utility>
@@ -96,7 +97,7 @@ static bool validate_base_path(const SettingValue &value, std::string *reason) {
 
 static bool validate_ca_file(const SettingValue &value, std::string *reason) {
   const auto &text = std::get<std::string>(value);
-  if (clean_text(text) && (text.empty() || text.front() == '/')) return true;
+  if (clean_text(text) && (text.empty() || is_absolute_settings_path(text))) return true;
   *reason = "must be an absolute PEM CA bundle path or empty";
   return false;
 }
