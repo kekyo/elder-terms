@@ -7,6 +7,7 @@
 #include <libssh/libssh.h>
 
 #include "ssh-win32.h"
+#include "ssh-relay-win32.h"
 #include "../telnet-channel.h"
 
 #include <algorithm>
@@ -92,7 +93,8 @@ public:
   ~Win32SshChannel() { close(); }
 
   static cardio::promise<std::shared_ptr<Win32SshChannel>> authenticate(SshEndpointSettings endpoint,
-      std::string known_hosts, SshKeyPrompt prompt, cardio::cancellation stop) {
+      std::string known_hosts, SshKeyPrompt prompt, cardio::cancellation stop,
+      SOCKET connection = INVALID_SOCKET) {
     stop.throw_if_cancellation_requested();
     auto owner = std::make_shared<Win32SshChannel>();
     auto session = owner->session;
@@ -109,6 +111,8 @@ public:
       owner->check(ssh_options_set(session, SSH_OPTIONS_USER, endpoint.username.c_str()), "SSH user");
     if (!known_hosts.empty())
       owner->check(ssh_options_set(session, SSH_OPTIONS_KNOWNHOSTS, known_hosts.c_str()), "SSH known hosts");
+    if (connection != INVALID_SOCKET)
+      owner->check(ssh_options_set(session, SSH_OPTIONS_FD, &connection), "SSH relay socket");
     ssh_set_blocking(session, 0);
     int result;
     while ((result = ssh_connect(session)) == SSH_AGAIN) co_await owner->wait(stop);
@@ -140,8 +144,8 @@ public:
 
   static cardio::promise<TerminalTransport> open(SshConnectionSettings settings,
       std::string known_hosts, SshKeyPrompt prompt, std::size_t rows, std::size_t columns,
-      cardio::cancellation stop) {
-    auto owner = co_await authenticate(settings.endpoint, known_hosts, prompt, stop);
+      cardio::cancellation stop, SOCKET connection = INVALID_SOCKET) {
+    auto owner = co_await authenticate(settings.endpoint, known_hosts, prompt, stop, connection);
     auto channel = owner->channel;
     int result;
     while ((result = ssh_channel_open_session(channel)) == SSH_AGAIN) co_await owner->wait(stop);
@@ -185,12 +189,28 @@ public:
   }
 };
 
+static cardio::promise<TerminalTransport> open_forwarded_ssh(SshConnectionSettings settings,
+    SshEndpointSettings gateway, std::string hosts, SshKeyPrompt prompt,
+    std::size_t rows, std::size_t columns, cardio::cancellation stop) {
+  auto forwarding = Win32SshChannel::forward(gateway, hosts, prompt, settings.endpoint.address,
+                                              static_cast<int>(settings.endpoint.port), stop);
+  auto channel = std::move(co_await forwarding);
+  auto shell = open_win32_ssh_relay(std::move(channel),
+      [settings, hosts, prompt, rows, columns, stop](SOCKET connection) {
+        return Win32SshChannel::open(settings, hosts, prompt, rows, columns, stop, connection);
+      }, stop);
+  co_return std::move(co_await shell);
+}
+
 TerminalTransportRequest make_win32_ssh_request(const SshConnectionSettings &settings,
+                                                 const SshProxySettings &gateway,
                                                  const std::string &known_hosts,
                                                  SshKeyPrompt prompt) {
   TerminalTransportRequest request;
-  request.open = [settings, hosts = known_hosts, prompt = std::move(prompt)](
+  request.open = [settings, gateway, hosts = known_hosts, prompt = std::move(prompt)](
       std::size_t rows, std::size_t columns, cardio::cancellation stop) {
+    if (gateway.enabled)
+      return open_forwarded_ssh(settings, gateway.endpoint, hosts, prompt, rows, columns, stop);
     return Win32SshChannel::open(settings, hosts, prompt, rows, columns, stop);
   };
   return request;

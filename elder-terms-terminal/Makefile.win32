@@ -25,7 +25,7 @@ LDLIBS += $(shell $(WX_CONFIG) --libs core,base) -lcardio
 LDLIBS += -Wl,--start-group -lboxrig-win32 -lboxrig-session -lboxrig-ui -lboxrig -Wl,--end-group
 LDLIBS += -lglib-2.0 -lssh -lws2_32 -limm32 -lgdi32 -lcomctl32 -lole32 -luuid -lshell32 -luser32
 
-SOURCES := src/wx/terminal-app.cpp src/wx/terminal-win32.cpp src/wx/ssh-win32.cpp src/wx/remote-win32.cpp src/wx/telnet-win32.cpp src/wx/serial-win32.cpp
+SOURCES := src/wx/terminal-app.cpp src/wx/terminal-win32.cpp src/wx/ssh-win32.cpp src/wx/ssh-relay-win32.cpp src/wx/remote-win32.cpp src/wx/telnet-win32.cpp src/wx/serial-win32.cpp
 OBJECTS := $(addprefix $(BUILD_DIR)/,$(SOURCES:.cpp=.o))
 OBJECTS += $(BUILD_DIR)/launcher/wx-local-launcher.o $(BUILD_DIR)/launcher/connection-catalog.o
 OBJECTS += $(BUILD_DIR)/ssh-settings.o $(BUILD_DIR)/telnet-settings.o $(BUILD_DIR)/telnet-channel.o $(BUILD_DIR)/telnet-protocol.o $(BUILD_DIR)/ssh-proxy-settings.o
@@ -78,6 +78,7 @@ test: stage
 test-ssh: stage
 	timeout 60 xvfb-run -a tests/wx-terminal-ssh.sh "$(abspath $(APPLICATION))"
 	timeout 60 xvfb-run -a tests/wx-terminal-ssh.sh "$(abspath $(APPLICATION))" --encrypted
+	timeout 65 xvfb-run -a tests/wx-terminal-ssh.sh "$(abspath $(APPLICATION))" --gateway
 	timeout 60 xvfb-run -a node tests/wx-terminal-win32-ssh-retry.mts "$(abspath $(APPLICATION))"
 
 $(BUILD_DIR)/telnet-channel.o: src/telnet-channel.cpp Makefile.win32

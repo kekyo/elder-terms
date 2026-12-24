@@ -6,7 +6,7 @@
 #pragma once
 
 #include "../terminal-transport.h"
-#include <elder-terms/settings/ssh-settings.h>
+#include <elder-terms/settings/ssh-proxy-settings.h>
 #include <elder-terms/settings/telnet-settings.h>
 #include <functional>
 
@@ -16,13 +16,15 @@ namespace elder_terms {
 using SshKeyPrompt = std::function<std::string(const std::string &host)>;
 
 /**
- * Creates a direct SSH connection factory for the Windows terminal.
+ * Creates an SSH connection factory for the Windows terminal.
  * @param settings SSH host, identity file and requested terminal type.
+ * @param gateway Optional SSH gateway and its own login.
  * @param known_hosts Host-key file, or empty for the user's default.
  * @param prompt Asks the user to unlock an encrypted identity.
  * @return A factory for independent connections to a previously verified host.
  */
 TerminalTransportRequest make_win32_ssh_request(const SshConnectionSettings &settings,
+                                                 const SshProxySettings &gateway,
                                                  const std::string &known_hosts,
                                                  SshKeyPrompt prompt);
 

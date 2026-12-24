@@ -11,6 +11,7 @@ temp=$(mktemp -d)
 server_pid=
 terminal_pid=
 cleanup() {
+  if [[ -n ${gateway_pid:-} ]]; then kill -- "-$gateway_pid" 2>/dev/null || :; fi
   if [[ -n $terminal_pid ]]; then kill "$terminal_pid" 2>/dev/null || :; fi
   if [[ -n $server_pid ]]; then kill -- "-$server_pid" 2>/dev/null || :; fi
   rm -rf -- "$temp"
@@ -84,6 +85,10 @@ identity_file=$identity_file
 terminal_type=xterm-256color
 PROFILE
 
+if [[ ${2:-} == --gateway ]]; then
+  source "$(dirname "$0")/wx-terminal-ssh-gateway.sh"
+  start_gateway "$temp/ssh.ini"
+fi
 export NO_AT_BRIDGE=1
 if $wine_mode; then
   wine "$binary" -c "$profile_path" \
@@ -125,6 +130,7 @@ for _ in {1..200}; do
   sleep 0.05
 done
 [[ $(cat "$temp/input") == before ]]
+if [[ -n ${gateway_pid:-} ]]; then grep -q "direct-tcpip" "$temp/gateway.log"; fi
 session_pid=$(cat "$temp/session-pid")
 coproc ORIGINAL { xprop -spy -id "$window" WM_NAME; }
 original_pid=$ORIGINAL_PID

@@ -46,7 +46,6 @@ TerminalTransportRequest load_win32_transport(const RemoteConnectionProfile &pro
                                          std::move(prompt));
     return make_win32_telnet_request(settings);
   }
-  if (gateway.enabled) throw std::runtime_error("Nested SSH is unavailable on Windows");
   auto store = create_settings_store(ssh_connection_setting_definitions());
   load_settings_store_from_key_file(&store, file.get(), &warnings);
   append_ssh_connection_warnings(store, &warnings);
@@ -54,7 +53,7 @@ TerminalTransportRequest load_win32_transport(const RemoteConnectionProfile &pro
   const auto settings = ssh_connection_settings(store);
   if (settings.endpoint.identity_file.empty())
     throw std::runtime_error("A private key file is required for SSH on Windows");
-  return make_win32_ssh_request(settings, profile.known_hosts_file, std::move(prompt));
+  return make_win32_ssh_request(settings, gateway, profile.known_hosts_file, std::move(prompt));
 }
 
 }
