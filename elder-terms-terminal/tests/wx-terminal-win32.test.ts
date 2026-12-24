@@ -3,8 +3,11 @@
 // Under MIT.
 // https://github.com/kekyo/elder-terms/
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
+import { promisify } from 'node:util';
 import { connectRemoteAgent, type AppWindow } from 'agent-rover';
 import { PNG } from 'pngjs';
 import { expect, it } from 'vitest';
@@ -35,7 +38,7 @@ const connect = async () => {
 };
 
 it.runIf(directory)(
-  'edits profiles, preserves ConPTY, reconnects TELNET and downloads a file on Windows',
+  'edits profiles, preserves ConPTY, reconnects TELNET, moves SSH during SFTP and downloads HTTP data on Windows',
   async () => {
     if (!directory) throw new Error('Missing Win32 build directory');
     const agent = await connect();
@@ -318,6 +321,138 @@ it.runIf(directory)(
           expect(await child.stderrText()).toBe('');
         } finally {
           await child.releaseAsync({ timeoutMs });
+        }
+
+        // Only this Windows loopback peer can supply the download. It releases
+        // the first read after receiving input on the moved shell channel.
+        const keys = await mkdtemp(join(tmpdir(), 'elder-ssh-'));
+        try {
+          for (const name of ['client', 'host']) {
+            await promisify(execFile)('ssh-keygen', [
+              '-q',
+              '-t',
+              'ed25519',
+              '-N',
+              '',
+              '-f',
+              join(keys, name),
+            ]);
+          }
+          for (const name of ['host', 'client', 'client.pub']) {
+            await agent.files.writeFile(
+              win32.join(remote, name),
+              await readFile(join(keys, name))
+            );
+          }
+          const serverPath = win32.join(remote, 'wx-ssh-peer.exe');
+          await agent.files.writeFile(
+            serverPath,
+            await readFile(join(directory, 'wx-ssh-peer.exe'))
+          );
+          const ssh = await agent.processes.launchManaged({
+            path: serverPath,
+            workingDirectory: remote,
+            createNoWindow: true,
+            captureStdout: true,
+            captureStderr: true,
+          });
+          try {
+            await expect
+              .poll(async () => (await ssh.stdoutText()).trim(), {
+                timeout: timeoutMs,
+              })
+              .toMatch(/^\d+$/);
+            const port = (await ssh.stdoutText()).trim();
+            const hosts = win32.join(remote, 'known_hosts');
+            await agent.files.writeFile(
+              hosts,
+              Buffer.from(
+                '[127.0.0.1]:' +
+                  port +
+                  ' ' +
+                  (await readFile(join(keys, 'host.pub'), 'utf8'))
+              )
+            );
+            await agent.files.writeFile(
+              profile,
+              Buffer.from(
+                '[general]\ntype=ssh\n[ssh]\naddress=127.0.0.1\nport=' +
+                  port +
+                  '\nusername=test\nidentity_file=' +
+                  win32.join(remote, 'client').replace(/\\/g, '/') +
+                  '\nterminal_type=xterm-256color\n'
+              )
+            );
+            const term = await agent.processes.launchManaged({
+              path: win32.join(remote, executable),
+              arguments: [
+                '-c',
+                profile,
+                '--test-ssh-known-hosts-file=' + hosts,
+              ],
+              workingDirectory: remote,
+              createNoWindow: true,
+              captureStderr: true,
+            });
+            try {
+              const find = async (title: string, active: boolean | undefined) =>
+                await term.waitForWindow(
+                  { processId: term.id, visible: true, title, active },
+                  { timeoutMs }
+                );
+              const switchTo = async (title: string) => {
+                if (!(await find(title, undefined)).active) {
+                  // Windows can deny SetForegroundWindow across processes.
+                  await agent.keyboard.press('Tab', { modifiers: ['Alt'] });
+                }
+                return await find(title, true);
+              };
+              await (await find('ready', undefined)).activate();
+              await agent.keyboard.press('x');
+              await find('before', undefined);
+              await agent.keyboard.press('f', {
+                modifiers: ['Control', 'Shift'],
+              });
+              await (await find('SFTP - elder-terms', undefined)).activate();
+              await agent.keyboard.press('2', { modifiers: ['Control'] });
+              await agent.keyboard.press('Home');
+              await agent.keyboard.press('d', { modifiers: ['Control'] });
+              const original = await switchTo('pending');
+              await agent.keyboard.press('F6');
+              await original.waitForClosed({ timeoutMs });
+              await (await find('pending', undefined)).activate();
+              await agent.keyboard.press('y');
+              await find('continued', undefined);
+              await switchTo('Downloaded - SFTP');
+              const file = win32.join(remote, '転送.bin');
+              expect(
+                Buffer.compare(
+                  await agent.files.readFile(file),
+                  Buffer.alloc(69023, 'x')
+                )
+              ).toBe(0);
+              await agent.keyboard.press('w', { modifiers: ['Control'] });
+              await find('continued', true);
+              await agent.keyboard.press('w', {
+                modifiers: ['Control', 'Shift'],
+              });
+              expect(
+                (await term.waitForExit({ timeoutMs })).root.exitCode
+              ).toBe(0);
+              expect(await term.stderrText()).toBe('');
+              expect((await ssh.waitForExit({ timeoutMs })).root.exitCode).toBe(
+                0
+              );
+              expect(await ssh.stderrText()).toBe('');
+              await agent.files.remove(file);
+            } finally {
+              await term.releaseAsync({ timeoutMs });
+            }
+          } finally {
+            await ssh.releaseAsync({ timeoutMs });
+          }
+        } finally {
+          await rm(keys, { recursive: true });
         }
 
         // Keep this fixture and all traffic on the Windows loopback interface.

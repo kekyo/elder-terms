@@ -126,7 +126,11 @@ stage: $(APPLICATION) $(WORKER)
 	cp $(RUNTIME_PREFIX)/bin/libwinpthread-1.dll $(RUNTIME_PREFIX)/bin/libz-1.dll $(BUILD_DIR)/
 	cp $(shell $(CXX) -print-file-name=libstdc++-6.dll) $(shell $(CXX) -print-file-name=libgcc_s_seh-1.dll) $(BUILD_DIR)/
 
-test: stage
+$(BUILD_DIR)/wx-ssh-peer.exe: tests/cpp/wx-ssh-peer.cpp
+	mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -DWITH_SERVER -I$(GLIB_PREFIX)/include $< -L$(GLIB_PREFIX)/lib -lssh -lws2_32 -o $@
+
+test: stage $(BUILD_DIR)/wx-ssh-peer.exe
 	ELDER_TERMS_WIN32_DIR="$(abspath $(BUILD_DIR))" ../node_modules/.bin/vitest run tests/wx-terminal-win32.test.ts
 
 test-ssh: stage
