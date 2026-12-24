@@ -3,6 +3,11 @@
 // Under MIT.
 // https://github.com/kekyo/elder-terms/
 
+#ifdef _WIN32
+#include "../../../shared/src/connection-runtime/win32-network.h"
+#else
+#include <poll.h>
+#endif
 #include "smb-client.h"
 #include "smb1-client.h"
 #include "smb-share-list.h"
@@ -12,7 +17,7 @@
 #include <smb2/libsmb2-raw.h>
 #include <smb2/smb2-errors.h>
 #include <smb2/libsmb2-share-enum.h>
-#include <poll.h>
+#include <array>
 #include <algorithm>
 #include <cstring>
 #include <functional>
@@ -30,6 +35,9 @@ struct ScopedSmbCancellation {
 };
 
 struct SmbSession {
+#ifdef _WIN32
+  WinsockRuntime runtime;
+#endif
   smb2_context *context = nullptr;
   cardio::primitives::mutex operations;
   cardio::cancellation_source stopping;
@@ -100,21 +108,26 @@ static cardio::promise<SmbCompletion> execute_async(
       result.message = smb2_get_error(session->context);
     }
     while (!result.done) {
-      const int fd = smb2_get_fd(session->context);
+      const auto fd = smb2_get_fd(session->context);
       const int wanted = smb2_which_events(session->context);
+      ScopedSmbCancellation deadline{cardio::cancellations::timeout(session->idle_timeout_ms)};
+      ScopedSmbCancellation waiting{cardio::cancellations::any(stopped.get_cancellation(), deadline.get_cancellation())};
+#ifdef _WIN32
+      if (fd == INVALID_SOCKET) throw RemoteFileError("SMB socket is unavailable", true);
+      const int events = co_await wait_win32_socket(fd, wanted, waiting.get_cancellation());
+#else
       if (fd < 0) throw RemoteFileError("SMB socket is unavailable", true);
       auto interest = cardio::fd_event::none;
       if (wanted & POLLIN) interest |= cardio::fd_event::read;
       if (wanted & POLLOUT) interest |= cardio::fd_event::write;
-      ScopedSmbCancellation deadline{cardio::cancellations::timeout(session->idle_timeout_ms)};
-      ScopedSmbCancellation waiting{cardio::cancellations::any(stopped.get_cancellation(), deadline.get_cancellation())};
       const auto ready = co_await cardio::from_fd(fd, interest, waiting.get_cancellation());
-      (void)deadline.cancel();
       int events = 0;
       if ((ready & cardio::fd_event::read) != cardio::fd_event::none) events |= POLLIN;
       if ((ready & cardio::fd_event::write) != cardio::fd_event::none) events |= POLLOUT;
       if ((ready & cardio::fd_event::error) != cardio::fd_event::none) events |= POLLERR;
       if ((ready & cardio::fd_event::hangup) != cardio::fd_event::none) events |= POLLHUP;
+#endif
+      (void)deadline.cancel();
       if (smb2_service(session->context, events) < 0 && !(result.done && result.status != 0))
         throw RemoteFileError(smb2_get_error(session->context), true);
     }
@@ -626,6 +639,21 @@ public:
 
 static cardio::promise<std::vector<std::string>> resolve_async(std::string host,
     cardio::cancellation cancellation) {
+#ifdef _WIN32
+  auto endpoints = std::move(co_await resolve_win32_endpoints(std::move(host), 0, cancellation));
+  std::vector<std::string> result;
+  for (const auto *node = endpoints.get(); node; node = node->ai_next) {
+    const void *address;
+    if (node->ai_family == AF_INET)
+      address = &reinterpret_cast<const sockaddr_in *>(node->ai_addr)->sin_addr;
+    else if (node->ai_family == AF_INET6)
+      address = &reinterpret_cast<const sockaddr_in6 *>(node->ai_addr)->sin6_addr;
+    else continue;
+    std::array<char, INET6_ADDRSTRLEN> text{};
+    if (inet_ntop(node->ai_family, address, text.data(), text.size())) result.emplace_back(text.data());
+  }
+  co_return result;
+#else
   auto resolver = std::shared_ptr<GResolver>(g_resolver_get_default(), g_object_unref);
   auto pending = cardio::gio::submit<GList *>(
       [resolver, host](GCancellable *cancel, GAsyncReadyCallback callback, gpointer data) {
@@ -643,6 +671,7 @@ static cardio::promise<std::vector<std::string>> resolve_async(std::string host,
     g_free(address);
   }
   co_return result;
+#endif
 }
 
 struct SmbConnectError : RemoteFileError {
@@ -959,15 +988,22 @@ cardio::promise<std::shared_ptr<RemoteFileClient>> open_smb_client_async(
 }
 
 cardio::promise<void> stop_smb_client_async(std::shared_ptr<RemoteFileClient> client) {
+#ifndef _WIN32
   co_await stop_smb1_client_async(client);
+#endif
   if (auto smb = std::dynamic_pointer_cast<SmbClient>(client)) co_await smb->stop_async();
   if (auto server = std::dynamic_pointer_cast<SmbServerClient>(client)) co_await server->stop_async();
 }
 
 cardio::promise<std::shared_ptr<RemoteFileClient>> open_smb_server_async(
     SmbClientOpenOptions options, cardio::cancellation cancellation) {
-  if (options.connection.version == "1")
+  if (options.connection.version == "1") {
+#ifdef _WIN32
+    throw std::invalid_argument("SMB1 worker is unavailable on Windows");
+#else
     co_return co_await open_smb1_server_async(std::move(options), cancellation);
+#endif
+  }
   cancellation.throw_if_cancellation_requested();
   if (!options.connection.validation_errors.empty()) throw std::invalid_argument(options.connection.validation_errors.front());
   auto client = std::make_shared<SmbServerClient>(std::move(options));

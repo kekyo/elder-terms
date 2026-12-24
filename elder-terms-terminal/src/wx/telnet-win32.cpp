@@ -3,47 +3,19 @@
 // Under MIT.
 // https://github.com/kekyo/elder-terms/
 
-#include <winsock2.h>
-#include <ws2tcpip.h>
-
+#include "../../../shared/src/connection-runtime/win32-network.h"
 #include "telnet-win32.h"
 #include "../telnet-channel.h"
 
 #include <stdexcept>
 #include <utility>
-#include <wx/string.h>
-
-// MinGW-w64 11 provides the import library but omits these Windows 8
-// declarations from ws2tcpip.h.
-extern "C" {
-WINSOCK_API_LINKAGE INT WSAAPI GetAddrInfoExCancel(LPHANDLE handle);
-WINSOCK_API_LINKAGE INT WSAAPI GetAddrInfoExOverlappedResult(LPOVERLAPPED overlapped);
-}
 
 namespace elder_terms {
 
-struct SocketEvent {
-  WSAEVENT handle = WSACreateEvent();
-  SocketEvent() {
-    if (handle == WSA_INVALID_EVENT) throw std::runtime_error("Cannot create a socket event");
-  }
-  SocketEvent(const SocketEvent &) = delete;
-  SocketEvent &operator=(const SocketEvent &) = delete;
-  ~SocketEvent() { WSACloseEvent(handle); }
-};
-
 struct Win32Socket {
+  WinsockRuntime runtime;
   SOCKET socket = INVALID_SOCKET;
-
-  Win32Socket() {
-    WSADATA data{};
-    if (WSAStartup(MAKEWORD(2, 2), &data)) throw std::runtime_error("Cannot initialize Winsock");
-  }
-
-  ~Win32Socket() {
-    close();
-    WSACleanup();
-  }
+  ~Win32Socket() { close(); }
 
   void close() {
     if (socket != INVALID_SOCKET) closesocket(std::exchange(socket, INVALID_SOCKET));
@@ -51,46 +23,21 @@ struct Win32Socket {
 
   cardio::promise<void> connect_to(const std::string &host, unsigned port, cardio::cancellation stop) {
     stop.throw_if_cancellation_requested();
-    SocketEvent event;
-    const auto name = wxString::FromUTF8(host).ToStdWstring();
-    const auto service = std::to_wstring(port);
-    ADDRINFOEXW hints{};
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_protocol = IPPROTO_TCP;
-    ADDRINFOEXW *addresses = nullptr;
-    OVERLAPPED lookup{};
-    lookup.hEvent = event.handle;
-    HANDLE query = nullptr;
-    auto error = GetAddrInfoExW(name.c_str(), service.c_str(), NS_DNS, nullptr, &hints,
-                               &addresses, nullptr, &lookup, nullptr, &query);
-    std::exception_ptr interrupted;
-    if (error == WSA_IO_PENDING) {
-      try {
-        co_await cardio::from_win32_handle(event.handle, stop);
-      } catch (...) {
-        interrupted = std::current_exception();
-        GetAddrInfoExCancel(&query);
-      }
-      // The resolver borrows both the result pointer and the OVERLAPPED.
-      if (interrupted) co_await cardio::from_win32_handle(event.handle);
-      error = GetAddrInfoExOverlappedResult(&lookup);
-    }
-    std::unique_ptr<ADDRINFOEXW, decltype(&FreeAddrInfoExW)> owner(addresses, FreeAddrInfoExW);
-    if (interrupted) std::rethrow_exception(interrupted);
-    if (error) throw std::runtime_error("TELNET name resolution failed: " + std::to_string(error));
-
-    for (auto *address = addresses; address; address = address->ai_next) {
+    auto endpoints = std::move(co_await resolve_win32_endpoints(host, port, stop));
+    auto event = std::unique_ptr<void, decltype(&WSACloseEvent)>(WSACreateEvent(), WSACloseEvent);
+    if (!event) throw std::runtime_error("Cannot create a socket event");
+    for (auto *address = endpoints.get(); address; address = address->ai_next) {
       stop.throw_if_cancellation_requested();
       socket = WSASocketW(address->ai_family, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_OVERLAPPED);
       if (socket == INVALID_SOCKET) continue;
-      WSAResetEvent(event.handle);
-      if (WSAEventSelect(socket, event.handle, FD_CONNECT))
+      WSAResetEvent(event.get());
+      if (WSAEventSelect(socket, event.get(), FD_CONNECT))
         throw std::runtime_error("Cannot register TELNET connection event");
       auto result = ::connect(socket, address->ai_addr, static_cast<int>(address->ai_addrlen));
       if (result && WSAGetLastError() == WSAEWOULDBLOCK) {
-        co_await cardio::from_win32_handle(event.handle, stop);
+        co_await cardio::from_win32_handle(event.get(), stop);
         WSANETWORKEVENTS events{};
-        if (!WSAEnumNetworkEvents(socket, event.handle, &events) &&
+        if (!WSAEnumNetworkEvents(socket, event.get(), &events) &&
             (events.lNetworkEvents & FD_CONNECT)) result = events.iErrorCode[FD_CONNECT_BIT];
       }
       if (result) {

@@ -7,6 +7,7 @@
 #include <elder-terms/settings/ftp-settings.h>
 #include <elder-terms/settings/http-settings.h>
 #include <elder-terms/settings/webdav-settings.h>
+#include <elder-terms/settings/smb-settings.h>
 
 #include <elder-terms/settings/local-session-settings.h>
 #include <elder-terms/settings/ssh-settings.h>
@@ -290,6 +291,36 @@ static void test_http_profile_rejects_page_outside_base_url() {
   std::filesystem::remove_all(directory);
 }
 
+static void test_smb_profile_save_and_version_validation() {
+  const auto directory = temporary_directory();
+  auto store = elder_terms::create_settings_store(
+      elder_terms::smb_connection_setting_definitions());
+  expect(elder_terms::set_explicit_setting_value(
+             &store, elder_terms::smb_setting_key("address"),
+             std::string("server.example")) &&
+             elder_terms::set_explicit_setting_value(
+                 &store, elder_terms::smb_setting_key("version"),
+                 std::string("2")) &&
+             elder_terms::set_explicit_setting_value(
+                 &store, elder_terms::smb_setting_key("require_encryption"), true),
+         "SMB fields should accept individually valid values");
+  expect(!elder_terms::save_remote_connection_profile(
+              directory, std::nullopt, "SMB", "smb", store).saved,
+         "SMB2 with required encryption must not save");
+  expect(elder_terms::set_explicit_setting_value(
+             &store, elder_terms::smb_setting_key("version"),
+             std::string("3")), "SMB3 must be editable");
+  const auto saved = elder_terms::save_remote_connection_profile(
+      directory, std::nullopt, "SMB", "smb", store);
+  expect(saved.saved, "SMB3 profile should save");
+  const auto contents = read_file(saved.path);
+  expect(contents.find("type=smb") != std::string::npos &&
+             contents.find("version=3") != std::string::npos &&
+             contents.find("require_encryption=true") != std::string::npos,
+         "SMB3 settings must persist");
+  std::filesystem::remove_all(directory);
+}
+
 int main() {
   test_save_local_preserves_unedited_values();
   test_rejects_collision_traversal_and_nonlocal();
@@ -301,4 +332,5 @@ int main() {
   test_ftp_profile_preserves_existing_values();
   test_http_and_webdav_profiles_preserve_existing_values();
   test_http_profile_rejects_page_outside_base_url();
+  test_smb_profile_save_and_version_validation();
 }

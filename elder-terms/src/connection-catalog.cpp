@@ -5,6 +5,7 @@
 
 #include "connection-catalog.h"
 #include <elder-terms/settings/http-settings.h>
+#include <elder-terms/settings/smb-settings.h>
 
 #include <algorithm>
 #include <memory>
@@ -132,7 +133,7 @@ static ConnectionSaveResult save_connection_profile(
   ConnectionSaveResult result;
   if (kind != "local" && kind != "ssh" && kind != "telnet" &&
       kind != "serial" && kind != "ftp" && kind != "http" &&
-      kind != "webdav") {
+      kind != "webdav" && kind != "smb") {
     add_error(&result, "unsupported connection type");
     return result;
   }
@@ -225,6 +226,8 @@ static ConnectionSaveResult save_connection_profile(
         g_key_file_set_string(file.get(), kind.c_str(), key.c_str(), value->c_str());
       else if (const auto *value = std::get_if<gint64>(&entry.value))
         g_key_file_set_int64(file.get(), kind.c_str(), key.c_str(), *value);
+      else if (const auto *value = std::get_if<bool>(&entry.value))
+        g_key_file_set_boolean(file.get(), kind.c_str(), key.c_str(), *value);
       else {
         add_error(&result, "unsupported connection setting type: " + key);
         return result;
@@ -240,6 +243,13 @@ static ConnectionSaveResult save_connection_profile(
   }
   if (kind == "http") {
     const auto connection = http_connection_settings(store);
+    if (!connection.validation_errors.empty()) {
+      add_error(&result, connection.validation_errors.front());
+      return result;
+    }
+  }
+  if (kind == "smb") {
+    const auto connection = smb_connection_settings(store);
     if (!connection.validation_errors.empty()) {
       add_error(&result, connection.validation_errors.front());
       return result;

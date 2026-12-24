@@ -7,6 +7,7 @@
 #include "wx-transfer-window.h"
 #include "../ftp/ftp-client.h"
 #include "../http/http-client.h"
+#include "../smb/smb-client.h"
 #include "../webdav/webdav-client.h"
 
 #include <elder-terms/settings/http-settings.h>
@@ -97,6 +98,18 @@ static cardio::promise<std::shared_ptr<RemoteFileClient>> connect_webdav(
   co_return co_await open_webdav_client_async(std::move(options), stop);
 }
 
+static cardio::promise<std::shared_ptr<RemoteFileClient>> connect_smb(
+    SmbConnectionSettings settings, cardio::cancellation stop) {
+  stop.throw_if_cancellation_requested();
+  if (settings.address.empty()) throw std::invalid_argument("SMB server address is required");
+  if (!settings.validation_errors.empty()) throw std::invalid_argument(settings.validation_errors.front());
+  if (settings.version == "1") throw std::invalid_argument("SMB1 requires the separate worker");
+  SmbClientOpenOptions options;
+  options.password = request_password(_("SMB password"), settings.username, settings.address, stop);
+  options.connection = std::move(settings);
+  co_return co_await open_smb_server_async(std::move(options), stop);
+}
+
 static cardio::promise<std::shared_ptr<RemoteFileClient>> invalid_profile(const std::string &message) {
   throw std::invalid_argument(message);
 }
@@ -110,7 +123,7 @@ bool open_wx_file_profile(const std::filesystem::path &path, const std::filesyst
   std::unique_ptr<gchar, decltype(&g_free)> kind(
       g_key_file_get_string(file.get(), "general", "type", nullptr), g_free);
   const std::string_view type = kind ? kind.get() : "";
-  if (type != "ftp" && type != "http" && type != "webdav") return false;
+  if (type != "ftp" && type != "http" && type != "webdav" && type != "smb") return false;
 
   std::vector<std::string> errors;
   auto gateway_store = create_inherited_settings_store(ssh_proxy_setting_definitions(), defaults);
@@ -120,6 +133,7 @@ bool open_wx_file_profile(const std::filesystem::path &path, const std::filesyst
     errors.emplace_back("This file service requires a direct connection. SSH proxy is configured.");
 
   auto store = create_inherited_settings_store(type == "http" ? http_connection_setting_definitions() :
+      type == "smb" ? smb_connection_setting_definitions() :
       type == "webdav" ? webdav_connection_setting_definitions() : ftp_connection_setting_definitions(), defaults);
   load_settings_store_from_key_file(&store, file.get(), &errors);
   TransferWindowOptions options;
@@ -139,6 +153,13 @@ bool open_wx_file_profile(const std::filesystem::path &path, const std::filesyst
     options.remote_directory = settings.remote_directory;
     options.stop = stop_webdav_client_async;
     open = [settings](cardio::cancellation stop) { return connect_webdav(settings, stop); };
+  } else if (type == "smb") {
+    auto settings = smb_connection_settings(store);
+    service = "SMB";
+    options.local_directory = settings.local_directory;
+    options.remote_directory = settings.remote_directory;
+    options.stop = stop_smb_client_async;
+    open = [settings](cardio::cancellation stop) { return connect_smb(settings, stop); };
   } else {
     append_ftp_connection_warnings(store, &errors);
     auto settings = ftp_connection_settings(store);

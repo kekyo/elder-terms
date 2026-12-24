@@ -77,7 +77,7 @@ class WxTransferWindow final : public wxFrame {
       pane->up->Enable(!value && client);
       pane->address->Enable(!value);
     }
-    upload->Enable(!value && client && client->capabilities().write_operations);
+    upload->Enable(!value && client && client->path_capabilities(snapshot.canonical_path).create_children);
     download->Enable(!value && client);
     refresh->Enable(!value);
     cancel->Enable(value);
@@ -167,8 +167,11 @@ class WxTransferWindow final : public wxFrame {
       if (action == Action::refresh) {
         if (!identity) identity = co_await client->resolve_input_path_async(
             remote.address->GetValue().utf8_string(), stop);
-        co_await load(*identity, !snapshot.canonical_path.empty(), stop);
-        SetTitle(service + " - elder-terms");
+        const auto previous = snapshot.canonical_path;
+        co_await load(*identity, !previous.empty(), stop);
+        if (!previous.empty() && previous != snapshot.canonical_path)
+          SetTitle(remote.address->GetValue() + " - " + service);
+        else SetTitle(service + " - elder-terms");
         SetStatusText(_("Double-click a directory to open it. Transfers create new files."));
       } else {
         co_await copy_file(action == Action::upload, stop);
@@ -208,7 +211,7 @@ class WxTransferWindow final : public wxFrame {
       SetStatusText(_("Refresh the lists after editing a directory."));
       return;
     }
-    if (action == Action::upload && !client->capabilities().write_operations) return;
+    if (action == Action::upload && !client->path_capabilities(snapshot.canonical_path).create_children) return;
     cancellation = cardio::cancellation_source();
     set_busy(true);
     progress->SetValue(0);
@@ -290,6 +293,12 @@ public:
     };
     command(nullptr, _("Local files\tCtrl+1"), [this](wxCommandEvent &) { local.list->SetFocus(); });
     command(nullptr, _("Remote files\tCtrl+2"), [this](wxCommandEvent &) { remote.list->SetFocus(); });
+    command(nullptr, _("Remote directory\tCtrl+L"), [this](wxCommandEvent &) {
+      if (!busy) {
+        remote.address->SetFocus();
+        remote.address->SelectAll();
+      }
+    });
     command(upload, _("Upload\tCtrl+U"), [this](wxCommandEvent &) { start(Action::upload); });
     command(download, _("Download\tCtrl+D"), [this](wxCommandEvent &) { start(Action::download); });
     command(refresh, _("Refresh\tF5"), [this](wxCommandEvent &) { start(Action::refresh); });

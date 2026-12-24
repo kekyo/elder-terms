@@ -913,10 +913,13 @@ if wxgtk_dep.found()
       '../elder-terms-file-transfer/src/webdav/webdav-metadata.cpp',
       '../elder-terms-file-transfer/src/webdav/webdav-stream.cpp',
       '../elder-terms-file-transfer/src/webdav/webdav-url.cpp',
+      '../elder-terms-file-transfer/src/smb/smb-client.cpp',
+      '../elder-terms-file-transfer/src/smb/smb-share-list.cpp',
+      '../elder-terms-file-transfer/src/smb/smb1-client.cpp',
       '../elder-terms-file-transfer/src/tls/certificate-policy.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-job.cpp'],
     dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep,
-                   file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep])
+                   file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep, libsmb2_dep])
   if get_option('build_tests') and find_program('xvfb-run', required: false).found()
     test('wx-terminal-profile', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-profile.sh'), wx_terminal], timeout: 30)
@@ -938,6 +941,15 @@ if wxgtk_dep.found()
       args: ['-a', files('tests/wx-ftp-launcher.sh'), wx_terminal], timeout: 40)
     test('wx-http-launcher', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-http-launcher.sh'), wx_terminal], timeout: 55)
+    test('wx-smb-launcher', find_program('xvfb-run'),
+      args: ['-a', files('tests/wx-smb-launcher.sh'), wx_terminal], timeout: 55)
+    if find_program('podman', required: false).found()
+      foreach version : ['2', '3']
+        test('wx-smb' + version, find_program('xvfb-run'),
+          args: ['-a', files('tests/wx-terminal-smb.sh'), wx_terminal, version],
+          is_parallel: false, timeout: 120)
+      endforeach
+    endif
     foreach scenario : [['http', 'download'], ['http', 'cancel'], ['https', 'approve'],
                         ['https', 'cancel'], ['https', 'reject'], ['webdav', 'roundtrip'],
                         ['webdav', 'cancel'], ['webdav', 'collision'], ['http', 'readonly']]

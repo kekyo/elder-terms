@@ -3,6 +3,9 @@
 // Under MIT.
 // https://github.com/kekyo/elder-terms/
 
+#ifdef _WIN32
+#include "../../../shared/src/connection-runtime/win32-network.h"
+#endif
 #include "curl-http-session.h"
 #include "../tls/certificate-policy.h"
 
@@ -144,55 +147,18 @@ static int timer_changed(CURLM *, long milliseconds, void *data) noexcept {
   return 0;
 }
 
-#ifdef _WIN32
-struct HttpSocketEvent {
-  curl_socket_t socket;
-  WSAEVENT event = WSACreateEvent();
-  ~HttpSocketEvent() {
-    if (event == WSA_INVALID_EVENT) return;
-    // The session joins all watchers before curl may close or reuse the socket.
-    (void)WSAEventSelect(socket, nullptr, 0);
-    WSACloseEvent(event);
-  }
-};
-#endif
-
 static cardio::promise<void> observe_socket_async(
     std::shared_ptr<cardio::promise_source<HttpWake>> winner,
     curl_socket_t socket, int interest, cardio::cancellation cancellation) {
   try {
     int selected = 0;
 #ifdef _WIN32
-    HttpSocketEvent watch{socket};
-    long events = FD_CLOSE;
-    if (interest & CURL_POLL_IN) events |= FD_READ;
-    if (interest & CURL_POLL_OUT) events |= FD_CONNECT | FD_WRITE;
-    if (watch.event == WSA_INVALID_EVENT || WSAEventSelect(socket, watch.event, events))
-      throw std::runtime_error("Cannot monitor HTTP socket");
-    // FD_WRITE fires on connect and after a blocked send. curl can ask for
-    // another chunk while the socket is still writable. Snapshot readiness
-    // once after registering the event, then await changes without a timer.
-    if (interest & CURL_POLL_OUT) {
-      fd_set writable;
-      FD_ZERO(&writable);
-      FD_SET(socket, &writable);
-      const timeval immediate{};
-      const int count = ::select(0, nullptr, &writable, nullptr, &immediate);
-      if (count == SOCKET_ERROR) throw std::runtime_error("Cannot inspect HTTP socket");
-      if (count > 0) {
-        winner->try_resolve(HttpWake{socket, CURL_CSELECT_OUT});
-        co_return;
-      }
-    }
-    const auto result = co_await cardio::from_win32_handle(watch.event, cancellation);
-    WSANETWORKEVENTS ready{};
-    if (result != cardio::win32_handle_event::signaled ||
-        WSAEnumNetworkEvents(socket, watch.event, &ready))
-      throw std::runtime_error("HTTP socket wait failed");
-    if (ready.lNetworkEvents & (FD_READ | FD_CLOSE)) selected |= CURL_CSELECT_IN;
-    if (ready.lNetworkEvents & (FD_WRITE | FD_CONNECT)) selected |= CURL_CSELECT_OUT;
-    for (const auto bit : {FD_CONNECT_BIT, FD_WRITE_BIT, FD_READ_BIT, FD_CLOSE_BIT})
-      if ((ready.lNetworkEvents & (1L << bit)) && ready.iErrorCode[bit]) selected |= CURL_CSELECT_ERR;
+    const int events = ((interest & CURL_POLL_IN) ? POLLIN : 0) |
+                       ((interest & CURL_POLL_OUT) ? POLLOUT : 0);
+    const int ready = co_await wait_win32_socket(socket, events, cancellation);
+    if (ready & (POLLIN | POLLHUP)) selected |= CURL_CSELECT_IN;
+    if (ready & POLLOUT) selected |= CURL_CSELECT_OUT;
+    if (ready & POLLERR) selected |= CURL_CSELECT_ERR;
 #else
     auto events = cardio::fd_event::none;
     if (interest & CURL_POLL_IN) events |= cardio::fd_event::read;

@@ -2,7 +2,11 @@
 // Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
 // Under MIT.
 // https://github.com/kekyo/elder-terms/
+#ifdef _WIN32
+#include <winsock2.h>
+#endif
 #include "smb-share-list.h"
+#include <glib.h>
 #include <smb2/smb2.h>
 #include <smb2/libsmb2.h>
 #include <smb2/libsmb2-share-enum.h>

@@ -66,6 +66,7 @@ it.runIf(directory)(
           'libzstd.dll',
           'zlib1.dll',
           'libxml2-16.dll',
+          'libsmb2.dll',
           'libwinpthread-1.dll',
           'libz-1.dll',
           'libgcc_s_seh-1.dll',

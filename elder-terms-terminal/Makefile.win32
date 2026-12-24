@@ -15,6 +15,7 @@ RUNTIME_PREFIX ?= $(GLIB_PREFIX)
 SETTINGS_DIR ?= $(abspath ../.build/win32-settings)
 SSH_TEST_SERVER ?= ../.build/elder-terms-terminal/ssh-channel-connection-test
 FTP_TEST_SERVER ?= ../.build/elder-terms-file-transfer/ftp-test-server
+SMB2_PREFIX ?= $(abspath ../.build/win32-smb2)
 SETTINGS_LIBRARY := $(SETTINGS_DIR)/libelder-terms-local.a
 
 CPPFLAGS += -DUNICODE -D_UNICODE -DCARDIO_SHARED_LIB=1
@@ -28,6 +29,7 @@ LDLIBS += $(shell $(WX_CONFIG) --libs core,base) -lcardio
 LDLIBS += -Wl,--start-group -lboxrig-win32 -lboxrig-session -lboxrig-ui -lboxrig -Wl,--end-group
 LDLIBS += -lglib-2.0 -lssh -lws2_32 -limm32 -lgdi32 -lcomctl32 -lole32 -luuid -lshell32 -luser32
 LDLIBS += -lcurl -lssl -lcrypto -lxml2
+LDLIBS += -L$(SMB2_PREFIX)/lib -lsmb2 -lintl
 
 SOURCES := src/wx/terminal-app.cpp src/wx/terminal-win32.cpp src/wx/ssh-win32.cpp src/wx/ssh-relay-win32.cpp src/wx/remote-win32.cpp src/wx/telnet-win32.cpp src/wx/serial-win32.cpp
 OBJECTS := $(addprefix $(BUILD_DIR)/,$(SOURCES:.cpp=.o))
@@ -40,6 +42,8 @@ OBJECTS += $(BUILD_DIR)/files/ftp/curl-ftp-session.o $(BUILD_DIR)/files/tls/cert
 OBJECTS += $(BUILD_DIR)/http-settings.o $(BUILD_DIR)/webdav-settings.o $(BUILD_DIR)/http-url.o
 OBJECTS += $(addprefix $(BUILD_DIR)/files/http/,http-client.o http-crawler.o curl-http-session.o curl-http-stream.o)
 OBJECTS += $(addprefix $(BUILD_DIR)/files/webdav/,webdav-client.o webdav-stream.o webdav-url.o webdav-metadata.o)
+OBJECTS += $(BUILD_DIR)/smb-settings.o $(BUILD_DIR)/win32-network.o
+OBJECTS += $(addprefix $(BUILD_DIR)/files/smb/,smb-client.o smb-share-list.o)
 OBJECTS += $(BUILD_DIR)/launcher/wx-local-launcher.o $(BUILD_DIR)/launcher/connection-catalog.o
 OBJECTS += $(BUILD_DIR)/ssh-settings.o $(BUILD_DIR)/telnet-settings.o $(BUILD_DIR)/telnet-channel.o $(BUILD_DIR)/telnet-protocol.o $(BUILD_DIR)/ssh-proxy-settings.o
 OBJECTS += $(BUILD_DIR)/serial-settings.o $(BUILD_DIR)/serial-device-match.o
@@ -62,6 +66,7 @@ $(BUILD_DIR)/transfer/%.o: ../elder-terms-file-transfer/src/file-transfer/%.cpp 
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
+$(BUILD_DIR)/files/smb/%.o: CPPFLAGS += -D_WINDOWS -I$(SMB2_PREFIX)/include
 $(BUILD_DIR)/files/%.o: ../elder-terms-file-transfer/src/%.cpp Makefile.win32
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
@@ -71,6 +76,10 @@ $(BUILD_DIR)/%-settings.o: ../shared/src/settings/%-settings.cpp Makefile.win32
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_DIR)/http-url.o: ../shared/src/http-url.cpp Makefile.win32
+	mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD_DIR)/win32-network.o: ../shared/src/connection-runtime/win32-network.cpp Makefile.win32
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -97,6 +106,7 @@ stage: $(APPLICATION)
 	cp $(addprefix $(GLIB_PREFIX)/bin/,libcurl-4.dll libssl-4-x64.dll libbrotlidec.dll libbrotlicommon.dll libssh2-1.dll libnghttp2-14.dll libnghttp3-9.dll libngtcp2-16.dll libngtcp2_crypto_ossl-0.dll libpsl-5.dll libidn2-0.dll libunistring-5.dll) $(BUILD_DIR)/
 	cp $(RUNTIME_PREFIX)/bin/libzstd.dll $(RUNTIME_PREFIX)/bin/zlib1.dll $(BUILD_DIR)/
 	cp $(GLIB_PREFIX)/bin/libxml2-16.dll $(BUILD_DIR)/
+	cp $(SMB2_PREFIX)/bin/libsmb2.dll $(BUILD_DIR)/
 	cp $(RUNTIME_PREFIX)/bin/libwinpthread-1.dll $(RUNTIME_PREFIX)/bin/libz-1.dll $(BUILD_DIR)/
 	cp $(shell $(CXX) -print-file-name=libstdc++-6.dll) $(shell $(CXX) -print-file-name=libgcc_s_seh-1.dll) $(BUILD_DIR)/
 
@@ -147,3 +157,19 @@ $(BUILD_DIR)/serial-device-match.o: ../shared/src/serial-device-match.cpp Makefi
 .PHONY: test-serial
 test-serial: stage
 	timeout 90 xvfb-run -a tests/wx-terminal-win32-serial.sh "$(abspath $(APPLICATION))"
+
+.PHONY: smb2-sdk test-smb
+smb2-sdk:
+	cmake -S ../deps/libsmb2 -B $(SMB2_PREFIX)/build -G Ninja \
+	  -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
+	  -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres \
+	  -DCMAKE_INSTALL_PREFIX=$(abspath $(SMB2_PREFIX)) -DCMAKE_BUILD_TYPE=Release \
+	  -DBUILD_SHARED_LIBS=ON -DENABLE_LIBKRB5=OFF -DENABLE_GSSAPI=OFF \
+	  -DENABLE_LIBDCERPC=OFF -DENABLE_UTILS=OFF -DENABLE_EXAMPLES=OFF \
+	  '-DCMAKE_C_FLAGS=-D_WINDOWS -Dasprintf=asprintf -Dvasprintf=vasprintf -Wno-unknown-pragmas -Werror'
+	cmake --build $(SMB2_PREFIX)/build
+	cmake --install $(SMB2_PREFIX)/build
+
+test-smb: stage
+	timeout 120 xvfb-run -a tests/wx-terminal-smb.sh "$(abspath $(APPLICATION))" 2
+	timeout 120 xvfb-run -a tests/wx-terminal-smb.sh "$(abspath $(APPLICATION))" 3

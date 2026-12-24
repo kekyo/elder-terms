@@ -9,8 +9,6 @@
 #include <algorithm>
 #include <utility>
 
-#include <elder-terms/settings/general-settings.h>
-
 #define GETTEXT_PACKAGE "elder-terms"
 #include <glib/gi18n-lib.h>
 
@@ -135,7 +133,7 @@ SmbConnectionSettings smb_connection_settings(const SettingsStore &store) {
     result.validation_errors.push_back("[smb] " + entry.definition.key.name + " (" +
         (source == SettingValueSource::global ? "global" : "connection") + "): " + entry.validation_error);
   }
-  if (general_connection_kind(store) == ConnectionKind::smb) {
+  if (setting_string_value_or_default(store, make_setting_key("general", "type"), "") == "smb") {
     if (result.address.empty()) add_validation_issue(result, {smb_setting_key("address")}, "SMB server address is required");
   }
   if (result.version == "1") {
