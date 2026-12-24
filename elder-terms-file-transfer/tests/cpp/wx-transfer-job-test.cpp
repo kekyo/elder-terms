@@ -218,6 +218,9 @@ static cardio::promise<void> verify_transfers(const std::filesystem::path &root)
   } catch (...) { rejected = true; }
   expect(rejected && read_file(destination) == "KEEP",
          "download must not replace an existing file");
+  for (const auto &entry : std::filesystem::directory_iterator(root))
+    expect(entry.path() == source || entry.path() == destination,
+           "an existing destination must not leave a partial file");
   rejected = false;
   try {
     co_await elder_terms::run_wx_transfer_job(client, true, source,

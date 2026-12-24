@@ -63,6 +63,15 @@ static std::runtime_error win_error(const char *operation) {
                             std::to_string(GetLastError()) + ")");
 }
 
+static cardio::promise<void> require_new_destination(
+    const std::filesystem::path &path, cardio::cancellation stop) {
+  stop.throw_if_cancellation_requested();
+  if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES)
+    throw std::runtime_error("Local destination already exists");
+  if (GetLastError() != ERROR_FILE_NOT_FOUND) throw win_error("Inspect local destination");
+  co_return;
+}
+
 static cardio::promise<std::unique_ptr<LocalStream>> open_local_source(
     const std::filesystem::path &path, cardio::cancellation stop) {
   stop.throw_if_cancellation_requested();
@@ -134,20 +143,37 @@ static cardio::promise<void> commit_local(const std::filesystem::path &temporary
   co_return;
 }
 #else
-static cardio::promise<std::unique_ptr<LocalStream>> open_local_source(
-    const std::filesystem::path &path, cardio::cancellation stop) {
-  auto stream = std::make_unique<LocalStream>();
-  stream->file = g_file_new_for_path(path.c_str());
-  std::unique_ptr<GFileInfo, decltype(&g_object_unref)> info(
-      co_await cardio::gio::submit<GFileInfo *>(
-          [file = stream->file](GCancellable *cancel, GAsyncReadyCallback callback, gpointer user) {
+using LocalInfo = std::unique_ptr<GFileInfo, decltype(&g_object_unref)>;
+
+static cardio::promise<LocalInfo> inspect_local(GFile *file, cardio::cancellation stop) {
+  co_return LocalInfo(co_await cardio::gio::submit<GFileInfo *>(
+          [file](GCancellable *cancel, GAsyncReadyCallback callback, gpointer user) {
             g_file_query_info_async(file, G_FILE_ATTRIBUTE_STANDARD_TYPE ","
-                G_FILE_ATTRIBUTE_STANDARD_SIZE, G_FILE_QUERY_INFO_NONE,
+                G_FILE_ATTRIBUTE_STANDARD_SIZE, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
                 G_PRIORITY_DEFAULT, cancel, callback, user);
           },
           [](GObject *object, GAsyncResult *result, GError **error) {
             return g_file_query_info_finish(G_FILE(object), result, error);
           }, stop), &g_object_unref);
+}
+
+static cardio::promise<void> require_new_destination(
+    const std::filesystem::path &path, cardio::cancellation stop) {
+  std::unique_ptr<GFile, decltype(&g_object_unref)> file(g_file_new_for_path(path.c_str()), &g_object_unref);
+  try {
+    co_await inspect_local(file.get(), stop);
+  } catch (const cardio::gio::gio_error &error) {
+    if (error.domain() == G_IO_ERROR && error.code() == G_IO_ERROR_NOT_FOUND) co_return;
+    throw;
+  }
+  throw std::runtime_error("Local destination already exists");
+}
+
+static cardio::promise<std::unique_ptr<LocalStream>> open_local_source(
+    const std::filesystem::path &path, cardio::cancellation stop) {
+  auto stream = std::make_unique<LocalStream>();
+  stream->file = g_file_new_for_path(path.c_str());
+  const auto info = std::move(co_await inspect_local(stream->file, stop));
   if (g_file_info_get_file_type(info.get()) != G_FILE_TYPE_REGULAR)
     throw std::runtime_error("Local source is not a regular file");
   stream->size = static_cast<std::uint64_t>(g_file_info_get_size(info.get()));
@@ -326,6 +352,9 @@ static cardio::promise<void> download_one(
     const std::filesystem::path &local_path, const std::string &remote_path,
     std::optional<std::uint64_t> expected, const std::function<void(std::uint64_t)> &progress,
     cardio::cancellation stop) {
+  // Reject a known conflict before streaming. The final move must still
+  // refuse replacement if another writer creates the name in the meantime.
+  co_await require_new_destination(local_path, stop);
   auto reader = std::move(co_await client->open_read_async(remote_path, stop));
   auto temporary = local_path;
   std::unique_ptr<LocalStream> output;
@@ -352,6 +381,7 @@ static cardio::promise<void> download_one(
       throw std::runtime_error("Remote source differs from expected size");
     co_await close_local(*output, stop);
     co_await reader->close_async(stop);
+    stop.throw_if_cancellation_requested();
     // The move result can be ambiguous after cancellation. Keep the old name
     // rather than risk removing a newly created file at that path.
     owned = false;
