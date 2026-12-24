@@ -6,6 +6,8 @@
 #include "remote-win32.h"
 #include "serial-win32.h"
 #include <elder-terms/settings/ssh-proxy-settings.h>
+#include <elder-terms/settings/settings-store-io.h>
+#include "../../../elder-terms/src/connection-catalog.h"
 #include "telnet-win32.h"
 #include "terminal-host.h"
 
@@ -21,20 +23,22 @@ TerminalTransportRequest load_win32_transport(const RemoteConnectionProfile &pro
       g_key_file_get_string(file.get(), "general", "type", nullptr), g_free);
   const std::string kind = type ? type.get() : "";
   std::vector<std::string> warnings;
+  const auto defaults = profile.global_path.empty()
+      ? default_connection_directory().parent_path() / "global.ini" : profile.global_path;
   if (kind == "serial") {
-    auto store = create_settings_store(serial_connection_setting_definitions());
+    auto store = create_inherited_settings_store(serial_connection_setting_definitions(), defaults);
     load_settings_store_from_key_file(&store, file.get(), &warnings);
     append_serial_connection_warnings(store, &warnings);
     if (!warnings.empty()) throw std::runtime_error(warnings.front());
     return make_win32_serial_request(serial_connection_settings(store));
   }
   if (kind != "ssh" && kind != "telnet") throw std::runtime_error("Unsupported connection type");
-  auto gateway_store = create_settings_store(ssh_proxy_setting_definitions());
+  auto gateway_store = create_inherited_settings_store(ssh_proxy_setting_definitions(), defaults);
   load_settings_store_from_key_file(&gateway_store, file.get(), &warnings);
   const auto gateway = ssh_proxy_settings(gateway_store);
   if (!gateway.validation_errors.empty()) throw std::runtime_error(gateway.validation_errors.front());
   if (kind == "telnet") {
-    auto store = create_settings_store(telnet_connection_setting_definitions());
+    auto store = create_inherited_settings_store(telnet_connection_setting_definitions(), defaults);
     load_settings_store_from_key_file(&store, file.get(), &warnings);
     append_telnet_connection_warnings(store, &warnings);
     if (!warnings.empty()) throw std::runtime_error(warnings.front());
@@ -44,7 +48,7 @@ TerminalTransportRequest load_win32_transport(const RemoteConnectionProfile &pro
                                          std::move(prompt));
     return make_win32_telnet_request(settings);
   }
-  auto store = create_settings_store(ssh_connection_setting_definitions());
+  auto store = create_inherited_settings_store(ssh_connection_setting_definitions(), defaults);
   load_settings_store_from_key_file(&store, file.get(), &warnings);
   append_ssh_connection_warnings(store, &warnings);
   if (!warnings.empty()) throw std::runtime_error(warnings.front());

@@ -15,6 +15,16 @@
 namespace elder_terms {
 
 /**
+ * Creates an editable connection store with inherited global defaults.
+ * @param definitions Settings understood by the connection type.
+ * @param global_path Optional global INI. A missing file uses built-in defaults.
+ * @return Store with no explicit connection overrides.
+ * @throws std::runtime_error if the global file is unreadable or invalid.
+ */
+ELDER_TERMS_API SettingsStore create_inherited_settings_store(
+    const std::vector<SettingDefinition> &definitions, const std::filesystem::path &global_path);
+
+/**
  * Result of saving settings to disk.
  */
 struct SettingsSaveResult {

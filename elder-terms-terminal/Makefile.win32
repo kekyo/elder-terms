@@ -95,6 +95,7 @@ $(BUILD_DIR)/telnet-protocol.o: src/terminal-sessions/telnet-session/telnet-prot
 test-telnet: stage
 	timeout 60 xvfb-run -a tests/wx-terminal-telnet.sh "$(abspath $(APPLICATION))"
 	timeout 60 xvfb-run -a tests/wx-terminal-telnet.sh "$(abspath $(APPLICATION))" --gateway
+	timeout 60 xvfb-run -a tests/wx-terminal-telnet.sh "$(abspath $(APPLICATION))" --launcher
 
 $(BUILD_DIR)/serial-device-match.o: ../shared/src/serial-device-match.cpp Makefile.win32
 	mkdir -p $(dir $@)

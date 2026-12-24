@@ -7,8 +7,34 @@
 
 #include "settings-key-file-write.h"
 #include "settings-path.h"
+#include "settings-store-inheritance.h"
+
+#include <memory>
+#include <stdexcept>
 
 namespace elder_terms {
+
+SettingsStore create_inherited_settings_store(
+    const std::vector<SettingDefinition> &definitions, const std::filesystem::path &global_path) {
+  auto store = create_settings_store(definitions);
+  if (global_path.empty()) return store;
+  std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> file(g_key_file_new(), g_key_file_unref);
+  GError *error = nullptr;
+  if (!g_key_file_load_from_file(file.get(), glib_filename(global_path).c_str(),
+                                 G_KEY_FILE_NONE, &error)) {
+    const bool missing = g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_NOENT);
+    const std::string reason = error && error->message ? error->message : "Cannot load global settings";
+    g_clear_error(&error);
+    if (missing) return store;
+    throw std::runtime_error(reason);
+  }
+  auto inherited = create_settings_store(definitions);
+  std::vector<std::string> warnings;
+  load_settings_store_from_key_file(&inherited, file.get(), &warnings);
+  if (!warnings.empty()) throw std::runtime_error(warnings.front());
+  apply_settings_fallbacks(&store, inherited, nullptr);
+  return store;
+}
 
 SettingsSaveResult save_settings(const SettingsStore &store,
                                  const std::filesystem::path &config_path) {

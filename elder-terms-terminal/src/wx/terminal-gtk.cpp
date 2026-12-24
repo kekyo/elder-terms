@@ -87,7 +87,8 @@ public:
           SettingsLoadOptions{
               .config_path = profile->path,
               .startup_config_path = std::nullopt,
-              .global_config_path = default_global_config_path(),
+              .global_config_path = profile->global_path.empty()
+                  ? default_global_config_path() : profile->global_path,
           }, 12.0);
       remote = terminal_connection_profile(loaded.store);
       bool destination_valid = false;

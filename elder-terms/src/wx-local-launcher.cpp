@@ -7,7 +7,7 @@
 #include "connection-catalog.h"
 #include "../../elder-terms-terminal/src/wx/terminal-host.h"
 #include "../../shared/src/settings/settings-path.h"
-#include "../../shared/src/settings/settings-store-inheritance.h"
+#include <elder-terms/settings/settings-store-io.h>
 
 #include <elder-terms/settings/local-session-settings.h>
 #include <elder-terms/settings/serial-settings.h>
@@ -56,29 +56,15 @@ static bool load_remote_store(SettingsStore *store, const std::string &kind,
                               const std::filesystem::path &global_path,
                               const std::optional<std::filesystem::path> &profile_path,
                               std::string *reason) {
-  auto inherited = create_settings_store(kind_definitions(kind));
-  std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> file(
-      g_key_file_new(), &g_key_file_unref);
-  GError *error = nullptr;
-  const auto global_name = glib_filename(global_path);
-  if (g_key_file_load_from_file(file.get(), global_name.c_str(),
-                                G_KEY_FILE_NONE, &error)) {
-    std::vector<std::string> warnings;
-    load_settings_store_from_key_file(&inherited, file.get(), &warnings);
-    if (!warnings.empty()) {
-      *reason = warnings.front();
-      return false;
-    }
-  } else if (!g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_NOENT)) {
-    *reason = error && error->message ? error->message : "Cannot load global settings";
-    g_clear_error(&error);
+  try {
+    *store = create_inherited_settings_store(kind_definitions(kind), global_path);
+  } catch (const std::exception &error) {
+    *reason = error.what();
     return false;
   }
-  g_clear_error(&error);
-  *store = create_settings_store(kind_definitions(kind));
-  apply_settings_fallbacks(store, inherited, nullptr);
   if (!profile_path) return true;
-  file.reset(g_key_file_new());
+  GError *error = nullptr;
+  std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> file(g_key_file_new(), g_key_file_unref);
   const auto profile_name = glib_filename(*profile_path);
   if (!g_key_file_load_from_file(file.get(), profile_name.c_str(),
                                  G_KEY_FILE_NONE, &error)) {
@@ -324,7 +310,7 @@ class LocalLauncher final : public wxFrame {
     }
     if (selected_kind != "local" && !persist) {
       if (!current) return false;
-      if (!connect_remote(RemoteConnectionProfile{*current, {}})) {
+      if (!connect_remote(RemoteConnectionProfile{*current, {}, directory.parent_path() / "global.ini"})) {
         error(_("Could not start the connection."));
         return false;
       }

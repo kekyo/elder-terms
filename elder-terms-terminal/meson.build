@@ -908,6 +908,8 @@ if wxgtk_dep.found()
     if find_program('socat', required: false).found()
       test('wx-terminal-telnet', find_program('xvfb-run'),
         args: ['-a', files('tests/wx-terminal-telnet.sh'), wx_terminal], timeout: 45)
+      test('wx-terminal-inherited-port', find_program('xvfb-run'),
+        args: ['-a', files('tests/wx-terminal-telnet.sh'), wx_terminal, '--launcher'], timeout: 45)
     endif
     test('wx-terminal-serial', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-serial.sh'), wx_terminal, serial_pty_helper], timeout: 45)

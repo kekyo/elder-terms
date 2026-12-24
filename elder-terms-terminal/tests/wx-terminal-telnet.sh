@@ -51,19 +51,37 @@ if [[ ${2:-} == --gateway ]]; then
   source "$(dirname "$0")/wx-terminal-ssh-gateway.sh"
   start_gateway "$temp/telnet.ini"
 fi
+arguments=(-c "$profile_path")
+if [[ ${2:-} == --launcher ]]; then
+  mkdir "$temp/connections"
+  # The connection only works with the port inherited from this launcher's root.
+  printf '[telnet]\nport=%s\n' "$port" >"$temp/global.ini"
+  sed '/^port=/d' "$temp/telnet.ini" >"$temp/connections/peer.ini"
+  arguments=(--launcher "$temp")
+  if $wine_mode; then arguments=(--launcher "Z:$temp"); fi
+fi
 export NO_AT_BRIDGE=1
 if $wine_mode; then
   extra=()
   if [[ -n ${gateway_pid:-} ]]; then extra+=("--test-ssh-known-hosts-file=Z:$temp/known_hosts"); fi
-  wine "$binary" -c "$profile_path" "${extra[@]}" > "$temp/terminal.out" 2> "$temp/terminal.err" &
+  wine "$binary" "${arguments[@]}" "${extra[@]}" > "$temp/terminal.out" 2> "$temp/terminal.err" &
 else
-  "$binary" -c "$profile_path" > "$temp/terminal.out" 2> "$temp/terminal.err" &
+  "$binary" "${arguments[@]}" > "$temp/terminal.out" 2> "$temp/terminal.err" &
 fi
 terminal_pid=$!
+if [[ ${2:-} == --launcher ]]; then
+  launcher=$(xdotool search --sync --onlyvisible --name '^peer - elder-terms$' | head -1)
+  xdotool windowfocus --sync "$launcher"
+  xdotool key F5
+fi
 window=
 for _ in {1..300}; do
   window=$(xdotool search --onlyvisible --name '^telnet-ready$' 2>/dev/null | head -1 || :)
   [[ -n $window ]] && break
+  if xdotool search --onlyvisible --name '^Disconnected - elder-terms$' >/dev/null; then
+    cat "$temp/terminal.err" >&2
+    exit 1
+  fi
   kill -0 "$terminal_pid" 2>/dev/null || { cat "$temp/terminal.err" >&2; exit 1; }
   sleep 0.05
 done
@@ -94,6 +112,12 @@ done
 diff -u <(printf 'before\nafter\n') "$temp/input"
 [[ $(cat "$temp/session-pid") == "$session_pid" ]]
 xdotool key --clearmodifiers ctrl+shift+w
+if [[ -n ${launcher:-} ]]; then
+  xdotool search --sync --onlyvisible --name '^peer - elder-terms$' >/dev/null
+  xdotool windowfocus --sync "$launcher"
+  xdotool key ctrl+q
+  ! grep -q '^port=' "$temp/connections/peer.ini"
+fi
 wait "$terminal_pid"
 terminal_pid=
 for _ in {1..200}; do
