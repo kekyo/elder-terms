@@ -77,6 +77,11 @@ wx_transfer_job_test = executable('wx-transfer-job-test',
   dependencies: [cardio_dep, gio_dep],
   override_options: ['werror=true'])
 test('wx-transfer-job', wx_transfer_job_test)
+wx_local_list_test = executable('wx-local-list-test',
+  ['tests/cpp/wx-local-list-test.cpp', 'src/file-transfer/wx-local-list.cpp'],
+  dependencies: [cardio_dep, gio_dep],
+  override_options: ['werror=true'])
+test('wx-local-list', wx_local_list_test)
 smb1_protocol_test = executable('smb1-protocol-test', 'tests/smb/smb1-protocol-test.cpp',
   dependencies: [cardio_dep], override_options: ['optimization=3', 'werror=true'])
 test('smb1-protocol', smb1_protocol_test)

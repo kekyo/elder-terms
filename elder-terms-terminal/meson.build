@@ -900,6 +900,7 @@ if wxgtk_dep.found()
   wx_terminal = executable('wx-terminal',
     wx_shell_sources + ['src/wx/terminal-gtk.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-window.cpp',
+      '../elder-terms-file-transfer/src/file-transfer/wx-local-list.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-job.cpp'],
     dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep, file_transfer_dep])
   if get_option('build_tests') and find_program('xvfb-run', required: false).found()

@@ -5,6 +5,7 @@
 
 #include "wx-transfer-window.h"
 #include "wx-transfer-job.h"
+#include "wx-local-list.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -54,7 +55,7 @@ class WxTransferWindow final : public wxFrame {
   Pane local;
   Pane remote;
   std::filesystem::path local_directory;
-  std::vector<std::filesystem::directory_entry> files;
+  std::vector<WxLocalItem> files;
   RemoteDirectorySnapshot snapshot;
   wxGauge *progress;
   wxButton *upload;
@@ -85,14 +86,7 @@ class WxTransferWindow final : public wxFrame {
 
   cardio::promise<void> load(std::string identity, cardio::cancellation stop) {
     auto directory = std::filesystem::absolute(local_path(local.address->GetValue().utf8_string()));
-    std::vector<std::filesystem::directory_entry> entries;
-    for (const auto &entry : std::filesystem::directory_iterator(directory)) {
-      stop.throw_if_cancellation_requested();
-      entries.emplace_back(entry);
-    }
-    std::sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) {
-      return a.path() < b.path();
-    });
+    auto entries = std::move(co_await list_wx_local_directory(directory, stop));
     auto pending = client->browse_directory_async(std::move(identity), true, false, stop);
     auto listing = std::move(co_await pending);
     stop.throw_if_cancellation_requested();
@@ -102,11 +96,8 @@ class WxTransferWindow final : public wxFrame {
     local.address->ChangeValue(wxString::FromUTF8(path_text(local_directory)));
     remote.address->ChangeValue(wxString::FromUTF8(client->display_path(snapshot.canonical_path)));
     local.list->Clear();
-    for (const auto &item : files) {
-      std::error_code error;
-      const bool directory_entry = std::filesystem::is_directory(item.symlink_status(error));
-      local.list->Append(display_item(directory_entry, path_text(item.path().filename())));
-    }
+    for (const auto &item : files)
+      local.list->Append(display_item(item.directory, path_text(item.path.filename())));
     remote.list->Clear();
     for (const auto &item : snapshot.entries)
       remote.list->Append(display_item(item.type == RemoteFileType::directory, item.name));
@@ -118,10 +109,10 @@ class WxTransferWindow final : public wxFrame {
     std::optional<std::uint64_t> total;
     if (send) {
       const int index = local.list->GetSelection();
-      if (index == wxNOT_FOUND || !std::filesystem::is_regular_file(files.at(index).symlink_status()))
+      if (index == wxNOT_FOUND || !files.at(index).regular)
         throw std::runtime_error("Select a local regular file");
-      path = files.at(index).path();
-      total = files.at(index).file_size();
+      path = files.at(index).path;
+      total = files.at(index).size;
       identity = client->child_path(snapshot.canonical_path, path_text(path.filename()));
     } else {
       const int index = remote.list->GetSelection();
@@ -236,9 +227,8 @@ class WxTransferWindow final : public wxFrame {
         if (entry.type == RemoteFileType::directory) start(Action::refresh, entry.path);
       } else {
         const auto &entry = files.at(index);
-        std::error_code error;
-        if (std::filesystem::is_directory(entry.symlink_status(error))) {
-          local.address->ChangeValue(wxString::FromUTF8(path_text(entry.path())));
+        if (entry.directory) {
+          local.address->ChangeValue(wxString::FromUTF8(path_text(entry.path)));
           start(Action::refresh, snapshot.canonical_path);
         }
       }
