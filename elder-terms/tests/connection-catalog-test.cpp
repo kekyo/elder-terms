@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "connection-catalog.h"
+#include <elder-terms/settings/ftp-settings.h>
 
 #include <elder-terms/settings/local-session-settings.h>
 #include <elder-terms/settings/ssh-settings.h>
@@ -217,6 +218,30 @@ static void test_new_remote_profile_validates_and_keeps_inheritance() {
   std::filesystem::remove_all(directory);
 }
 
+static void test_ftp_profile_preserves_existing_values() {
+  const auto directory = temporary_directory();
+  const auto original = directory / "FTP.ini";
+  write_file(original, "# Preserve FTP settings\n[general]\ntype=ftp\n"
+                       "[ftp]\naddress=old.example\nport=2121\ncustom=keep\n"
+                       "[terminal]\nscrollback_lines=1234\n");
+  auto store = elder_terms::create_settings_store(
+      elder_terms::ftp_connection_setting_definitions());
+  expect(elder_terms::set_explicit_setting_value(
+             &store, elder_terms::ftp_address_setting_key(),
+             std::string("new.example")), "FTP address should be accepted");
+  const auto saved = elder_terms::save_remote_connection_profile(
+      directory, original, "FTP", "ftp", store);
+  expect(saved.saved, "existing FTP connection should save");
+  const auto contents = read_file(original);
+  expect(contents.find("address=new.example") != std::string::npos &&
+             contents.find("port=2121") != std::string::npos &&
+             contents.find("custom=keep") != std::string::npos &&
+             contents.find("scrollback_lines=1234") != std::string::npos &&
+             contents.find("# Preserve FTP settings") != std::string::npos,
+         "FTP save should preserve unrelated and unedited settings");
+  std::filesystem::remove_all(directory);
+}
+
 int main() {
   test_save_local_preserves_unedited_values();
   test_rejects_collision_traversal_and_nonlocal();
@@ -225,4 +250,5 @@ int main() {
   test_clear_local_override_restores_inheritance();
   test_remote_save_preserves_keys_and_rejects_wrong_kind();
   test_new_remote_profile_validates_and_keeps_inheritance();
+  test_ftp_profile_preserves_existing_values();
 }

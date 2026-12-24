@@ -130,7 +130,7 @@ static ConnectionSaveResult save_connection_profile(
     const SettingsStore &store) {
   ConnectionSaveResult result;
   if (kind != "local" && kind != "ssh" && kind != "telnet" &&
-      kind != "serial") {
+      kind != "serial" && kind != "ftp") {
     add_error(&result, "unsupported connection type");
     return result;
   }
