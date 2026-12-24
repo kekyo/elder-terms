@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "wx-launcher-desktop.h"
+#include "connection-catalog.h"
 #include "../../shared/src/settings/settings-path.h"
 
 #include <algorithm>
@@ -17,6 +18,9 @@
 #include <wx/frame.h>
 #include <wx/menu.h>
 #include <wx/taskbar.h>
+#include <wx/control.h>
+#include <wx/msgdlg.h>
+#include <wx/weakref.h>
 
 #ifdef __WXGTK__
 #include <gdk/gdkx.h>
@@ -107,25 +111,75 @@ static DesktopPreferences desktop_preferences(const std::filesystem::path &path)
 
 class LauncherTray final : public wxTaskBarIcon {
   wxFrame &frame;
+  const std::filesystem::path directory;
+  const std::function<void(const std::filesystem::path &)> open_profile;
+
+  static void reveal(wxFrame &target) {
+    if (target.IsIconized()) target.Iconize(false);
+    target.Show();
+    target.Raise();
+    target.SetFocus();
+  }
+
+  static wxString menu_label(wxString text) {
+    // A terminal title is supplied by the peer. Never parse it as a shortcut.
+    text.Replace("\t", " ");
+    text.Replace("\n", " ");
+    text.Replace("\r", " ");
+    return wxControl::EscapeMnemonics(text.empty() ? wxString("elder-terms") : text);
+  }
+
 public:
-  explicit LauncherTray(wxFrame &frame) : frame(frame) {
+  LauncherTray(wxFrame &frame, std::filesystem::path directory,
+               std::function<void(const std::filesystem::path &)> open_profile)
+      : frame(frame), directory(std::move(directory)), open_profile(std::move(open_profile)) {
     Bind(wxEVT_MENU, [this](wxCommandEvent &) {
-      this->frame.Show();
-      this->frame.Raise();
-      this->frame.SetFocus();
+      reveal(this->frame);
     }, tray_show_id);
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) {
+      wxQueueEvent(&this->frame, new wxCommandEvent(wxEVT_MENU, wxID_PREFERENCES));
+    }, wxID_PREFERENCES);
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) {
+      wxMessageBox(_("A terminal application inspired by personal computing in the 1990s."),
+                   _("About elder-terms"), wxOK | wxICON_INFORMATION, &this->frame);
+    }, wxID_ABOUT);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) {
       wxQueueEvent(&this->frame, new wxCommandEvent(wxEVT_MENU, wxID_EXIT));
     }, tray_quit_id);
     Bind(wxEVT_TASKBAR_LEFT_DCLICK, [this](wxTaskBarIconEvent &) {
-      this->frame.Show();
-      this->frame.Raise();
-      this->frame.SetFocus();
+      reveal(this->frame);
     });
   }
   wxMenu *CreatePopupMenu() override {
     auto *menu = new wxMenu();
-    menu->Append(tray_show_id, _("Show connections"));
+    menu->Append(tray_show_id, _("Open elder-terms"));
+    auto *profiles = new wxMenu();
+    for (const auto &profile : list_connection_profiles(directory)) {
+      const auto id = profiles->Append(wxID_ANY, menu_label(wxString::FromUTF8(profile.name)))->GetId();
+      profiles->Bind(wxEVT_MENU, [this, path = profile.path](wxCommandEvent &) {
+        if (open_profile) open_profile(path);
+      }, id);
+    }
+    if (!profiles->GetMenuItemCount())
+      profiles->Append(wxID_ANY, _("No saved connections"))->Enable(false);
+    menu->AppendSubMenu(profiles, _("Connections"));
+    auto *windows = new wxMenu();
+    for (auto *window : wxTopLevelWindows) {
+      auto *target = wxDynamicCast(window, wxFrame);
+      if (!target || target == &frame || !target->IsShown() || target->IsBeingDeleted()) continue;
+      const auto id = windows->Append(wxID_ANY, menu_label(target->GetTitle()))->GetId();
+      // A shell may exit while its entry is still on screen.
+      windows->Bind(wxEVT_MENU, [weak = wxWeakRef<wxFrame>(target)](wxCommandEvent &) {
+        if (weak && !weak->IsBeingDeleted()) reveal(*weak);
+      }, id);
+    }
+    if (!windows->GetMenuItemCount())
+      windows->Append(wxID_ANY, _("No open windows"))->Enable(false);
+    menu->AppendSubMenu(windows, _("Open windows"));
+    menu->AppendSeparator();
+    menu->Append(wxID_PREFERENCES, _("Application settings"));
+    menu->Append(wxID_ABOUT, _("About elder-terms"));
+    menu->AppendSeparator();
     menu->Append(tray_quit_id, _("Quit"));
     return menu;
   }
@@ -239,10 +293,12 @@ class LauncherDesktop final : public WxLauncherDesktop {
 #endif
 
 public:
-  LauncherDesktop(wxFrame &frame, wxMenuBar &bar, const std::filesystem::path &path)
+  LauncherDesktop(wxFrame &frame, wxMenuBar &bar, const std::filesystem::path &path,
+                  std::function<void(const std::filesystem::path &)> open_profile)
       : frame(frame) {
     if (wxTaskBarIcon::IsAvailable()) {
-      tray = std::make_unique<LauncherTray>(frame);
+      tray = std::make_unique<LauncherTray>(frame, path.parent_path() / "connections",
+                                            std::move(open_profile));
       if (!tray->IsOk()) tray.reset();
     }
     const auto preferences = desktop_preferences(path);
@@ -326,8 +382,9 @@ public:
 };
 
 std::unique_ptr<WxLauncherDesktop> create_wx_launcher_desktop(
-    wxFrame &frame, wxMenuBar &bar, const std::filesystem::path &global_path) {
-  return std::make_unique<LauncherDesktop>(frame, bar, global_path);
+    wxFrame &frame, wxMenuBar &bar, const std::filesystem::path &global_path,
+    std::function<void(const std::filesystem::path &)> open_profile) {
+  return std::make_unique<LauncherDesktop>(frame, bar, global_path, std::move(open_profile));
 }
 
 } // namespace elder_terms

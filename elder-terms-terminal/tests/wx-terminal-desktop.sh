@@ -57,6 +57,48 @@ if xdotool search --onlyvisible --name 'New connection - elder-terms'; then
 fi
 xdotool mousemove --window "$tray" 16 16 click 1
 launcher=$(timeout 5 xdotool search --sync --onlyvisible --name 'New connection - elder-terms' | head -1)
-xdotool windowfocus --sync "$launcher" key ctrl+q
+# Build the tray list on demand, including profiles saved by another process.
+mkdir -p "$temp/connections"
+cat > "$temp/tray-shell" <<'PEER'
+#!/bin/bash
+printf '\033]2;tray-session\007'
+read -r line
+printf "\033]2;tray-%s\007" "$line"
+read -r line
+PEER
+chmod +x "$temp/tray-shell"
+printf '[general]\ntype=local\n[local]\ncommand_line=%s/tray-shell\n' "$temp" > "$temp/connections/Tray.ini"
+tray_select() {
+  xdotool mousemove --window "$tray" 16 16 click 3
+  xdotool key Home "$@"
+}
+tray_select Down Right Return
+terminal=$(timeout 5 xdotool search --sync --onlyvisible --name '^tray-session$' | head -1)
+if [[ -z $terminal ]]; then
+  echo 'The tray could not start a saved local connection' >&2
+  cat "$temp/launcher.log" >&2
+  exit 1
+fi
+xdotool windowfocus --sync "$launcher"
+tray_select Down Down Right Return
+for attempt in {1..50}; do
+  if [[ $(xdotool getwindowfocus) == "$terminal" ]]; then break; fi
+  sleep .05
+done
+[[ $(xdotool getwindowfocus) == "$terminal" ]]
+xdotool type focused
+xdotool key Return
+timeout 5 xdotool search --sync --onlyvisible --name "^tray-focused$" >/dev/null
+xdotool key Return
+tray_select Down Down Down Return
+settings=$(timeout 5 xdotool search --sync --onlyvisible --name "^Application settings$" | head -1)
+xdotool windowfocus --sync "$settings"
+xdotool key Escape
+timeout 5 bash -c 'while xdotool search --onlyvisible --name "^Application settings$" >/dev/null; do sleep .03; done'
+tray_select Down Down Down Down Return
+about=$(timeout 5 xdotool search --sync --onlyvisible --name "^About elder-terms$" | head -1)
+xdotool windowfocus --sync "$about" key Return
+timeout 5 bash -c 'while xdotool search --onlyvisible --name "^About elder-terms$" >/dev/null; do sleep .03; done'
+tray_select End Return
 wait "$app"
 app=

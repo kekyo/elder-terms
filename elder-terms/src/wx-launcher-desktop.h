@@ -6,6 +6,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -46,9 +47,11 @@ public:
  * @param frame Launcher window that a global action reveals.
  * @param bar Menu bar receiving an optional Desktop menu.
  * @param global_path Complete path to global.ini for the saved shortcut.
+ * @param open_profile Starts a saved connection without changing the editor.
  * @returns Owned registrations, destroyed before the window.
  */
 std::unique_ptr<WxLauncherDesktop> create_wx_launcher_desktop(
-    wxFrame &frame, wxMenuBar &bar, const std::filesystem::path &global_path);
+    wxFrame &frame, wxMenuBar &bar, const std::filesystem::path &global_path,
+    std::function<void(const std::filesystem::path &)> open_profile);
 
 } // namespace elder_terms

@@ -897,6 +897,8 @@ if wxgtk_dep.found()
     build_by_default: true)
   wx_launcher_sources = [
     '../elder-terms/src/wx-local-launcher.cpp',
+    '../elder-terms/src/wx-launcher-rules.cpp',
+    '../elder-terms/src/wx-launcher-global.cpp',
     '../elder-terms/src/wx-launcher-desktop.cpp',
     '../elder-terms/src/wx-serial-ports.cpp',
     '../elder-terms/src/connection-catalog.cpp',
@@ -1009,8 +1011,9 @@ if wxgtk_dep.found()
     test('wx-remote-editor', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-remote-editor.sh'), wx_terminal], timeout: 30)
     wx_desktop_test = executable('wx-desktop-test',
-      ['../elder-terms/tests/wx-launcher-desktop-test.cpp', '../elder-terms/src/wx-launcher-desktop.cpp'],
-      dependencies: [wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+      ['../elder-terms/tests/wx-launcher-desktop-test.cpp', '../elder-terms/src/wx-launcher-desktop.cpp',
+       '../elder-terms/src/connection-catalog.cpp'],
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-desktop', wx_desktop_test)
     if find_program('xmessage', required: false).found()
       test('wx-terminal-desktop', find_program('xvfb-run'),

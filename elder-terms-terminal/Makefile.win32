@@ -54,6 +54,7 @@ OBJECTS += $(BUILD_DIR)/smb-settings.o $(BUILD_DIR)/win32-network.o
 OBJECTS += $(addprefix $(BUILD_DIR)/files/smb/,smb-client.o smb-share-list.o smb1-client.o)
 OBJECTS += $(BUILD_DIR)/launcher/wx-local-launcher.o $(BUILD_DIR)/launcher/connection-catalog.o $(BUILD_DIR)/launcher/wx-launcher-desktop.o
 OBJECTS += $(BUILD_DIR)/launcher/wx-serial-ports.o
+OBJECTS += $(BUILD_DIR)/launcher/wx-launcher-rules.o $(BUILD_DIR)/launcher/wx-launcher-global.o
 OBJECTS += $(BUILD_DIR)/ssh-settings.o $(BUILD_DIR)/telnet-settings.o $(BUILD_DIR)/telnet-channel.o $(BUILD_DIR)/telnet-protocol.o $(BUILD_DIR)/ssh-proxy-settings.o
 OBJECTS += $(BUILD_DIR)/serial-settings.o $(BUILD_DIR)/serial-device-match.o
 OBJECTS += $(BUILD_DIR)/nfs-settings.o
