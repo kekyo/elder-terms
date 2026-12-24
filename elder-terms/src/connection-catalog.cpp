@@ -288,7 +288,11 @@ ConnectionSaveResult save_remote_connection_profile(
     const std::optional<std::filesystem::path> &original_path,
     const std::string &name, const std::string &kind,
     const SettingsStore &store) {
-  if (kind == "local") return {{}, {}, {"Warning: use local profile save for local settings"}};
+  if (kind == "local") {
+    ConnectionSaveResult result;
+    add_error(&result, "use local profile save for local settings");
+    return result;
+  }
   return save_connection_profile(directory, original_path, name, kind, store);
 }
 

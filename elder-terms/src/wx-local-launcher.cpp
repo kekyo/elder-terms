@@ -223,11 +223,11 @@ class LocalLauncher final : public wxFrame {
     const bool valid = reason.empty();
     pages->Enable(valid);
     save->Enable(valid);
-    open->Enable(valid && (selected_kind == "local" || current.has_value()));
+    open->Enable(valid);
     if (valid) {
       title();
       SetStatusText(selected_kind != "local"
-          ? _("Save remote changes before connecting with F5.")
+          ? _("F5 saves changes and opens the connection.")
           : _("F5 opens the connection. Inherit restores the default value."));
     } else {
       error(wxString::FromUTF8(reason));
@@ -489,7 +489,7 @@ public:
       for (auto *field : active_fields()) show_field(*field);
       pages->Enable(reason.empty());
       save->Enable(reason.empty());
-      open->Enable(reason.empty() && selected_kind == "local");
+      open->Enable(reason.empty());
       if (reason.empty()) changed();
       else error(wxString::FromUTF8(reason));
     });
