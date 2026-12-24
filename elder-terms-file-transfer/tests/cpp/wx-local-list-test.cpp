@@ -5,8 +5,10 @@
 
 #include "../../src/file-transfer/wx-local-list.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -62,6 +64,26 @@ static cardio::promise<void> verify(const std::filesystem::path &root) {
   expect(missing, "missing directory must fail");
 }
 
+static cardio::promise<void> verify_windows_paths() {
+#ifdef _WIN32
+  if (const auto *unc = std::getenv("ELDER_TERMS_TEST_UNC_ROOT")) {
+    const auto entries = co_await elder_terms::list_wx_local_directory(unc, {});
+    const auto marker = std::find_if(entries.begin(), entries.end(), [](const auto &entry) {
+      return entry.path.filename() == L"unc-marker.txt" && entry.regular && entry.size == 3;
+    });
+    expect(marker != entries.end(), "UNC share root must list its regular file");
+  }
+  if (const auto *read_only = std::getenv("ELDER_TERMS_TEST_READ_ONLY_PATH")) {
+    const auto entries = co_await elder_terms::list_wx_local_directory(read_only, {});
+    const auto marker = std::find_if(entries.begin(), entries.end(), [](const auto &entry) {
+      return entry.path.filename() == L"read-only-marker.txt" && entry.regular;
+    });
+    expect(marker != entries.end(), "read-only directory must remain browseable");
+  }
+#endif
+  co_return;
+}
+
 int main() {
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
   const auto root = std::filesystem::temp_directory_path() /
@@ -76,13 +98,16 @@ int main() {
 #endif
   std::exception_ptr failure;
   auto body = [&]() -> cardio::promise<void> {
-    try { co_await verify(root); }
+    try {
+      co_await verify(root);
+      co_await verify_windows_paths();
+    }
     catch (...) { failure = std::current_exception(); }
     group.shutdown();
   };
   auto task = body();
   dispatcher.park();
-  task.unsafe_result();
+  expect(task.try_result(), "local list test task should complete");
   std::filesystem::remove_all(root);
   if (failure) {
     try { std::rethrow_exception(failure); }

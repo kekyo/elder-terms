@@ -169,6 +169,13 @@ $(BUILD_DIR)/serial-device-match.o: ../shared/src/serial-device-match.cpp Makefi
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
+.PHONY: test-unc
+$(BUILD_DIR)/wx-local-list-test.exe: ../elder-terms-file-transfer/tests/cpp/wx-local-list-test.cpp $(BUILD_DIR)/transfer/wx-local-list.o
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+test-unc: stage $(BUILD_DIR)/wx-local-list-test.exe
+	timeout 60 xvfb-run -a ../elder-terms-file-transfer/tests/wx-local-list-unc-wine.sh "$(abspath $(BUILD_DIR)/wx-local-list-test.exe)"
+
 .PHONY: test-serial
 test-serial: stage
 	timeout 90 xvfb-run -a tests/wx-terminal-win32-serial.sh "$(abspath $(APPLICATION))"

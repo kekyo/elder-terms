@@ -215,6 +215,8 @@ try {
       } else if (decision === 'readonly') {
         await windows('Transfer failed - ' + service);
         assert.deepEqual(await readdir(local), []);
+        assert(requests.includes('/pub/'));
+        assert(requests.includes('/pub/' + name));
       } else {
         await windows('Downloaded - ' + service);
         assert.deepEqual(await readFile(filename), payload);

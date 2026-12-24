@@ -9,8 +9,10 @@
 #include "wx-local-list.h"
 
 #include <algorithm>
+#include <cwctype>
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -27,6 +29,30 @@ static void sort_local_items(std::vector<WxLocalItem> &items) {
 }
 
 #ifdef _WIN32
+static bool is_unc_share_root(const std::filesystem::path &directory) {
+  auto name = directory.native();
+  std::replace(name.begin(), name.end(), L'/', L'\\');
+  std::wstring_view remaining(name);
+  if (remaining.size() >= 8 && remaining.substr(0, 4) == L"\\\\?\\" &&
+      std::towupper(remaining[4]) == L'U' &&
+      std::towupper(remaining[5]) == L'N' &&
+      std::towupper(remaining[6]) == L'C' && remaining[7] == L'\\') {
+    remaining.remove_prefix(8);
+  } else if (remaining.size() >= 3 && remaining.substr(0, 2) == L"\\\\" &&
+             remaining[2] != L'?' && remaining[2] != L'.') {
+    remaining.remove_prefix(2);
+  } else {
+    return false;
+  }
+  const auto server_end = remaining.find(L'\\');
+  if (server_end == std::wstring_view::npos || server_end == 0) return false;
+  remaining.remove_prefix(server_end + 1);
+  const auto share_end = remaining.find(L'\\');
+  return !remaining.empty() && remaining.front() != L'\\' &&
+      (share_end == std::wstring_view::npos ||
+       remaining.find_first_not_of(L'\\', share_end) == std::wstring_view::npos);
+}
+
 struct WinListWork {
   cardio::promise_source<std::vector<WxLocalItem>> source;
   std::filesystem::path directory;
@@ -36,13 +62,17 @@ struct WinListWork {
 static std::vector<WxLocalItem> list_win_directory(
     const std::filesystem::path &directory, cardio::cancellation stop) {
   stop.throw_if_cancellation_requested();
-  const DWORD root_attributes = GetFileAttributesW(directory.c_str());
-  if (root_attributes == INVALID_FILE_ATTRIBUTES)
-    throw std::system_error(static_cast<int>(GetLastError()), std::system_category(),
-                            "Read local directory attributes");
-  if (!(root_attributes & FILE_ATTRIBUTE_DIRECTORY) ||
-      (root_attributes & FILE_ATTRIBUTE_REPARSE_POINT))
-    throw std::runtime_error("Local path is not a real directory");
+  // GetFileAttributesW rejects a UNC share root even when its contents are
+  // readable. FindFirstFileExW with a wildcard validates that root instead.
+  if (!is_unc_share_root(directory)) {
+    const DWORD root_attributes = GetFileAttributesW(directory.c_str());
+    if (root_attributes == INVALID_FILE_ATTRIBUTES)
+      throw std::system_error(static_cast<int>(GetLastError()), std::system_category(),
+                              "Read local directory attributes");
+    if (!(root_attributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (root_attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+      throw std::runtime_error("Local path is not a real directory");
+  }
 
   auto pattern = directory / L"*";
   WIN32_FIND_DATAW data{};
