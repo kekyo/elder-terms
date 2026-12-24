@@ -891,16 +891,23 @@ if get_option('build_tests')
 endif
 
 if wxgtk_dep.found()
+  wx_shell_sources = [
+    'src/wx/terminal-app.cpp',
+    '../elder-terms/src/wx-local-launcher.cpp',
+    '../elder-terms/src/connection-catalog.cpp',
+  ]
   wx_terminal = executable('wx-terminal',
-    ['src/wx/terminal-app.cpp', 'src/wx/terminal-gtk.cpp'],
+    wx_shell_sources + ['src/wx/terminal-gtk.cpp'],
     dependencies: [boxrig_runtime_dep, wxgtk_dep])
   if get_option('build_tests') and find_program('xvfb-run', required: false).found()
     test('wx-terminal-profile', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-profile.sh'), wx_terminal], timeout: 30)
   endif
   if get_option('build_tests') and find_program('xvfb-run', required: false).found() and find_program('xdotool', required: false).found() and find_program('xprop', required: false).found()
+    test('wx-local-launcher', find_program('xvfb-run'),
+      args: ['-a', files('tests/wx-local-launcher.sh'), wx_terminal], timeout: 30)
     wx_refuse = executable('wx-terminal-refuse',
-      ['src/wx/terminal-app.cpp', 'tests/wx-terminal-refuse.cpp'],
+      wx_shell_sources + ['tests/wx-terminal-refuse.cpp'],
       dependencies: [boxrig_runtime_dep, wxgtk_dep])
     test('wx-terminal-refuse', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-refuse.sh'), wx_refuse], timeout: 30)

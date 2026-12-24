@@ -35,7 +35,7 @@ const connect = async () => {
 };
 
 it.runIf(directory)(
-  'keeps ConPTY input, screen contents and shell variables across a frame change',
+  'edits local profiles and keeps ConPTY input, dimensions and shell state across a frame change',
   async () => {
     if (!directory) throw new Error('Missing Win32 build directory');
     const agent = await connect();
@@ -103,7 +103,27 @@ it.runIf(directory)(
             });
           };
 
+          const grid = async (frame: AppWindow, title: string) => {
+            await paste(
+              frame,
+              'powershell.exe -NoProfile -Command "[Console]::WindowWidth; [Console]::WindowHeight" >grid.txt & title ' +
+                title,
+              title
+            );
+            const report = await agent.files.readFile(
+              win32.join(remote, 'grid.txt')
+            );
+            const dimensions = report
+              .toString()
+              .trim()
+              .split(/\s+/)
+              .map(Number);
+            expect(dimensions).toHaveLength(2);
+            expect(dimensions.every((value) => value > 0)).toBe(true);
+            return dimensions;
+          };
           const original = await window();
+          const initial = await grid(original, 'measured');
           // Delayed variable expansion is enabled by /V:ON in this profile.
           await paste(original, 'set ET33=保持&title !TERM!', 'vt100');
           await focus(original);
@@ -114,6 +134,9 @@ it.runIf(directory)(
           expect(moved.title).toBe('vt100');
           await moved.setBounds({ ...moved.bounds, width: 920, height: 630 });
           await moved.waitForStableBounds({ timeoutMs });
+          const resized = await grid(moved, 'resized');
+          expect(resized[0]).toBeGreaterThan(initial[0]);
+          expect(resized[1]).toBeGreaterThan(initial[1]);
           await paste(moved, 'title %ET33%', '保持');
 
           // Select the first word of the banner printed before moving.
@@ -163,6 +186,71 @@ it.runIf(directory)(
           expect(await child.stderrText()).toBe('');
         } finally {
           await child.releaseAsync({ timeoutMs });
+        }
+
+        const launcher = await agent.processes.launchManaged({
+          path: win32.join(remote, executable),
+          arguments: ['--launcher', remote],
+          workingDirectory: remote,
+          createNoWindow: true,
+          captureStderr: true,
+        });
+        try {
+          const find = async (title: string) =>
+            await launcher.waitForWindow(
+              { processId: launcher.id, visible: true, title },
+              { timeoutMs }
+            );
+          const control = async (key: string) =>
+            await agent.keyboard.press(key, { modifiers: ['Control'] });
+          const frame = await find('New connection - elder-terms');
+          await frame.activate();
+          await frame.setBounds({ ...frame.bounds, width: 560, height: 370 });
+          await control('1');
+          await agent.keyboard.pasteText('新しい 接続');
+          await control('2');
+          await agent.keyboard.pasteText("cmd '");
+          await control('s');
+          await find('Invalid settings - elder-terms');
+          await control('2');
+          await control('a');
+          await agent.keyboard.pasteText('cmd.exe /D /V:ON');
+          await control('s');
+          const title = '新しい 接続 - elder-terms';
+          await find(title);
+          await control('3');
+          await control('a');
+          await agent.keyboard.pasteText('vt220');
+          await control('s');
+          await find(title);
+          const ini = await agent.files.readFile(
+            win32.join(remote, 'connections', '新しい 接続.ini')
+          );
+          expect(ini.toString()).toContain('terminal_type=vt220');
+          await control('r');
+          await agent.keyboard.press('F5');
+          await frame.waitForHidden({ timeoutMs });
+          const terminal = await launcher.waitForWindow(
+            { processId: launcher.id, visible: true },
+            { timeoutMs }
+          );
+          await terminal.activate();
+          await agent.clipboard.withText('title !TERM!', async () => {
+            await agent.keyboard.press('v', {
+              modifiers: ['Control', 'Shift'],
+            });
+            await agent.keyboard.press('Enter');
+            await find('vt220');
+          });
+          await agent.keyboard.press('w', { modifiers: ['Control', 'Shift'] });
+          await (await find(title)).activate();
+          await control('q');
+          expect(
+            (await launcher.waitForExit({ timeoutMs })).root.exitCode
+          ).toBe(0);
+          expect(await launcher.stderrText()).toBe('');
+        } finally {
+          await launcher.releaseAsync({ timeoutMs });
         }
       } finally {
         await agent.files.remove(remote, { recursive: true });

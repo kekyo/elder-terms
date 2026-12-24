@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "terminal-host.h"
+#include "../../../elder-terms/src/wx-local-launcher.h"
 #include "terminal-shortcut.h"
 
 #include <elder-terms/settings/local-session-settings.h>
@@ -37,6 +38,7 @@ bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event) {
 }
 
 class TerminalApp final : public wxApp {
+  wxFrame *launcher = nullptr;
   wxFrame *frame = nullptr;
   wxPanel *panel = nullptr;
   std::unique_ptr<TerminalHost> terminal;
@@ -104,24 +106,8 @@ class TerminalApp final : public wxApp {
     old->Destroy();
   }
 
-public:
-  bool OnInit() override {
-    const auto defaults = create_settings_store(local_shell_connection_setting_definitions());
-    auto settings = local_shell_connection_settings(defaults);
-    if (argc == 3 && argv[1] == "-c") {
-      // Use UTF-8 explicitly so a Windows path never passes through the ANSI code page.
-      const auto name = argv[2].utf8_string();
-      const auto path = std::filesystem::path(std::u8string(name.begin(), name.end()));
-      auto loaded = load_local_shell_settings(path, defaults);
-      if (loaded.status != LocalShellSettingsLoadStatus::loaded) {
-        std::fprintf(stderr, "Cannot open local connection: %s\n", loaded.error.c_str());
-        return false;
-      }
-      settings = std::move(loaded.settings);
-    } else if (argc != 1) {
-      std::fputs("Usage: wx-terminal [-c CONNECTION.ini]\n", stderr);
-      return false;
-    }
+  bool open_shell(const LocalShellConnectionSettings &settings) {
+    stopping = false;
     frame = create_frame();
     // Native terminal controls own Tab and Return, including IME commits.
     panel = new wxPanel(frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0);
@@ -133,15 +119,54 @@ public:
       CallAfter([this] {
         terminal.reset();
         frame->Destroy();
+        frame = nullptr;
+        panel = nullptr;
+        if (launcher) {
+          SetTopWindow(launcher);
+          launcher->Show();
+          launcher->Raise();
+        }
       });
     });
     if (!terminal) {
       frame->Destroy();
       return false;
     }
+    SetTopWindow(frame);
     frame->Show();
     terminal->focus();
     return true;
+  }
+
+  static std::filesystem::path path_argument(const wxString &argument) {
+    // Windows paths must not pass through the ANSI code page.
+    const auto name = argument.utf8_string();
+    return std::filesystem::path(std::u8string(name.begin(), name.end()));
+  }
+
+public:
+  bool OnInit() override {
+    if ((argc == 2 || argc == 3) && argv[1] == "--launcher") {
+      launcher = create_local_launcher(argc == 3 ? path_argument(argv[2]) : std::filesystem::path{},
+          [this](const LocalShellConnectionSettings &settings) { return open_shell(settings); });
+      SetTopWindow(launcher);
+      launcher->Show();
+      return true;
+    }
+    const auto defaults = create_settings_store(local_shell_connection_setting_definitions());
+    auto settings = local_shell_connection_settings(defaults);
+    if (argc == 3 && argv[1] == "-c") {
+      auto loaded = load_local_shell_settings(path_argument(argv[2]), defaults);
+      if (loaded.status != LocalShellSettingsLoadStatus::loaded) {
+        std::fprintf(stderr, "Cannot open local connection: %s\n", loaded.error.c_str());
+        return false;
+      }
+      settings = std::move(loaded.settings);
+    } else if (argc != 1) {
+      std::fputs("Usage: wx-terminal [-c CONNECTION.ini | --launcher [CONFIG_DIR]]\n", stderr);
+      return false;
+    }
+    return open_shell(settings);
   }
 };
 

@@ -18,7 +18,7 @@ SETTINGS_LIBRARY := $(SETTINGS_DIR)/libelder-terms-local.a
 CPPFLAGS += -DUNICODE -D_UNICODE -DCARDIO_SHARED_LIB=1
 CPPFLAGS += $(shell $(WX_CONFIG) --cxxflags)
 CPPFLAGS += -I$(BOXRIG_PREFIX)/include -I../deps/cardio/include
-CPPFLAGS += -I../shared/include -I$(GLIB_PREFIX)/include/glib-2.0 -I$(GLIB_PREFIX)/lib/glib-2.0/include
+CPPFLAGS += -I../shared/include -I$(GLIB_PREFIX)/include -I$(GLIB_PREFIX)/include/glib-2.0 -I$(GLIB_PREFIX)/lib/glib-2.0/include
 CXXFLAGS += -std=c++20 -Wall -Wextra -Werror
 LDFLAGS += -L$(BOXRIG_PREFIX)/lib -L$(CARDIO_LIB_DIR) -L$(GLIB_PREFIX)/lib
 LDLIBS += $(shell $(WX_CONFIG) --libs core,base) -lcardio
@@ -27,6 +27,7 @@ LDLIBS += -lglib-2.0 -limm32 -lgdi32 -lcomctl32 -lole32 -luuid -lshell32 -luser3
 
 SOURCES := src/wx/terminal-app.cpp src/wx/terminal-win32.cpp
 OBJECTS := $(addprefix $(BUILD_DIR)/,$(SOURCES:.cpp=.o))
+OBJECTS += $(BUILD_DIR)/launcher/wx-local-launcher.o $(BUILD_DIR)/launcher/connection-catalog.o
 APPLICATION := $(BUILD_DIR)/elder-terms-terminal-win32.exe
 
 -include $(OBJECTS:.o=.d)
@@ -35,6 +36,10 @@ APPLICATION := $(BUILD_DIR)/elder-terms-terminal-win32.exe
 all: $(APPLICATION)
 
 $(BUILD_DIR)/src/wx/%.o: src/wx/%.cpp Makefile.win32
+	mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD_DIR)/launcher/%.o: ../elder-terms/src/%.cpp Makefile.win32
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 

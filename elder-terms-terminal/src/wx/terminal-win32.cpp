@@ -277,8 +277,8 @@ public:
     if (boxrig_ui_model_create(terminal, &model) != BOXRIG_UI_OK)
       return report_failure("UI model creation");
     const auto command = local_command_line(settings);
-    // The boxrig spawn API inherits the process environment. Only this
-    // prototype's initial shell is created here, before running the UI loop.
+    // The boxrig spawn API inherits the process environment. This
+    // prototype creates one shell at a time on the UI thread.
     wxString previous;
     const bool had_term = wxGetEnv("TERM", &previous);
     if (!wxSetEnv("TERM", wxString::FromUTF8(settings.terminal_type)))
