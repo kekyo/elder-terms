@@ -2592,6 +2592,11 @@ static bool save_current_connection(ApplicationState *state) {
     return false;
   }
   select_existing_connection(state, result.path, false);
+#ifdef ELDER_TERMS_WXGTK
+  // wxGTK dispatches keys to a focused shortcut editor before GtkWindow
+  // accelerators. End shortcut capture once the profile has been saved.
+  gtk_widget_grab_focus(state->main_window->connection_list);
+#endif
   reload_hotkey_actions(state);
   return true;
 }
