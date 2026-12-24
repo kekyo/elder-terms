@@ -312,7 +312,9 @@ static cardio::promise<void> upload_one(
     }
     writer = std::move(co_await client->open_write_async(temporary, local->size, std::nullopt, stop));
     owned = !staging.empty() || writer->creation_state() == RemoteFileCreationState::created;
-    if (!owned) throw std::runtime_error("Remote temporary file ownership is unproven");
+    const bool conditional_commit = client->capabilities().upload_commit;
+    if (!owned && !conditional_commit)
+      throw std::runtime_error("Remote temporary file ownership is unproven");
     std::array<std::byte, wx_transfer_chunk_size> buffer{};
     std::uint64_t transferred = 0;
     while (true) {
@@ -329,13 +331,18 @@ static cardio::promise<void> upload_one(
       throw std::runtime_error("Local source shrank during upload");
     co_await close_local(*local, stop);
     co_await writer->close_async(stop);
+    if (conditional_commit) {
+      owned = writer->creation_state() == RemoteFileCreationState::created;
+      if (!owned) throw std::runtime_error("Server did not confirm exclusive creation");
+    }
     stop.throw_if_cancellation_requested();
     if (co_await client->lstat_async(remote_path, stop))
       throw std::runtime_error("Remote destination already exists");
     // A failed reply does not prove whether the server performed the rename.
     // Once it starts, the old temporary name can be reused by another client.
     owned = false;
-    co_await client->rename_async(temporary, remote_path, stop);
+    if (conditional_commit) co_await client->commit_upload_async(temporary, remote_path, false, stop);
+    else co_await client->rename_async(temporary, remote_path, stop);
   } catch (...) { failure = std::current_exception(); }
   if (failure) {
     std::string cleanup_error;

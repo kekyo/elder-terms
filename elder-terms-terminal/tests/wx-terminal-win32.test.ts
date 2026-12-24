@@ -35,7 +35,7 @@ const connect = async () => {
 };
 
 it.runIf(directory)(
-  'edits local and remote profiles, preserves ConPTY across a frame change and reconnects TELNET',
+  'edits profiles, preserves ConPTY, reconnects TELNET and downloads a file on Windows',
   async () => {
     if (!directory) throw new Error('Missing Win32 build directory');
     const agent = await connect();
@@ -64,6 +64,8 @@ it.runIf(directory)(
           'libidn2-0.dll',
           'libunistring-5.dll',
           'libzstd.dll',
+          'zlib1.dll',
+          'libxml2-16.dll',
           'libwinpthread-1.dll',
           'libz-1.dll',
           'libgcc_s_seh-1.dll',
@@ -302,6 +304,101 @@ try {
           await peer.releaseAsync({ timeoutMs });
         }
 
+        const server = await agent.processes.launchManaged({
+          path: 'powershell.exe',
+          workingDirectory: remote,
+          createNoWindow: true,
+          captureStdout: true,
+          captureStderr: true,
+          arguments: [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `$ErrorActionPreference = 'Stop'
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$listener.Start()
+try {
+  [Console]::WriteLine($listener.LocalEndpoint.Port)
+  do {
+    $client = $listener.AcceptTcpClient()
+    try {
+      $stream = $client.GetStream()
+      $stream.ReadTimeout = 20000
+      $reader = [IO.StreamReader]::new($stream)
+      $request = $reader.ReadLine()
+      while ($reader.ReadLine()) {}
+      $download = $request -match '^GET /%E8%BB%A2%E9%80%81.bin '
+      if ($download) {
+        $type = 'application/octet-stream'
+        $body = 'Windows transfer'
+      } else {
+        $type = 'text/html'
+        $body = '<a href=%E8%BB%A2%E9%80%81.bin>file</a>'
+      }
+      $crlf = [Environment]::NewLine
+      $headers = 'HTTP/1.1 200 OK'+$crlf+'Connection: close'+$crlf+'Content-Type: '+$type+$crlf+'Content-Length: '+$body.Length+$crlf+$crlf
+      $data = [Text.Encoding]::ASCII.GetBytes($headers+$body)
+      $stream.Write($data,0,$data.Length)
+    } finally { $client.Dispose() }
+  } until ($download)
+} finally { $listener.Stop() }`,
+          ],
+        });
+        try {
+          await expect
+            .poll(async () => (await server.stdoutText()).trim(), {
+              timeout: timeoutMs,
+            })
+            .toMatch(/^\d+$/);
+          const port = Number((await server.stdoutText()).trim());
+          await agent.files.writeFile(
+            profile,
+            Buffer.from(
+              '[general]\ntype=http\n[http]\nbase_url=http://127.0.0.1:' +
+                port +
+                '/\nauthentication=none\nlocal_directory=' +
+                remote.replace(/\\/g, '/') +
+                '\n'
+            )
+          );
+          const browser = await agent.processes.launchManaged({
+            path: win32.join(remote, executable),
+            arguments: ['-c', profile],
+            workingDirectory: remote,
+            createNoWindow: true,
+            captureStderr: true,
+          });
+          try {
+            const find = async (title: string) =>
+              await browser.waitForWindow(
+                { processId: browser.id, title, visible: true },
+                { timeoutMs }
+              );
+            await (await find('HTTP - elder-terms')).activate();
+            await agent.keyboard.press('2', { modifiers: ['Control'] });
+            await agent.keyboard.press('Home');
+            await agent.keyboard.press('d', { modifiers: ['Control'] });
+            await find('Downloaded - HTTP');
+            expect(
+              (
+                await agent.files.readFile(win32.join(remote, '転送.bin'))
+              ).toString()
+            ).toBe('Windows transfer');
+            await agent.keyboard.press('w', { modifiers: ['Control'] });
+            expect(
+              (await browser.waitForExit({ timeoutMs })).root.exitCode
+            ).toBe(0);
+            expect(
+              (await server.waitForExit({ timeoutMs })).root.exitCode
+            ).toBe(0);
+            expect(await browser.stderrText()).toBe('');
+          } finally {
+            await browser.releaseAsync({ timeoutMs });
+          }
+        } finally {
+          await server.releaseAsync({ timeoutMs });
+        }
+
         const launcher = await agent.processes.launchManaged({
           path: win32.join(remote, executable),
           arguments: ['--launcher', remote],
@@ -363,6 +460,14 @@ try {
             [1, 'ssh', 'address', 'one.example', 'two.example'],
             [2, 'telnet', 'address', 'one.example', 'two.example'],
             [3, 'serial', 'device', 'COM77', 'COM78'],
+            [4, 'ftp', 'address', 'one.example', 'two.example'],
+            [
+              5,
+              'http',
+              'base_url',
+              'https://one.example/',
+              'https://two.example/',
+            ],
           ] as const) {
             const name = kind + ' 接続';
             const target = win32.join(remote, 'connections', name + '.ini');

@@ -905,10 +905,18 @@ if wxgtk_dep.found()
       '../elder-terms-file-transfer/src/ftp/ftp-client.cpp',
       '../elder-terms-file-transfer/src/ftp/ftp-metadata.cpp',
       '../elder-terms-file-transfer/src/ftp/curl-ftp-session.cpp',
+      '../elder-terms-file-transfer/src/http/http-client.cpp',
+      '../elder-terms-file-transfer/src/http/http-crawler.cpp',
+      '../elder-terms-file-transfer/src/http/curl-http-session.cpp',
+      '../elder-terms-file-transfer/src/http/curl-http-stream.cpp',
+      '../elder-terms-file-transfer/src/webdav/webdav-client.cpp',
+      '../elder-terms-file-transfer/src/webdav/webdav-metadata.cpp',
+      '../elder-terms-file-transfer/src/webdav/webdav-stream.cpp',
+      '../elder-terms-file-transfer/src/webdav/webdav-url.cpp',
       '../elder-terms-file-transfer/src/tls/certificate-policy.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-job.cpp'],
     dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep,
-                   file_transfer_dep, libcurl_dep, openssl_dep])
+                   file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep])
   if get_option('build_tests') and find_program('xvfb-run', required: false).found()
     test('wx-terminal-profile', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-profile.sh'), wx_terminal], timeout: 30)
@@ -928,6 +936,15 @@ if wxgtk_dep.found()
       args: ['-a', files('tests/wx-remote-launcher.sh'), wx_terminal], timeout: 30)
     test('wx-ftp-launcher', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-ftp-launcher.sh'), wx_terminal], timeout: 40)
+    test('wx-http-launcher', find_program('xvfb-run'),
+      args: ['-a', files('tests/wx-http-launcher.sh'), wx_terminal], timeout: 55)
+    foreach scenario : [['http', 'download'], ['http', 'cancel'], ['https', 'approve'],
+                        ['https', 'cancel'], ['https', 'reject'], ['webdav', 'roundtrip'],
+                        ['webdav', 'cancel'], ['webdav', 'collision'], ['http', 'readonly']]
+      test('wx-' + scenario[0] + '-' + scenario[1], find_program('xvfb-run'),
+        args: ['-a', find_program('node').full_path(), files('tests/wx-terminal-web.mts'), wx_terminal] + scenario,
+        timeout: 65)
+    endforeach
     foreach scenario : [['none', 'approve'], ['none', 'cancel'], ['explicit', 'approve'],
                         ['explicit', 'reject'], ['explicit', 'mismatch'], ['explicit', 'cancel'],
                         ['implicit', 'trusted']]

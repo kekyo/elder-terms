@@ -6,7 +6,10 @@
 #include "wx-file-profile.h"
 #include "wx-transfer-window.h"
 #include "../ftp/ftp-client.h"
+#include "../http/http-client.h"
+#include "../webdav/webdav-client.h"
 
+#include <elder-terms/settings/http-settings.h>
 #include <elder-terms/settings/settings-store-io.h>
 #include <elder-terms/settings/ssh-proxy-settings.h>
 #include <memory>
@@ -46,20 +49,56 @@ static cardio::promise<bool> confirm_certificate(const TlsCertificateFailure &fa
   co_return answer == wxID_YES;
 }
 
-static cardio::promise<std::shared_ptr<RemoteFileClient>> connect_ftp(
-    FtpConnectionSettings settings, std::vector<std::string> errors, cardio::cancellation stop) {
-  stop.throw_if_cancellation_requested();
-  if (!errors.empty()) throw std::runtime_error(errors.front());
-  if (settings.username.empty()) settings.username = g_get_user_name();
+static std::string request_password(const wxString &caption, std::string &username,
+                                    const std::string &address, cardio::cancellation stop) {
+  if (username.empty()) username = g_get_user_name();
   wxPasswordEntryDialog dialog(wxTheApp->GetTopWindow(),
-      wxString::FromUTF8(settings.username + "@" + settings.address), _("FTP password"));
-  if (dialog.ShowModal() != wxID_OK) throw std::runtime_error("FTP login canceled");
+      wxString::FromUTF8(username + "@" + address), caption);
+  if (dialog.ShowModal() != wxID_OK) throw std::runtime_error("Login canceled");
+  stop.throw_if_cancellation_requested();
+  return dialog.GetValue().utf8_string();
+}
+
+static cardio::promise<std::shared_ptr<RemoteFileClient>> connect_ftp(
+    FtpConnectionSettings settings, cardio::cancellation stop) {
   stop.throw_if_cancellation_requested();
   FtpClientOpenOptions options;
+  options.password = request_password(_("FTP password"), settings.username, settings.address, stop);
   options.connection = std::move(settings);
-  options.password = dialog.GetValue().utf8_string();
   options.confirm_certificate = confirm_certificate;
   co_return co_await open_ftp_client_async(std::move(options), stop);
+}
+
+static cardio::promise<std::shared_ptr<RemoteFileClient>> connect_http(
+    HttpConnectionSettings settings, cardio::cancellation stop) {
+  stop.throw_if_cancellation_requested();
+  if (settings.base_url.empty()) throw std::invalid_argument("HTTP base URL is required");
+  HttpClientOpenOptions options;
+  if (settings.authentication != HttpAuthentication::none)
+    options.password = request_password(_("HTTP password"), settings.username, settings.address, stop);
+  options.transport = {.scheme = settings.scheme, .address = settings.address, .port = settings.port,
+      .authentication = settings.authentication, .username = settings.username, .ca_file = settings.ca_file,
+      .prompt_certificate = settings.prompt_certificate, .connect_timeout_seconds = settings.connect_timeout_seconds,
+      .idle_timeout_seconds = settings.idle_timeout_seconds, .validation_errors = settings.validation_errors};
+  options.base_url = settings.base_url;
+  options.start_url = settings.start_url;
+  options.confirm_certificate = confirm_certificate;
+  co_return co_await open_http_client_async(std::move(options), stop);
+}
+
+static cardio::promise<std::shared_ptr<RemoteFileClient>> connect_webdav(
+    WebdavConnectionSettings settings, cardio::cancellation stop) {
+  stop.throw_if_cancellation_requested();
+  WebdavClientOpenOptions options;
+  if (settings.authentication != WebdavAuthentication::none)
+    options.password = request_password(_("WebDAV password"), settings.username, settings.address, stop);
+  options.connection = std::move(settings);
+  options.confirm_certificate = confirm_certificate;
+  co_return co_await open_webdav_client_async(std::move(options), stop);
+}
+
+static cardio::promise<std::shared_ptr<RemoteFileClient>> invalid_profile(const std::string &message) {
+  throw std::invalid_argument(message);
 }
 
 bool open_wx_file_profile(const std::filesystem::path &path, const std::filesystem::path &defaults,
@@ -70,7 +109,8 @@ bool open_wx_file_profile(const std::filesystem::path &path, const std::filesyst
   if (!g_key_file_load_from_file(file.get(), filename.c_str(), G_KEY_FILE_NONE, nullptr)) return false;
   std::unique_ptr<gchar, decltype(&g_free)> kind(
       g_key_file_get_string(file.get(), "general", "type", nullptr), g_free);
-  if (!kind || std::string_view(kind.get()) != "ftp") return false;
+  const std::string_view type = kind ? kind.get() : "";
+  if (type != "ftp" && type != "http" && type != "webdav") return false;
 
   std::vector<std::string> errors;
   auto gateway_store = create_inherited_settings_store(ssh_proxy_setting_definitions(), defaults);
@@ -79,24 +119,44 @@ bool open_wx_file_profile(const std::filesystem::path &path, const std::filesyst
   if (gateway.enabled || !gateway.validation_errors.empty())
     errors.emplace_back("This file service requires a direct connection. SSH proxy is configured.");
 
-  auto store = create_inherited_settings_store(ftp_connection_setting_definitions(), defaults);
+  auto store = create_inherited_settings_store(type == "http" ? http_connection_setting_definitions() :
+      type == "webdav" ? webdav_connection_setting_definitions() : ftp_connection_setting_definitions(), defaults);
   load_settings_store_from_key_file(&store, file.get(), &errors);
-  append_ftp_connection_warnings(store, &errors);
-  auto settings = ftp_connection_settings(store);
-  const auto service = settings.tls_mode == FtpTlsMode::none ? "FTP" : "FTPS";
   TransferWindowOptions options;
-  options.local_directory = settings.local_directory;
-  options.remote_directory = settings.remote_directory;
-  options.stop = stop_ftp_client_async;
+  std::string service;
+  OpenFileService open;
+  if (type == "http") {
+    auto settings = http_connection_settings(store);
+    service = settings.scheme == "https" ? "HTTPS" : "HTTP";
+    options.local_directory = settings.local_directory;
+    options.remote_directory = settings.start_url;
+    options.stop = stop_http_client_async;
+    open = [settings](cardio::cancellation stop) { return connect_http(settings, stop); };
+  } else if (type == "webdav") {
+    auto settings = webdav_connection_settings(store);
+    service = "WebDAV";
+    options.local_directory = settings.local_directory;
+    options.remote_directory = settings.remote_directory;
+    options.stop = stop_webdav_client_async;
+    open = [settings](cardio::cancellation stop) { return connect_webdav(settings, stop); };
+  } else {
+    append_ftp_connection_warnings(store, &errors);
+    auto settings = ftp_connection_settings(store);
+    service = settings.tls_mode == FtpTlsMode::none ? "FTP" : "FTPS";
+    options.local_directory = settings.local_directory;
+    options.remote_directory = settings.remote_directory;
+    options.stop = stop_ftp_client_async;
+    open = [settings](cardio::cancellation stop) { return connect_ftp(settings, stop); };
+  }
+  if (!errors.empty()) {
+    open = [message = errors.front()](cardio::cancellation) { return invalid_profile(message); };
+  }
   // Keep the dispatcher until the wx frame and its completed promises are released.
   options.closed = [runtime = std::make_shared<FileDispatcher>(), done = std::move(closed)] {
     wxTheApp->CallAfter(done);
   };
   WxTransferWindow *window = nullptr;
-  show_transfer_window(window, service,
-      [settings = std::move(settings), errors = std::move(errors)](cardio::cancellation stop) {
-        return connect_ftp(settings, errors, stop);
-      }, std::move(options));
+  show_transfer_window(window, service, std::move(open), std::move(options));
   return true;
 }
 

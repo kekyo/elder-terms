@@ -17,12 +17,17 @@
 
 #include <cardio.h>
 #include <curl/curl.h>
+#include <glib.h>
 #include <elder-terms/http-authentication.h>
 #include "../tls/certificate-failure.h"
 #include "../file-transfer/remote-file-client.h"
+#ifndef _WIN32
 #include "../../../shared/src/connection-runtime/ssh/ssh-socks-proxy.h"
+#endif
 
 namespace elder_terms {
+
+struct SshSocksProxy;
 
 /** Protocol-independent settings for one immutable HTTP transport. */
 struct CurlHttpSettings {

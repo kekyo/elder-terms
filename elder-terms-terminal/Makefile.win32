@@ -21,12 +21,13 @@ CPPFLAGS += -DUNICODE -D_UNICODE -DCARDIO_SHARED_LIB=1
 CPPFLAGS += $(shell $(WX_CONFIG) --cxxflags)
 CPPFLAGS += -I$(BOXRIG_PREFIX)/include -I../deps/cardio/include
 CPPFLAGS += -I../shared/include -I$(GLIB_PREFIX)/include -I$(GLIB_PREFIX)/include/glib-2.0 -I$(GLIB_PREFIX)/lib/glib-2.0/include
+CPPFLAGS += -I$(GLIB_PREFIX)/include/libxml2
 CXXFLAGS += -std=c++20 -Wall -Wextra -Werror
 LDFLAGS += -L$(BOXRIG_PREFIX)/lib -L$(CARDIO_LIB_DIR) -L$(GLIB_PREFIX)/lib
 LDLIBS += $(shell $(WX_CONFIG) --libs core,base) -lcardio
 LDLIBS += -Wl,--start-group -lboxrig-win32 -lboxrig-session -lboxrig-ui -lboxrig -Wl,--end-group
 LDLIBS += -lglib-2.0 -lssh -lws2_32 -limm32 -lgdi32 -lcomctl32 -lole32 -luuid -lshell32 -luser32
-LDLIBS += -lcurl -lssl -lcrypto
+LDLIBS += -lcurl -lssl -lcrypto -lxml2
 
 SOURCES := src/wx/terminal-app.cpp src/wx/terminal-win32.cpp src/wx/ssh-win32.cpp src/wx/ssh-relay-win32.cpp src/wx/remote-win32.cpp src/wx/telnet-win32.cpp src/wx/serial-win32.cpp
 OBJECTS := $(addprefix $(BUILD_DIR)/,$(SOURCES:.cpp=.o))
@@ -36,6 +37,9 @@ OBJECTS += $(BUILD_DIR)/transfer/wx-local-list.o
 OBJECTS += $(BUILD_DIR)/transfer/wx-file-profile.o $(BUILD_DIR)/ftp-settings.o
 OBJECTS += $(BUILD_DIR)/files/ftp/ftp-client.o $(BUILD_DIR)/files/ftp/ftp-metadata.o
 OBJECTS += $(BUILD_DIR)/files/ftp/curl-ftp-session.o $(BUILD_DIR)/files/tls/certificate-policy.o
+OBJECTS += $(BUILD_DIR)/http-settings.o $(BUILD_DIR)/webdav-settings.o $(BUILD_DIR)/http-url.o
+OBJECTS += $(addprefix $(BUILD_DIR)/files/http/,http-client.o http-crawler.o curl-http-session.o curl-http-stream.o)
+OBJECTS += $(addprefix $(BUILD_DIR)/files/webdav/,webdav-client.o webdav-stream.o webdav-url.o webdav-metadata.o)
 OBJECTS += $(BUILD_DIR)/launcher/wx-local-launcher.o $(BUILD_DIR)/launcher/connection-catalog.o
 OBJECTS += $(BUILD_DIR)/ssh-settings.o $(BUILD_DIR)/telnet-settings.o $(BUILD_DIR)/telnet-channel.o $(BUILD_DIR)/telnet-protocol.o $(BUILD_DIR)/ssh-proxy-settings.o
 OBJECTS += $(BUILD_DIR)/serial-settings.o $(BUILD_DIR)/serial-device-match.o
@@ -66,6 +70,10 @@ $(BUILD_DIR)/%-settings.o: ../shared/src/settings/%-settings.cpp Makefile.win32
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
+$(BUILD_DIR)/http-url.o: ../shared/src/http-url.cpp Makefile.win32
+	mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
 .PHONY: FORCE
 $(SETTINGS_LIBRARY): FORCE
 	$(MAKE) -C ../shared -f Makefile.win32 BUILD_DIR="$(SETTINGS_DIR)" GLIB_PREFIX="$(GLIB_PREFIX)" "$@"
@@ -87,7 +95,8 @@ stage: $(APPLICATION)
 	cp $(RUNTIME_PREFIX)/bin/libpcre2-8-0.dll $(BUILD_DIR)/
 	cp $(GLIB_PREFIX)/bin/libssh.dll $(GLIB_PREFIX)/bin/libcrypto-4-x64.dll $(BUILD_DIR)/
 	cp $(addprefix $(GLIB_PREFIX)/bin/,libcurl-4.dll libssl-4-x64.dll libbrotlidec.dll libbrotlicommon.dll libssh2-1.dll libnghttp2-14.dll libnghttp3-9.dll libngtcp2-16.dll libngtcp2_crypto_ossl-0.dll libpsl-5.dll libidn2-0.dll libunistring-5.dll) $(BUILD_DIR)/
-	cp $(RUNTIME_PREFIX)/bin/libzstd.dll $(BUILD_DIR)/
+	cp $(RUNTIME_PREFIX)/bin/libzstd.dll $(RUNTIME_PREFIX)/bin/zlib1.dll $(BUILD_DIR)/
+	cp $(GLIB_PREFIX)/bin/libxml2-16.dll $(BUILD_DIR)/
 	cp $(RUNTIME_PREFIX)/bin/libwinpthread-1.dll $(RUNTIME_PREFIX)/bin/libz-1.dll $(BUILD_DIR)/
 	cp $(shell $(CXX) -print-file-name=libstdc++-6.dll) $(shell $(CXX) -print-file-name=libgcc_s_seh-1.dll) $(BUILD_DIR)/
 
@@ -109,6 +118,12 @@ test-sftp: stage
 test-ftp: stage
 	set -e; for scenario in 'none approve' 'none cancel' 'explicit approve' 'explicit reject' 'explicit mismatch' 'explicit cancel' 'implicit trusted'; do \
 		timeout 85 xvfb-run -a tests/wx-terminal-ftp.sh "$(abspath $(APPLICATION))" "$(FTP_TEST_SERVER)" $$scenario; \
+	done
+
+.PHONY: test-web
+test-web: stage
+	set -e; for scenario in 'http download' 'http cancel' 'https approve' 'https reject' 'https cancel' 'webdav roundtrip' 'webdav cancel' 'webdav collision' 'http readonly'; do \
+		timeout 85 xvfb-run -a node tests/wx-terminal-web.mts "$(abspath $(APPLICATION))" $$scenario; \
 	done
 
 $(BUILD_DIR)/telnet-channel.o: src/telnet-channel.cpp Makefile.win32

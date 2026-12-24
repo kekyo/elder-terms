@@ -144,19 +144,65 @@ static int timer_changed(CURLM *, long milliseconds, void *data) noexcept {
   return 0;
 }
 
+#ifdef _WIN32
+struct HttpSocketEvent {
+  curl_socket_t socket;
+  WSAEVENT event = WSACreateEvent();
+  ~HttpSocketEvent() {
+    if (event == WSA_INVALID_EVENT) return;
+    // The session joins all watchers before curl may close or reuse the socket.
+    (void)WSAEventSelect(socket, nullptr, 0);
+    WSACloseEvent(event);
+  }
+};
+#endif
+
 static cardio::promise<void> observe_socket_async(
     std::shared_ptr<cardio::promise_source<HttpWake>> winner,
     curl_socket_t socket, int interest, cardio::cancellation cancellation) {
   try {
+    int selected = 0;
+#ifdef _WIN32
+    HttpSocketEvent watch{socket};
+    long events = FD_CLOSE;
+    if (interest & CURL_POLL_IN) events |= FD_READ;
+    if (interest & CURL_POLL_OUT) events |= FD_CONNECT | FD_WRITE;
+    if (watch.event == WSA_INVALID_EVENT || WSAEventSelect(socket, watch.event, events))
+      throw std::runtime_error("Cannot monitor HTTP socket");
+    // FD_WRITE fires on connect and after a blocked send. curl can ask for
+    // another chunk while the socket is still writable. Snapshot readiness
+    // once after registering the event, then await changes without a timer.
+    if (interest & CURL_POLL_OUT) {
+      fd_set writable;
+      FD_ZERO(&writable);
+      FD_SET(socket, &writable);
+      const timeval immediate{};
+      const int count = ::select(0, nullptr, &writable, nullptr, &immediate);
+      if (count == SOCKET_ERROR) throw std::runtime_error("Cannot inspect HTTP socket");
+      if (count > 0) {
+        winner->try_resolve(HttpWake{socket, CURL_CSELECT_OUT});
+        co_return;
+      }
+    }
+    const auto result = co_await cardio::from_win32_handle(watch.event, cancellation);
+    WSANETWORKEVENTS ready{};
+    if (result != cardio::win32_handle_event::signaled ||
+        WSAEnumNetworkEvents(socket, watch.event, &ready))
+      throw std::runtime_error("HTTP socket wait failed");
+    if (ready.lNetworkEvents & (FD_READ | FD_CLOSE)) selected |= CURL_CSELECT_IN;
+    if (ready.lNetworkEvents & (FD_WRITE | FD_CONNECT)) selected |= CURL_CSELECT_OUT;
+    for (const auto bit : {FD_CONNECT_BIT, FD_WRITE_BIT, FD_READ_BIT, FD_CLOSE_BIT})
+      if ((ready.lNetworkEvents & (1L << bit)) && ready.iErrorCode[bit]) selected |= CURL_CSELECT_ERR;
+#else
     auto events = cardio::fd_event::none;
     if (interest & CURL_POLL_IN) events |= cardio::fd_event::read;
     if (interest & CURL_POLL_OUT) events |= cardio::fd_event::write;
     const auto ready = co_await cardio::from_fd(socket, events, cancellation);
-    int selected = 0;
     if ((ready & cardio::fd_event::read) != cardio::fd_event::none) selected |= CURL_CSELECT_IN;
     if ((ready & cardio::fd_event::write) != cardio::fd_event::none) selected |= CURL_CSELECT_OUT;
     if ((ready & (cardio::fd_event::error | cardio::fd_event::hangup)) != cardio::fd_event::none)
       selected |= CURL_CSELECT_ERR;
+#endif
     winner->try_resolve(HttpWake{socket, selected});
   } catch (const cardio::canceled_exception &) {
   } catch (...) {
@@ -349,6 +395,9 @@ std::shared_ptr<CurlHttpSession> create_curl_http_session(
     CurlHttpSettings settings, std::string password,
     HttpCertificateConfirmation confirm_certificate, std::shared_ptr<SshSocksProxy> proxy) {
   if (!settings.validation_errors.empty()) throw std::invalid_argument(settings.validation_errors.front());
+#ifdef _WIN32
+  if (proxy) throw std::invalid_argument("HTTP via SSH is unavailable on Windows");
+#endif
   if (settings.scheme != "https" && settings.scheme != "http") throw std::invalid_argument("HTTP requires HTTP or HTTPS");
   static const HttpCurlGlobal global;
   (void)global;
@@ -434,7 +483,11 @@ static cardio::promise<CurlHttpResult> perform_http_attempt_async(
       static_cast<long>(mutation ? CURL_HTTP_VERSION_1_1 : CURL_HTTP_VERSION_NONE)));
   require_curl(curl_easy_setopt(easy, CURLOPT_URL, operation.request.url.c_str()));
   require_curl(curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, session->settings.scheme.c_str()));
+#ifdef _WIN32
+  const std::string proxy_url;
+#else
   const auto proxy_url = ssh_socks_proxy_url(session->proxy);
+#endif
   require_curl(curl_easy_setopt(easy, CURLOPT_PROXY, proxy_url.c_str()));
   // An explicit route must also override NO_PROXY/no_proxy from the environment.
   require_curl(curl_easy_setopt(easy, CURLOPT_NOPROXY, ""));
@@ -453,8 +506,7 @@ static cardio::promise<CurlHttpResult> perform_http_attempt_async(
     require_curl(curl_easy_setopt(easy, CURLOPT_SSL_CTX_DATA, session->certificates.get()));
   }
   require_curl(curl_easy_setopt(easy, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2)));
-  if (!session->settings.ca_file.empty())
-    require_curl(curl_easy_setopt(easy, CURLOPT_CAINFO, session->settings.ca_file.c_str()));
+  require_curl(configure_tls_trust(easy, session->settings.ca_file));
   require_curl(curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, static_cast<long>(session->settings.connect_timeout_seconds)));
   if (session->settings.authentication != HttpAuthentication::none) {
     const auto auth = session->settings.authentication;
@@ -609,7 +661,9 @@ cardio::promise<void> stop_curl_http_session_async(std::shared_ptr<CurlHttpSessi
   auto lock = std::move(co_await session->operations.lock());
   if (session->easy) curl_easy_cleanup(std::exchange(session->easy, nullptr));
   if (session->multi) curl_multi_cleanup(std::exchange(session->multi, nullptr));
+#ifndef _WIN32
   co_await stop_ssh_socks_proxy_async(session->proxy);
+#endif
 }
 
 } // namespace elder_terms

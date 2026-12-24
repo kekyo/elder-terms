@@ -87,12 +87,14 @@ class WxTransferWindow final : public wxFrame {
     return wxString::FromUTF8(name) + (directory ? "/" : "");
   }
 
-  cardio::promise<void> load(std::string identity, cardio::cancellation stop) {
+  cardio::promise<void> load(std::string identity, bool refresh_remote, cardio::cancellation stop) {
     auto directory = std::filesystem::absolute(local_path(local.address->GetValue().utf8_string()));
     auto entries = std::move(co_await list_wx_local_directory(directory, stop));
-    auto pending = client->browse_directory_async(std::move(identity), true, false, stop);
+    auto pending = client->browse_directory_async(std::move(identity), refresh_remote, false, stop);
     auto listing = std::move(co_await pending);
     stop.throw_if_cancellation_requested();
+    if (listing.resource_type != RemoteFileType::directory)
+      throw std::runtime_error("Select the file and choose Download");
     local_directory = std::move(directory);
     files = std::move(entries);
     snapshot = std::move(listing);
@@ -119,7 +121,8 @@ class WxTransferWindow final : public wxFrame {
       identity = client->child_path(snapshot.canonical_path, path_text(path.filename()));
     } else {
       const int index = remote.list->GetSelection();
-      if (index == wxNOT_FOUND || snapshot.entries.at(index).type != RemoteFileType::regular)
+      if (index == wxNOT_FOUND || (snapshot.entries.at(index).type != RemoteFileType::regular &&
+          snapshot.entries.at(index).type != RemoteFileType::unresolved))
         throw std::runtime_error("Select a remote regular file");
       const auto &entry = snapshot.entries.at(index);
       path = local_directory / download_filename(client->local_filename(entry));
@@ -127,13 +130,17 @@ class WxTransferWindow final : public wxFrame {
       total = entry.size;
     }
     auto job = run_wx_transfer_job(client, send, path, identity, total,
-        [this, total](std::uint64_t count) {
+        [this, total, send](std::uint64_t count) {
           if (total && *total) {
             const auto fraction = std::min(1.0, static_cast<double>(count) / *total);
-            progress->SetValue(static_cast<int>(fraction * 1000));
+            // Buffered uploads can still be awaiting a server response.
+            progress->SetValue(static_cast<int>(fraction * 990));
           } else progress->Pulse();
-          SetStatusText(wxString::Format(_("%llu bytes transferred"),
-                                         static_cast<unsigned long long>(count)));
+          if (send && total && count == *total)
+            SetStatusText(_("Waiting for the server to confirm the upload"));
+          else
+            SetStatusText(wxString::Format(send ? _("%llu bytes read for upload") :
+                _("%llu bytes downloaded"), static_cast<unsigned long long>(count)));
         }, stop);
     co_await job;
     progress->SetValue(1000);
@@ -160,13 +167,15 @@ class WxTransferWindow final : public wxFrame {
       if (action == Action::refresh) {
         if (!identity) identity = co_await client->resolve_input_path_async(
             remote.address->GetValue().utf8_string(), stop);
-        co_await load(*identity, stop);
+        co_await load(*identity, !snapshot.canonical_path.empty(), stop);
         SetTitle(service + " - elder-terms");
         SetStatusText(_("Double-click a directory to open it. Transfers create new files."));
       } else {
         co_await copy_file(action == Action::upload, stop);
         committed = true;
-        co_await load(snapshot.canonical_path, stop);
+        // A download leaves the remote directory intact. In particular, a
+        // second GET of a read-only page can fail after a successful transfer.
+        co_await load(snapshot.canonical_path, action == Action::upload, stop);
         SetTitle((action == Action::upload ? _("Uploaded") : _("Downloaded")) + " - " + service);
         SetStatusText(_("Transfer complete"));
       }
@@ -236,7 +245,8 @@ class WxTransferWindow final : public wxFrame {
       if (busy || !client || index == wxNOT_FOUND) return;
       if (&pane == &remote) {
         const auto &entry = snapshot.entries.at(index);
-        if (entry.type == RemoteFileType::directory) start(Action::refresh, entry.path);
+        if (entry.type == RemoteFileType::directory || entry.type == RemoteFileType::unresolved)
+          start(Action::refresh, entry.path);
       } else {
         const auto &entry = files.at(index);
         if (entry.directory) {
