@@ -74,3 +74,73 @@ measure_wx_terminal video overwrite 12 full
 ```
 
 行を連続して追加する`append`では2キー目、スクロール領域を設ける`transcript`では1キー目で、所定の位置の色を10秒以内に確認できなかった。起動時の行数の変更やスクロールで色の位置が変わる可能性がある。入力の欠落と観測位置のずれは区別できていない。この2条件は集計から除いた。
+
+### 起動時の行列数をそろえた後の再測定
+
+2026年12月25日に上記の2条件を調べ直した。ソフトウェア描画では、端末の初期値が80列×24行のままシェルが起動し、直後に112列×33行に変わっていた。画面の最下行に色を付ける `transcript` では、この変更で測定位置がずれた。端末の表示とシェルに通知する行列数が一致してから起動するようにした。初期表示の直後とキー入力後に `stty size` が同じ結果を返すことを[試験](../../../elder-terms-terminal/tests/wx-terminal-compact.sh)で確かめた。
+
+`append` では、初めてスクロールしたときに先頭行が下に9ピクセル移動していた。これは[boxrigの自動配置](https://github.com/kekyo/boxrig/blob/5cd85743c0e1c09aa2f453f6efeb2d03aab803d9/docs/ja/fonts-and-layout.md#L120)による。測定開始時点で履歴を100行入れ、スクロール開始後の配置で12キーを測った。履歴がない状態からの最初のスクロールは、この測定に含めていない。
+
+| 受信中の表示 | キー送出から表示までの中央値 | 同95パーセンタイル | 相手への到達までの中央値 | 同95パーセンタイル |
+| --- | ---: | ---: | ---: | ---: |
+| 行を追加する `append` | 22.609ms | 25.129ms | 0.762ms | 1.735ms |
+| 領域内をスクロールする `transcript` | 22.441ms | 26.598ms | 0.697ms | 2.752ms |
+| 3行目を書き換える `overwrite` | 27.256ms | 30.921ms | 0.993ms | 2.763ms |
+
+今回はタイトルバーと送受信表示を含むウインドウを録画した。3条件とも12キーの応答が順番に表示された。録画の冒頭、中間、末尾を目視で確認した。別の試験を並行実行していたため、数値は当該環境での参考値である。
+
+```bash
+export ELDER_LATENCY_BINARY="$PWD/.build/elder-terms-terminal/wx-terminal"
+for mode in append transcript overwrite; do
+  history_lines=0
+  if [ "$mode" = append ]; then history_lines=100; fi
+  output="artifacts/plan33/recording-$mode"
+  xvfb-run -a node elder-terms-terminal/tests/performance/run-latency.mts \
+    "$output" "$history_lines" plain "$mode" 12 12 cairo off 0 on full local
+  node elder-terms-terminal/tests/performance/analyze-latency.mts "$output"
+done
+```
+
+## 33.7 タブの移動前後と移動中の応答
+
+[既存の測定プログラム](../../../elder-terms-terminal/tests/terminal-docking-performance.mts)で同じ問い合わせと64KiBのデータを使い、両方の実装でローカル端末とSSH端末を改めて測った。12月25日に各条件で3回測定し、各回の中央値からさらに中央値を求めた。各回とも、問い合わせは28回中の最初の4回、64KiBの送信は12回中の最初の1回を集計から除いた。
+
+| 端末と測定区間 | 単独表示 | 2つのタブで表示 | 別ウインドウへ移動後 |
+| --- | ---: | ---: | ---: |
+| 既存GTK版のローカル端末、問い合わせ | 0.20ms | 0.29ms | 0.19ms |
+| wx版のローカル端末、問い合わせ | 0.15ms | 0.37ms | 0.15ms |
+| 既存GTK版のSSH端末、問い合わせ | 0.47ms | 0.30ms | 0.43ms |
+| wx版のSSH端末、問い合わせ | 0.32ms | 0.43ms | 0.24ms |
+| 既存GTK版のローカル端末、64KiBと問い合わせ | 3.18ms | 3.22ms | 3.45ms |
+| wx版のローカル端末、64KiBと問い合わせ | 3.10ms | 3.22ms | 9.10ms |
+| 既存GTK版のSSH端末、64KiBと問い合わせ | 52.11ms | 54.94ms | 51.27ms |
+| wx版のSSH端末、64KiBと問い合わせ | 54.21ms | 59.25ms | 54.54ms |
+
+wx版の測定では、2つ目のタブを開き、元のタブに切り替え、そのタブをF6で移した。測定後に元のウインドウへ戻した。3段階とも同じシェルのプロセスIDを確認した。既存版では別々のウインドウを結合してから切り離した。画面の広さや操作が異なるため、数値からプロセス構成だけの効果は判断できない。
+
+### 入力が再開するまでの測り方
+
+[共通のキー送出試験](../../../elder-terms-terminal/tests/terminal-docking-input.sh)では、タブを別ウインドウに移す直前に `x` を送った。移動先の表示を確認してフォーカスを移し、`y` を送った。同じシェルがこの順で2文字を受け取ったことを確認し、受け取った時刻の差を測った。
+
+| 端末 | 1回目 | 2回目 | 3回目 | 中央値 |
+| --- | ---: | ---: | ---: | ---: |
+| 既存GTK版のローカル端末 | 105.3ms | 122.2ms | 112.8ms | 112.8ms |
+| wx版のローカル端末 | 85.7ms | 94.8ms | 100.0ms | 94.8ms |
+| 既存GTK版のSSH端末 | 112.3ms | 148.8ms | 139.3ms | 139.3ms |
+| wx版のSSH端末 | 67.4ms | 72.2ms | 86.1ms | 72.2ms |
+
+測定区間には移動のショートカット、X11で移動先を見つける時間、フォーカスの移動を含む。今回はどちらの接続でもwx版で次の入力が早く届いた。一方、移動後のローカル端末で64KiBを処理する時間はwx版で5.14〜15.33msとばらついた。ほかの試験も並行していたため、処理速度が安定して向上するとは言えない。
+
+[移動中の試験](../../../elder-terms-terminal/tests/wx-terminal-tabs.sh)では、毎回違う列にカーソルを置き、端末からその位置を読み取った。録画中の180回の応答はすべて順序と内容が一致した。隣り合う応答の間隔は最長57.931msだった。この値には試験側が毎回入れる3msの待ち時間とプロセスの実行待ちも含む。利用者のキー入力が実際に停止した時間は、この値からは分からない。
+
+```bash
+export ELDER_WX_TERMINAL="$PWD/.build/elder-terms-terminal/wx-terminal"
+node elder-terms-terminal/tests/terminal-docking-performance.mts --local
+node elder-terms-terminal/tests/terminal-docking-performance.mts --ssh
+ELDER_WX_TAB_VIDEO="$PWD/artifacts/plan33/tabs.mkv" \
+  xvfb-run -a elder-terms-terminal/tests/wx-terminal-tabs.sh "$ELDER_WX_TERMINAL"
+ELDER_WX_COMPACT_VIDEO="$PWD/artifacts/plan33/header.mkv" \
+  xvfb-run -a elder-terms-terminal/tests/wx-terminal-compact.sh "$ELDER_WX_TERMINAL"
+```
+
+上の2つの測定にはKWinのX11版を使った。`ELDER_WX_TERMINAL` を指定しない場合は従来どおりGTK3版を測る。録画にはFFmpegを使う。

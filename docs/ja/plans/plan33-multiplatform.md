@@ -10,7 +10,9 @@ macOSへの移植は将来の課題です。今回の実装では、端末の表
 
 実装後の状況は[移植記録](./plan33-implementation.md)と[Linux版の比較基準](./plan33-linux-baseline.md)にまとめました。
 
-Linuxで既存の設定画面をwxWidgetsに組み込むと、[16条件のすべてでGTK3版と配置が一致](#wxgtkで現行の画面配置をどこまで保てるか)しました。Windowsへの移植では[libdsmの警告とlibnfsのAPI差異](#windows向けの外部ライブラリの調査)が残っています。[移植は7段階](#移植の順序と各段階の完了条件)で進めます。
+Linuxで既存の設定画面をwxWidgetsに組み込むと、[16条件のすべてでGTK3版と配置が一致](#wxgtkで現行の画面配置をどこまで保てるか)しました。
+
+Windows向けの事前調査で課題になったのは、[libdsmの警告とlibnfsのAPI差異](#windows向けの外部ライブラリの調査)です。[移植の第6段階](#移植の順序と各段階の完了条件)で対処しました。ビルド方法とWineでの転送結果は、移植記録の[SMB1](./plan33-implementation.md#smb1のワーカー)と[NFS](./plan33-implementation.md#nfsのバージョンとファイル作成)で確認できます。
 
 ## 現行の画面とGTK3の依存範囲
 
