@@ -5,8 +5,12 @@
 
 #include "wx-local-launcher.h"
 #include "connection-catalog.h"
+#include "../../elder-terms-terminal/src/wx/terminal-host.h"
+#include "../../shared/src/settings/settings-path.h"
 
 #include <elder-terms/settings/local-session-settings.h>
+#include <memory>
+#include <glib.h>
 #include <wx/button.h>
 #include <wx/frame.h>
 #include <wx/listbox.h>
@@ -21,6 +25,18 @@
 
 namespace elder_terms {
 
+static std::string remote_kind(const std::filesystem::path &path) {
+  std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> file(
+      g_key_file_new(), &g_key_file_unref);
+  if (!g_key_file_load_from_file(file.get(), glib_filename(path).c_str(),
+                                 G_KEY_FILE_NONE, nullptr)) return {};
+  std::unique_ptr<gchar, decltype(&g_free)> kind(
+      g_key_file_get_string(file.get(), "general", "type", nullptr), g_free);
+  if (!kind) return {};
+  const std::string value = kind.get();
+  return value == "ssh" || value == "telnet" || value == "serial" ? value : "";
+}
+
 class LocalLauncher final : public wxFrame {
   struct Field {
     SettingKey key;
@@ -28,7 +44,8 @@ class LocalLauncher final : public wxFrame {
     wxButton *reset = nullptr;
   };
   const std::filesystem::path directory;
-  const std::function<bool(const LocalShellConnectionSettings &)> connect;
+  const std::function<bool(const LocalShellConnectionSettings &)> connect_local;
+  const std::function<bool(const RemoteConnectionProfile &)> connect_remote;
   std::vector<ConnectionProfile> profiles;
   std::optional<std::filesystem::path> current;
   SettingsStore inherited;
@@ -41,6 +58,7 @@ class LocalLauncher final : public wxFrame {
   Field command{local_command_line_setting_key()};
   Field type{local_terminal_type_setting_key()};
   bool dirty = false;
+  bool selected_remote = false;
 
   bool confirm_discard() {
     return !dirty || wxMessageBox(_("Discard unsaved changes?"), _("Connections"),
@@ -93,6 +111,7 @@ class LocalLauncher final : public wxFrame {
   void select(int index) {
     current.reset();
     dirty = false;
+    selected_remote = false;
     list->SetSelection(index);
     name->SetEditable(index == wxNOT_FOUND);
     store = create_local_shell_profile(inherited);
@@ -106,18 +125,24 @@ class LocalLauncher final : public wxFrame {
       auto loaded = load_local_shell_settings(*current, inherited);
       if (loaded.status == LocalShellSettingsLoadStatus::loaded)
         store = std::move(loaded.store);
+      else if (loaded.status == LocalShellSettingsLoadStatus::connection_kind_mismatch) {
+        selected_remote = !remote_kind(*current).empty();
+        if (!selected_remote) reason = _("Unsupported connection type").utf8_string();
+      }
       else
         reason = loaded.error;
     }
     show_field(command);
     show_field(type);
-    const bool editable = reason.empty();
-    pages->Enable(editable);
-    save->Enable(editable);
-    open->Enable(editable);
-    if (editable) {
+    const bool valid = reason.empty();
+    pages->Enable(valid && !selected_remote);
+    save->Enable(valid && !selected_remote);
+    open->Enable(valid);
+    if (valid) {
       title();
-      SetStatusText(_("F5 opens the connection. Inherit restores the default value."));
+      SetStatusText(selected_remote
+          ? _("F5 opens the saved connection.")
+          : _("F5 opens the connection. Inherit restores the default value."));
     } else {
       error(wxString::FromUTF8(reason));
     }
@@ -160,6 +185,15 @@ class LocalLauncher final : public wxFrame {
   }
 
   bool apply(bool persist) {
+    if (selected_remote) {
+      if (persist || !current || !open->IsEnabled()) return false;
+      if (!connect_remote(RemoteConnectionProfile{*current, {}})) {
+        error(_("Could not start the connection."));
+        return false;
+      }
+      Hide();
+      return true;
+    }
     if (!pages->IsEnabled()) return false;
     auto candidate = store;
     for (auto *field : {&command, &type}) {
@@ -174,7 +208,7 @@ class LocalLauncher final : public wxFrame {
       }
     }
     if (!persist) {
-      if (!connect(local_shell_connection_settings(candidate))) {
+      if (!connect_local(local_shell_connection_settings(candidate))) {
         error(_("Could not start the local shell."));
         return false;
       }
@@ -197,10 +231,12 @@ class LocalLauncher final : public wxFrame {
 
 public:
   LocalLauncher(const std::filesystem::path &root,
-      std::function<bool(const LocalShellConnectionSettings &)> start)
+      std::function<bool(const LocalShellConnectionSettings &)> start_local,
+      std::function<bool(const RemoteConnectionProfile &)> start_remote)
       : wxFrame(nullptr, wxID_ANY, "elder-terms"),
         directory(root.empty() ? default_connection_directory() : root / "connections"),
-        connect(std::move(start)) {
+        connect_local(std::move(start_local)),
+        connect_remote(std::move(start_remote)) {
     auto *main = new wxBoxSizer(wxVERTICAL);
     auto *split = new wxSplitterWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                         wxSP_LIVE_UPDATE | wxSP_3D);
@@ -287,8 +323,9 @@ public:
 };
 
 wxFrame *create_local_launcher(const std::filesystem::path &root,
-    std::function<bool(const LocalShellConnectionSettings &)> connect) {
-  return new LocalLauncher(root, std::move(connect));
+    std::function<bool(const LocalShellConnectionSettings &)> connect_local,
+    std::function<bool(const RemoteConnectionProfile &)> connect_remote) {
+  return new LocalLauncher(root, std::move(connect_local), std::move(connect_remote));
 }
 
 }

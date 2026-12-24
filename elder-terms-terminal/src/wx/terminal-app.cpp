@@ -202,7 +202,8 @@ public:
   bool OnInit() override {
     if ((argc == 2 || argc == 3) && argv[1] == "--launcher") {
       launcher = create_local_launcher(argc == 3 ? path_argument(argv[2]) : std::filesystem::path{},
-          [this](const LocalShellConnectionSettings &settings) { return open_terminal(settings); });
+          [this](const LocalShellConnectionSettings &settings) { return open_terminal(settings); },
+          [this](const RemoteConnectionProfile &profile) { return open_terminal(profile); });
       SetTopWindow(launcher);
       launcher->Show();
       return true;

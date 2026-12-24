@@ -13,15 +13,18 @@ class wxFrame;
 namespace elder_terms {
 
 struct LocalShellConnectionSettings;
+struct RemoteConnectionProfile;
 
 /**
- * Creates the local connection list and settings editor.
+ * Creates the connection list and local settings editor.
  * @param root Configuration directory containing global.ini and connections/.
  * An empty path selects the user's configuration directory.
- * @param connect Opens a shell and returns whether startup succeeded.
+ * @param connect_local Opens a shell and returns whether startup succeeded.
+ * @param connect_remote Opens a saved SSH, Telnet, or serial profile.
  * @return A wx-owned top-level frame. The caller controls its visibility.
  */
 wxFrame *create_local_launcher(const std::filesystem::path &root,
-    std::function<bool(const LocalShellConnectionSettings &)> connect);
+    std::function<bool(const LocalShellConnectionSettings &)> connect_local,
+    std::function<bool(const RemoteConnectionProfile &)> connect_remote);
 
 }
