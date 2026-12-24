@@ -2,7 +2,7 @@
 # One authenticated SSH shell must keep receiving input after a frame move.
 set -euo pipefail
 
-binary=$1
+binary=$(realpath "$1")
 sftp=false
 if [[ ${2:-} == --sftp ]]; then sftp=true; fi
 passphrase=
@@ -124,7 +124,7 @@ if [[ -n $passphrase ]]; then
   xdotool key Return
 fi
 if ! $wine_mode; then
-  main_window=$(xdotool search --sync --onlyvisible --name '^elder-terms$' | head -1)
+  main_window=$(timeout 15 xdotool search --sync --onlyvisible --name '^elder-terms$' | head -1)
   xdotool windowfocus --sync "$main_window"
 fi
 window=
