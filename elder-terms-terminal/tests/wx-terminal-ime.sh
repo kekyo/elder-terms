@@ -52,6 +52,10 @@ cat > "$temp/session.conf" <<'BUS'
 BUS
 dbus-daemon --config-file="$temp/session.conf" --fork --address="$DBUS_SESSION_BUS_ADDRESS" --print-pid=1 > "$temp/bus.pid"
 ibus-daemon --xim --single --panel=disable --config=disable --emoji-extension=disable --address "$IBUS_ADDRESS" -d
+# Daemonization returns before the private bus and its engines are ready.
+until [[ -S "$temp/run/ibus.sock" ]] && ibus list-engine 2>/dev/null | grep -q mozc-jp; do
+  sleep .05
+done
 "$1" &
 pid=$!
 for phase in ready moved; do
@@ -66,7 +70,6 @@ for phase in ready moved; do
     window=$(xdotool search --sync --onlyvisible --name '^ime-moved$' | head -1)
     xdotool windowfocus --sync "$window"
   fi
-  ibus list-engine | grep -q mozc-jp
   ibus engine mozc-jp || [[ $(ibus engine) == mozc-jp ]]
   [[ $(ibus engine) == mozc-jp ]]
   xdotool key --delay 150 k a n j i space Return Return
