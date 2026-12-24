@@ -47,7 +47,12 @@ $(BUILD_DIR)/launcher/%.o: ../elder-terms/src/%.cpp Makefile.win32
 $(SETTINGS_LIBRARY): FORCE
 	$(MAKE) -C ../shared -f Makefile.win32 BUILD_DIR="$(SETTINGS_DIR)" GLIB_PREFIX="$(GLIB_PREFIX)" "$@"
 
-$(APPLICATION): $(OBJECTS) $(SETTINGS_LIBRARY)
+# The wxWidgets resource includes the per-monitor v2 application manifest.
+$(BUILD_DIR)/wx-resources.o: $(WX_PREFIX)/include/wx-3.2/wx/msw/wx.rc Makefile.win32
+	mkdir -p $(dir $@)
+	$(shell $(WX_CONFIG) --rescomp) --define wxUSE_DPI_AWARE_MANIFEST=2 -O coff -i $< -o $@
+
+$(APPLICATION): $(OBJECTS) $(BUILD_DIR)/wx-resources.o $(SETTINGS_LIBRARY)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 # Use DLLs from the same cross toolchain as the import libraries.

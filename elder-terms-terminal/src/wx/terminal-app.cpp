@@ -76,7 +76,7 @@ class TerminalApp final : public wxApp {
   void move() {
     auto *next = create_frame();
     next->SetTitle(frame->GetTitle());
-    next->SetClientSize(frame->GetClientSize());
+    next->SetClientSize(next->FromDIP(frame->ToDIP(frame->GetClientSize())));
     // Keep the previous parent alive until the native move has succeeded.
     if (!panel->Reparent(next)) {
       next->Destroy();
@@ -112,7 +112,7 @@ class TerminalApp final : public wxApp {
     // Native terminal controls own Tab and Return, including IME commits.
     panel = new wxPanel(frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0);
     frame->GetSizer()->Add(panel, 1, wxEXPAND);
-    frame->SetClientSize(800, 500);
+    frame->SetClientSize(frame->FromDIP(wxSize(800, 500)));
     terminal = create_terminal_host(*panel, settings, [this] {
       stopping = true;
       // The final I/O completion can still be using the host on its stack.

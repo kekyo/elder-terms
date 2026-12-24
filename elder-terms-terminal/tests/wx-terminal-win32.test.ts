@@ -86,6 +86,9 @@ it.runIf(directory)(
               (w) => w.focused && w.className === 'boxrig_terminal_component'
             );
             if (!component) throw new Error('No focused terminal control');
+            expect(frame.dpiAwareness).toBe('per-monitor-v2');
+            expect(component.dpiAwareness).toBe('per-monitor-v2');
+            expect(component.dpi).toBe(frame.dpi);
             return component;
           };
           const paste = async (

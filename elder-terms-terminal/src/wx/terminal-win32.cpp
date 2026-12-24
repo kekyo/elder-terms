@@ -125,8 +125,17 @@ class Win32TerminalHost final : public TerminalHost {
     });
   }
 
-  bool allocate() {
+  bool allocate(const wxSize &dpi) {
     if (!component || !parent) return false;
+    boxrig_font_rendering_policy policy{};
+    if (boxrig_win32_terminal_component_get_font_rendering_policy(component, &policy) !=
+        BOXRIG_UI_OK) return false;
+    if (dpi.x > 0 && dpi.y > 0 && (policy.dpi_x != dpi.x || policy.dpi_y != dpi.y)) {
+      policy.dpi_x = static_cast<float>(dpi.x);
+      policy.dpi_y = static_cast<float>(dpi.y);
+      if (boxrig_win32_terminal_component_set_font_rendering_policy(component, &policy) !=
+          BOXRIG_UI_OK) return false;
+    }
     const auto size = parent->GetClientSize();
     if (size.x <= 0 || size.y <= 0) return true;
     boxrig_ui_component_allocation allocation{};
@@ -293,7 +302,7 @@ public:
     if (boxrig_win32_terminal_component_create_child(GetModuleHandleW(nullptr),
             static_cast<HWND>(parent->GetHandle()), model, &component_config, &component) != BOXRIG_UI_OK)
       return report_failure("terminal child creation");
-    if (!allocate()) return report_failure("terminal allocation");
+    if (!allocate(parent->GetDPI())) return report_failure("terminal allocation");
     if (boxrig_win32_terminal_component_set_visible(component, true) != BOXRIG_UI_OK)
       return report_failure("terminal visibility");
     if (boxrig_win32_terminal_component_set_key_router(component, route_key, this) != BOXRIG_UI_OK)
@@ -305,9 +314,18 @@ public:
       return report_failure("terminal frame callback");
     auto token = alive;
     parent->Bind(wxEVT_SIZE, [this, token](wxSizeEvent &event) {
-      if (*token && !stopping && !allocate()) {
+      if (*token && !stopping && !allocate(parent->GetDPI()))
         report_failure("terminal resize");
-        stop();
+      event.Skip();
+    });
+    parent->Bind(wxEVT_DPI_CHANGED, [this, token](wxDPIChangedEvent &event) {
+      if (*token && !stopping) {
+        if (!allocate(event.GetNewDPI()) ||
+            boxrig_win32_terminal_component_resynchronize_ime_placement(component) ==
+                BOXRIG_WIN32_IME_PLACEMENT_ERROR)
+          report_failure("terminal DPI change");
+        else
+          request_frame(this);
       }
       event.Skip();
     });
@@ -337,7 +355,7 @@ public:
         boxrig_win32_terminal_component_reparent(component, target) != BOXRIG_UI_OK) {
       return report_failure("terminal reparent");
     }
-    if (!allocate() ||
+    if (!allocate(parent->GetDPI()) ||
         boxrig_win32_terminal_component_resynchronize_ime_placement(component) ==
             BOXRIG_WIN32_IME_PLACEMENT_ERROR) {
       return report_failure("terminal relocation");
