@@ -4,6 +4,9 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "main-window.h"
+#ifdef ELDER_TERMS_WXGTK
+#include "wx-launcher.h"
+#endif
 
 #include <filesystem>
 #include <iostream>
@@ -143,6 +146,9 @@ void destroy_launcher_main_window(LauncherMainWindow *main_window) {
   if (main_window == nullptr || main_window->builder == nullptr) {
     return;
   }
+#ifdef ELDER_TERMS_WXGTK
+  release_wx_launcher(*main_window);
+#endif
   g_object_unref(main_window->builder);
   main_window->builder = nullptr;
 }

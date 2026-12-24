@@ -46,6 +46,9 @@
 #include "hotkey-backend.h"
 #include "hotkey-setup.h"
 #include "main-window.h"
+#ifdef ELDER_TERMS_WXGTK
+#include "wx-launcher.h"
+#endif
 #include "tray-backend.h"
 
 namespace {
@@ -2028,6 +2031,21 @@ static void launch_saved_connection(
                        activation_token, loaded.store, file_transfer);
 }
 
+static void on_window_destroy(GtkWidget *, gpointer user_data);
+
+static void finish_main_window(ApplicationState *state) {
+#ifdef ELDER_TERMS_WXGTK
+  // Dispose the editor while its GTK controls still exist. wxWidgets will
+  // release the native window after GApplication returns.
+  if (state->main_window->wx) {
+    hide_wx_launcher(*state->main_window);
+    on_window_destroy(state->main_window->window, state);
+    return;
+  }
+#endif
+  gtk_widget_destroy(state->main_window->window);
+}
+
 static void perform_pending_action(ApplicationState *state,
                                    PendingAction action) {
   if (action.kind == PendingActionKind::select) {
@@ -2038,14 +2056,14 @@ static void perform_pending_action(ApplicationState *state,
     show_empty_details(state);
     populate_profile_rows(state);
   } else if (action.kind == PendingActionKind::close) {
-    gtk_widget_destroy(state->main_window->window);
+    finish_main_window(state);
   } else if (action.kind == PendingActionKind::quit) {
     state->quitting = true;
-    gtk_widget_destroy(state->main_window->window);
+    finish_main_window(state);
   } else if (action.kind == PendingActionKind::restart) {
     state->restart_requested = true;
     state->quitting = true;
-    gtk_widget_destroy(state->main_window->window);
+    finish_main_window(state);
   }
 }
 
@@ -2758,7 +2776,11 @@ static void present_main_window(
         GTK_WINDOW(state->main_window->window),
         activation_token->c_str());
   }
+#ifdef ELDER_TERMS_WXGTK
+  show_wx_launcher(*state->main_window);
+#else
   gtk_widget_show_all(state->main_window->window);
+#endif
   enable_connection_selection(state);
   if (!activation_time.has_value()) {
     // StatusNotifierItem activation does not carry an event timestamp. A
@@ -2807,7 +2829,7 @@ static void request_application_quit(ApplicationState *state) {
     return;
   }
   state->quitting = true;
-  gtk_widget_destroy(state->main_window->window);
+  finish_main_window(state);
 }
 
 static gboolean on_window_delete(GtkWidget *, GdkEvent *, gpointer user_data) {
@@ -2815,7 +2837,11 @@ static gboolean on_window_delete(GtkWidget *, GdkEvent *, gpointer user_data) {
   if (state->tray_availability ==
           elder_terms::TrayBackendAvailabilityState::available &&
       !state->quitting) {
+#ifdef ELDER_TERMS_WXGTK
+    hide_wx_launcher(*state->main_window);
+#else
     gtk_widget_hide(state->main_window->window);
+#endif
     return TRUE;
   }
   if (!editor_is_dirty(state)) {
@@ -2890,6 +2916,16 @@ static bool initialize_main_window(ApplicationState *state) {
   gtk_container_add(
       GTK_CONTAINER(main_window->settings_container),
       elder_terms::settings_widget_root(state->settings_widget));
+#ifdef ELDER_TERMS_WXGTK
+  if (!elder_terms::attach_wx_launcher(*main_window, [state] {
+        if (!on_window_delete(state->main_window->window, nullptr, state))
+          finish_main_window(state);
+      })) {
+    std::cerr << "Cannot initialize wxGTK launcher\n";
+    on_window_destroy(main_window->window, state);
+    return false;
+  }
+#endif
 
   GtkTreeSelection *selection = gtk_tree_view_get_selection(
       GTK_TREE_VIEW(main_window->connection_list));
@@ -3476,7 +3512,7 @@ static void on_application_shutdown(GApplication *,
     state->tray_backend = nullptr;
   }
   if (state->main_window != nullptr && !state->window_destroyed) {
-    gtk_widget_destroy(state->main_window->window);
+    finish_main_window(state);
   }
   release_application_hold(state);
   state->dispatcher_group->shutdown();
@@ -3510,6 +3546,10 @@ int main(int argc, char **argv) {
     std::cerr << warning << '\n';
   }
   gtk_disable_setlocale();
+#ifdef ELDER_TERMS_WXGTK
+  wxInitializer wx_runtime;
+  if (!wx_runtime.IsOk()) return 1;
+#endif
 
   int application_result = 1;
   bool restart_requested = false;

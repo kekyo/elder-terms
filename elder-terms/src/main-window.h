@@ -18,6 +18,10 @@ inline constexpr int launcher_connection_icon_column = 3;
  * Widgets loaded from the launcher UI definition.
  */
 struct LauncherMainWindow {
+#ifdef ELDER_TERMS_WXGTK
+  /** Optional wxGTK frame, released before the builder. */
+  struct WxLauncher *wx = nullptr;
+#endif
   /** Builder owning UI objects. */
   GtkBuilder *builder = nullptr;
   /** Top-level launcher window. */

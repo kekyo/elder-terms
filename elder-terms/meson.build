@@ -20,6 +20,17 @@ configure_file(
   configuration: elder_terms_launcher_configuration,
 )
 
+wxgtk_dep = dependency('wxwidgets', version: '>=3.2', modules: ['core', 'base'],
+  required: get_option('wxgtk'))
+launcher_host_sources = ['src/main-window.cpp']
+launcher_host_args = ['-I' + gestament_include_dir]
+launcher_host_deps = [elder_terms_dep, elder_terms_launcher_gtk_dep]
+if wxgtk_dep.found()
+  launcher_host_sources += ['src/wx-launcher.cpp']
+  launcher_host_args += ['-DELDER_TERMS_WXGTK']
+  launcher_host_deps += [wxgtk_dep]
+endif
+
 elder_terms_launcher = executable(
   'elder-terms',
   [
@@ -28,21 +39,17 @@ elder_terms_launcher = executable(
     'src/control-socket.cpp',
     'src/hotkey-backend.cpp',
     'src/hotkey-setup.cpp',
-    'src/main-window.cpp',
+    launcher_host_sources,
     'src/main.cpp',
     'src/tray-backend.cpp',
   ],
-  cpp_args: [
-    '-I' + gestament_include_dir,
-  ],
+  cpp_args: launcher_host_args,
   include_directories: elder_terms_launcher_include_dir,
-  dependencies: [
+  dependencies: launcher_host_deps + [
     jemalloc_dep,
     cardio_dep,
-    elder_terms_dep,
     elder_terms_launcher_gdk_pixbuf_dep,
     elder_terms_launcher_gio_dep,
-    elder_terms_launcher_gtk_dep,
     elder_terms_launcher_x11_dep,
     elder_terms_launcher_xml_dep,
   ],
@@ -52,6 +59,22 @@ elder_terms_launcher = executable(
 )
 
 if get_option('build_tests')
+if wxgtk_dep.found()
+  wx_layout = executable('wx-layout', 'tests/wx-layout.cpp', launcher_host_sources,
+    cpp_args: launcher_host_args,
+    include_directories: elder_terms_launcher_include_dir,
+    dependencies: launcher_host_deps + [cardio_dep])
+  foreach backend : ['x11', 'wayland']
+    if backend == 'wayland' and not find_program('weston', required: false).found()
+      continue
+    endif
+    foreach scale : ['1', '2']
+      test('wx-layout-' + backend + '-' + scale, find_program('xvfb-run'),
+        args: ['-a', '-s', '-screen 0 3500x2200x24', files('tests/wx-layout.sh'), wx_layout, backend, scale],
+        timeout: 60)
+    endforeach
+  endforeach
+endif
 executable('tracked-window-child', 'tests/tracked-window-child.cpp',
   dependencies: elder_terms_dep)
 executable(

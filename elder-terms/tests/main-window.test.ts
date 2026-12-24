@@ -1900,6 +1900,64 @@ describe('elder-terms main window', () => {
     );
   });
 
+  it('opens the saved connection with Return after restarting', async (context) => {
+    let saved = '';
+    await runLauncherGtkTest(
+      context,
+      prepareProfiles,
+      async ({ app, connections }) => {
+        await beginDirtyConnectionEdit(app, 91);
+        const save = expectElementKind(
+          await app.getById('apply_button'),
+          'button'
+        );
+        await save.click();
+        await waitForResult(async () => {
+          saved = await readFile(join(connections, 'Alpha.ini'), 'utf8');
+          expect(saved).toContain('width=91');
+        });
+      }
+    );
+
+    const terminal = await createFakeTerminal();
+    try {
+      await runLauncherGtkTest(
+        context,
+        async (connections) => {
+          await writeFile(join(connections, 'Alpha.ini'), saved);
+        },
+        async ({ app, connections }) => {
+          await selectConnectionRow(
+            app,
+            await app.getById('connection_list'),
+            0
+          );
+          const width = expectElementKind(
+            await app.getById('settings_terminal_width_entry'),
+            'entry'
+          );
+          await waitForResult(async () =>
+            expect(await width.text()).toBe('91')
+          );
+          await app.input.pressKey('Return');
+          await waitForResult(async () => {
+            const launch = await readLaunchCapture(terminal.capture);
+            expect(launch.args).toEqual(['-c', join(connections, 'Alpha.ini')]);
+          });
+        },
+        {
+          args: [],
+          env: {
+            ELDER_TERMS_TEST_CAPTURE: terminal.capture,
+            ELDER_TERMS_TERMINAL_PATH: terminal.executable,
+          },
+        }
+      );
+    } finally {
+      await terminal.release();
+    }
+  });
+
   it('duplicates a saved connection from its context menu', async (context) => {
     await runLauncherGtkTest(
       context,

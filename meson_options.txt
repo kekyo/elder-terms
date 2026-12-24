@@ -32,3 +32,10 @@ option(
   value: '',
   description: 'Version embedded in the running elder-terms applications',
 )
+
+option(
+  'wxgtk',
+  type: 'feature',
+  value: 'disabled',
+  description: 'Host the Linux launcher in wxWidgets using the GTK3 backend',
+)
