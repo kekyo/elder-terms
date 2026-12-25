@@ -6,6 +6,7 @@
 #include "../src/wx-local-launcher.h"
 #include "../src/wx-launcher-global.h"
 
+#include <elder-terms/settings.h>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -212,7 +213,34 @@ public:
     elder_terms::WxLauncherGlobalDialog global_dialog(launcher, root / "global.ini");
     auto *global_width = dynamic_cast<wxTextCtrl *>(
         find_named(&global_dialog, "global-terminal-width"));
-    CallAfter([&global_dialog, global_width] {
+    bool complete = true;
+    if (find_named(&global_dialog, "global-general-icon") ||
+        find_named(&global_dialog, "global-general-open_connection")) {
+      std::fputs("The global editor offers connection-only options\n", stderr);
+      complete = false;
+    }
+    const auto defaults = elder_terms::create_default_settings(
+        elder_terms::default_terminal_display_settings(14), "Local");
+    for (const auto &entry : defaults.entries) {
+      const auto &key = entry.definition.key;
+      // Connection identity and theme are edited by the General page.
+      if (key.section == "general" && (key.name == "name" || key.name == "type" ||
+          key.name == "connection_id" || key.name == "theme")) continue;
+      const auto id = key.section + "-" + key.name;
+      const auto control = id == "serial-device" ? id : "setting-" + id;
+      if (!find_named(notebook, wxString::FromUTF8(control))) {
+        std::fprintf(stderr, "Missing connection field %s\n", id.c_str());
+        complete = false;
+      }
+      if (elder_terms::setting_is_inheritable(key) &&
+          !find_named(&global_dialog, wxString::FromUTF8("global-" + id))) {
+        std::fprintf(stderr, "Missing global default %s\n", id.c_str());
+        complete = false;
+      }
+    }
+    auto *default_port = dynamic_cast<wxTextCtrl *>(find_named(&global_dialog, "global-ssh-port"));
+    CallAfter([&global_dialog, global_width, default_port] {
+      if (default_port) default_port->SetValue("2222");
       if (global_width) global_width->SetValue("101");
       auto *save_button = global_dialog.FindWindow(wxID_SAVE);
       wxCommandEvent save_global(wxEVT_BUTTON, wxID_SAVE);
@@ -222,7 +250,8 @@ public:
     const auto global_result = global_dialog.ShowModal();
     std::ifstream global_file(root / "global.ini");
     const std::string global_contents(std::istreambuf_iterator<char>(global_file), {});
-    const bool global_saved = global_width && global_result == wxID_SAVE &&
+    const bool global_saved = global_width && default_port &&
+        global_contents.find("port=2222") != std::string::npos && global_result == wxID_SAVE &&
         global_contents.find("width=101") != std::string::npos;
     launcher->Destroy();
     std::filesystem::remove_all(root);
@@ -236,7 +265,7 @@ public:
     if (!priorities_saved)
       std::fputs("Macro or hyperlink priority move failed\n", stderr);
     if (!global_saved) std::fputs("Application settings edit failed\n", stderr);
-    std::exit(navigation && usable_editors && aligned && common_pages && connection_pages && inherited &&
+    std::exit(complete && navigation && usable_editors && aligned && common_pages && connection_pages && inherited &&
               persisted && reset_to_global && theme_saved && rules_loaded && rule_saved &&
               priorities_saved &&
               global_saved ? 0 : 1);

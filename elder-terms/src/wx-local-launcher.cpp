@@ -17,7 +17,6 @@
 #include <array>
 #include <charconv>
 #include <deque>
-#include <iterator>
 #include <memory>
 #include <glib.h>
 #include <wx/button.h>
@@ -51,33 +50,6 @@ static std::string remote_kind(const std::filesystem::path &path) {
   return value == "ssh" || value == "telnet" || value == "serial" ||
       value == "ftp" || value == "http" || value == "webdav" ||
       value == "smb" || value == "nfs" ? value : "";
-}
-
-static std::vector<SettingDefinition> kind_definitions(const std::string &kind) {
-  std::vector<SettingDefinition> definitions;
-  const auto append = [&definitions](std::vector<SettingDefinition> values) {
-    definitions.insert(definitions.end(),
-                       std::make_move_iterator(values.begin()),
-                       std::make_move_iterator(values.end()));
-  };
-  if (kind.empty() || kind == "ssh") append(ssh_connection_setting_definitions());
-  if (kind.empty() || kind == "telnet") append(telnet_connection_setting_definitions());
-  if (kind.empty() || kind == "serial") append(serial_connection_setting_definitions());
-  if (kind.empty() || kind == "ftp") append(ftp_connection_setting_definitions());
-  if (kind.empty() || kind == "http") append(http_connection_setting_definitions());
-  if (kind.empty() || kind == "webdav") append(webdav_connection_setting_definitions());
-  if (kind.empty() || kind == "smb") append(smb_connection_setting_definitions());
-  if (kind.empty() || kind == "nfs") append(nfs_connection_setting_definitions());
-  if (kind.empty() || kind == "local") append(local_shell_connection_setting_definitions());
-  append(general_setting_definitions("elder-terms"));
-  definitions.push_back({.key = general_theme_setting_key(), .default_value = std::string(),
-                         .retain_invalid = true});
-  append(terminal_setting_definitions(default_terminal_display_settings(14)));
-  append(transfer_setting_definitions());
-  append(terminal_log_setting_definitions());
-  append(ssh_proxy_setting_definitions());
-  append(sftp_connection_setting_definitions());
-  return definitions;
 }
 
 static wxString shared_label(const SettingKey &key) {
@@ -118,7 +90,7 @@ static bool load_launcher_store(SettingsStore *store, const std::string &kind,
                               const std::optional<std::filesystem::path> &profile_path,
                               std::string *reason) {
   try {
-    *store = create_inherited_settings_store(kind_definitions(kind), global_path);
+    *store = create_inherited_settings_store(launcher_connection_definitions(kind), global_path);
   } catch (const std::exception &error) {
     *reason = error.what();
     return false;
@@ -130,7 +102,7 @@ static bool load_launcher_store(SettingsStore *store, const std::string &kind,
   // A theme may contain values for other transports. Validate the entire
   // catalog, but apply only the definitions used by this connection.
   context->catalog = load_settings_themes(context->theme_path,
-                                          create_settings_store(kind_definitions({})));
+                                          create_settings_store(launcher_connection_definitions({})));
   store->theme_context = context;
   if (!profile_path) return true;
   GError *error = nullptr;
@@ -201,12 +173,15 @@ class LocalLauncher final : public wxFrame {
 #ifdef _WIN32
   wxChoice *serial_ports = nullptr;
 #endif
-  std::array<Field, 9> ftp_fields{{
+  std::array<Field, 15> ftp_fields{{
       {ftp_address_setting_key()}, {ftp_port_setting_key()},
       {ftp_username_setting_key()}, {ftp_tls_mode_setting_key()},
       {ftp_certificate_error_action_setting_key()},
       {ftp_local_directory_setting_key()}, {ftp_remote_directory_setting_key()},
-      {ftp_data_connection_mode_setting_key()}, {ftp_ca_file_setting_key()}}};
+      {ftp_data_connection_mode_setting_key()}, {ftp_ca_file_setting_key()},
+      {ftp_tls_min_version_setting_key()}, {ftp_tls_max_version_setting_key()},
+      {ftp_tls_auth_order_setting_key()}, {ftp_tls_compatibility_setting_key()},
+      {ftp_tls_cipher_list_setting_key()}, {ftp_tls13_cipher_list_setting_key()}}};
   std::array<Field, 9> http_fields{{
       {http_setting_key("base_url")}, {http_setting_key("start_url")},
       {http_setting_key("authentication")}, {http_setting_key("username")},
@@ -760,12 +735,15 @@ public:
       }
 #endif
     }
-    const std::array<wxString, 9> ftp_labels{
+    const std::array<wxString, 15> ftp_labels{
         _("Server address"), _("Port"), _("Username"),
         _("TLS mode (none, explicit, implicit)"),
         _("Certificate failure (reject, prompt)"),
         _("Initial local directory"), _("Initial remote directory"),
-        _("Data connection (passive, active)"), _("CA certificate file")};
+        _("Data connection (passive, active)"), _("CA certificate file"),
+        _("Minimum TLS version"), _("Maximum TLS version"),
+        _("AUTH command preference"), _("TLS compatibility"),
+        _("TLS 1.2 and earlier ciphers"), _("TLS 1.3 ciphers")};
     for (std::size_t i = 0; i < ftp_fields.size(); ++i)
       add_field(*ftp, ftp_fields[i], ftp_labels[i]);
     const std::array<wxString, 9> http_labels{

@@ -7,17 +7,12 @@
 #include "connection-catalog.h"
 #include "../../shared/src/settings/settings-path.h"
 
-#include <elder-terms/settings/application-settings.h>
-#include <elder-terms/settings/general-settings.h>
-#include <elder-terms/settings/log-settings.h>
-#include <elder-terms/settings/sftp-settings.h>
-#include <elder-terms/settings/ssh-proxy-settings.h>
-#include <elder-terms/settings/terminal-settings.h>
-#include <elder-terms/settings/transfer-settings.h>
+#include <elder-terms/settings.h>
 
 #include <charconv>
 #include <algorithm>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <wx/button.h>
 #include <wx/notebook.h>
@@ -34,18 +29,40 @@ struct GlobalField {
   bool edited = false;
 };
 
-static std::vector<SettingDefinition> global_definitions() {
-  auto definitions = application_setting_definitions();
-  const auto append = [&definitions](std::vector<SettingDefinition> entries) {
-    definitions.insert(definitions.end(), std::make_move_iterator(entries.begin()),
-                       std::make_move_iterator(entries.end()));
+std::vector<SettingDefinition> launcher_connection_definitions(const std::string &kind) {
+  std::vector<SettingDefinition> definitions;
+  const auto append = [&definitions](std::vector<SettingDefinition> values) {
+    definitions.insert(definitions.end(),
+                       std::make_move_iterator(values.begin()),
+                       std::make_move_iterator(values.end()));
   };
+  if (kind.empty() || kind == "ssh") append(ssh_connection_setting_definitions());
+  if (kind.empty() || kind == "telnet") append(telnet_connection_setting_definitions());
+  if (kind.empty() || kind == "serial") append(serial_connection_setting_definitions());
+  if (kind.empty() || kind == "ftp") append(ftp_connection_setting_definitions());
+  if (kind.empty() || kind == "http") append(http_connection_setting_definitions());
+  if (kind.empty() || kind == "webdav") append(webdav_connection_setting_definitions());
+  if (kind.empty() || kind == "smb") append(smb_connection_setting_definitions());
+  if (kind.empty() || kind == "nfs") append(nfs_connection_setting_definitions());
+  if (kind.empty() || kind == "local") append(local_shell_connection_setting_definitions());
   append(general_setting_definitions("elder-terms"));
+  definitions.push_back({.key = general_theme_setting_key(), .default_value = std::string(),
+                         .retain_invalid = true});
   append(terminal_setting_definitions(default_terminal_display_settings(14)));
   append(transfer_setting_definitions());
   append(terminal_log_setting_definitions());
   append(ssh_proxy_setting_definitions());
   append(sftp_connection_setting_definitions());
+  return definitions;
+}
+
+static std::vector<SettingDefinition> global_definitions() {
+  auto definitions = application_setting_definitions();
+  for (auto &entry : launcher_connection_definitions({})) {
+    if (setting_is_inheritable(entry.key) &&
+        !(entry.key.section == "general" && entry.key.name == "type"))
+      definitions.push_back(std::move(entry));
+  }
   return definitions;
 }
 
@@ -113,12 +130,15 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
     pages->AddPage(page, title);
     return page;
   };
-  auto *application = add_page(_("Application"));
-  auto *terminal = add_page(_("Terminal"));
-  auto *transfer = add_page(_("Transfer"));
-  auto *logging = add_page(_("Logging"));
-  auto *proxy = add_page(_("SSH proxy"));
-  auto *sftp = add_page(_("SFTP"));
+  const std::map<std::string, wxScrolledWindow *> sections{
+      {"general", add_page(_("Application"))}, {"terminal", add_page(_("Terminal"))},
+      {"transfer", add_page(_("Transfer"))}, {"log", add_page(_("Logging"))},
+      {"ssh_proxy", add_page(_("SSH proxy"))}, {"sftp", add_page(_("SFTP"))},
+      {"local", add_page(_("Local"))}, {"ssh", add_page(_("SSH"))},
+      {"telnet", add_page(_("Telnet"))}, {"serial", add_page(_("Serial"))},
+      {"ftp", add_page(_("FTP/FTPS"))}, {"http", add_page(_("HTTP"))},
+      {"webdav", add_page(_("WebDAV"))}, {"smb", add_page(_("SMB"))},
+      {"nfs", add_page(_("NFS"))}};
   GError *load_error = nullptr;
   auto file = std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)>(
       g_key_file_new(), g_key_file_unref);
@@ -136,16 +156,7 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
   fields->reserve(draft->entries.size());
   for (const auto &entry : draft->entries) {
     const auto &key = entry.definition.key;
-    if (key.section == "general" &&
-        (key.name == "name" || key.name == "type" || key.name == "connection_id"))
-      continue;
-    auto *page = key.section == "general" ? application :
-        key.section == "terminal" ? terminal :
-        key.section == "transfer" ? transfer :
-        key.section == "log" ? logging :
-        key.section == "ssh_proxy" ? proxy :
-        key.section == "sftp" ? sftp : nullptr;
-    if (!page) continue;
+    auto *page = sections.at(key.section);
     auto label = key.name;
     std::replace(label.begin(), label.end(), '_', ' ');
     auto *form = page->GetSizer();
@@ -159,8 +170,8 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
     text->ChangeValue(wxString::FromUTF8(entry.invalid_raw_value
         ? *entry.invalid_raw_value : field_text(entry.value)));
     auto *clear = new wxButton(page, wxID_ANY, _("Default"));
-    line->Add(text, 1);
-    line->Add(clear, 0, wxLEFT, gap);
+    line->Add(text, 1, wxALIGN_CENTER_VERTICAL);
+    line->Add(clear, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
     form->Add(line, 1, wxEXPAND | wxRIGHT, gap);
     fields->push_back({key, text, false});
     const auto index = fields->size() - 1;
@@ -175,7 +186,7 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
       field.edited = false;
     });
   }
-  for (auto *page : {application, terminal, transfer, logging, proxy, sftp})
+  for (const auto &[section, page] : sections)
     page->FitInside();
   main->Add(pages, 1, wxEXPAND | wxALL, gap);
   auto *status = new wxStaticText(this, wxID_ANY, "");
