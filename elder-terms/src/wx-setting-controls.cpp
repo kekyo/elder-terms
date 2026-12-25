@@ -9,7 +9,12 @@
 #include <elder-terms/settings.h>
 #include <algorithm>
 #include <charconv>
+#include <wx/accel.h>
 #include <wx/button.h>
+#include <wx/dialog.h>
+#include <wx/fontenum.h>
+#include <wx/listbox.h>
+#include <wx/stattext.h>
 #include <wx/choice.h>
 #include <wx/clrpicker.h>
 #include <wx/filedlg.h>
@@ -162,11 +167,142 @@ static wxButton *add_button(wxBoxSizer &line, wxTextCtrl &text, const wxString &
   return button;
 }
 
+static wxString shortcut_key(const wxKeyEvent &event) {
+#ifdef __WXGTK__
+  // wxGTK exposes the GDK keyval, including layout-specific punctuation.
+  if (const auto *name = gdk_keyval_name(gdk_keyval_to_lower(event.GetRawKeyCode())))
+    return wxString::FromUTF8(name);
+#endif
+  switch (event.GetKeyCode()) {
+    case '+': return "plus";
+    case '-': return "minus";
+    case '=': return "equal";
+    default: return wxAcceleratorEntry(wxACCEL_NORMAL, event.GetKeyCode(), wxID_ANY).ToRawString();
+  }
+}
+
+static void capture_shortcut(wxTextCtrl &text, const SettingKey &key) {
+  wxDialog dialog(&text, wxID_ANY, wx_setting_label(key));
+  auto *layout = new wxBoxSizer(wxVERTICAL);
+  const auto gap = dialog.FromDIP(12);
+  const auto prompt = wx_ui_text("Press a key combination");
+  auto *display = new wxStaticText(&dialog, wxID_ANY, prompt, wxDefaultPosition,
+      wxSize(dialog.FromDIP(290), -1), wxALIGN_CENTRE_HORIZONTAL);
+  display->SetName("shortcut-modifiers");
+  layout->Add(display, 1, wxALL | wxEXPAND, gap);
+  auto *cancel = new wxButton(&dialog, wxID_CANCEL);
+  layout->Add(cancel, 0, wxBOTTOM | wxALIGN_CENTER, gap);
+  dialog.SetSizerAndFit(layout);
+  wxString binding;
+  const auto update = [&](wxKeyEvent &event) {
+    const bool down = event.GetEventType() == wxEVT_CHAR_HOOK;
+    const int key = event.GetKeyCode();
+    const bool super = key == WXK_WINDOWS_LEFT || key == WXK_WINDOWS_RIGHT;
+    wxString keys;
+    if (key == WXK_CONTROL ? down : event.ControlDown()) keys += "ctrl+";
+    if (key == WXK_SHIFT ? down : event.ShiftDown()) keys += "shift+";
+    if (key == WXK_ALT ? down : event.AltDown()) keys += "alt+";
+    if (super ? down : event.MetaDown()) keys += "super+";
+    if (!down || super || key == WXK_CONTROL || key == WXK_SHIFT || key == WXK_ALT) {
+      display->SetLabelText(keys.empty() ? prompt : keys);
+      return;
+    }
+    const auto name = shortcut_key(event);
+    if (name.empty()) return;
+    binding = keys + name;
+    dialog.EndModal(wxID_OK);
+  };
+  dialog.Bind(wxEVT_CHAR_HOOK, update);
+  cancel->Bind(wxEVT_KEY_UP, update);
+  if (dialog.ShowModal() == wxID_OK) text.SetValue(binding);
+}
+
+static void edit_fonts(wxTextCtrl &text) {
+  wxDialog dialog(&text, wxID_ANY, wx_ui_text("Specify fonts"), wxDefaultPosition,
+                  wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+  const auto gap = dialog.FromDIP(8);
+  auto *layout = new wxBoxSizer(wxVERTICAL);
+  auto *rows = new wxListBox(&dialog, wxID_ANY, wxDefaultPosition, dialog.FromDIP(wxSize(400, 155)));
+  rows->SetName("font-families");
+  for (int i = 0; i < text.GetNumberOfLines(); ++i)
+    if (!text.GetLineText(i).empty()) rows->Append(text.GetLineText(i));
+  layout->Add(rows, 1, wxALL | wxEXPAND, gap);
+  auto names = wxFontEnumerator::GetFacenames();
+  names.Sort();
+  auto *installed = new wxChoice(&dialog, wxID_ANY, wxDefaultPosition, wxDefaultSize, names);
+  installed->SetName("installed-fonts");
+  layout->Add(installed, 0, wxLEFT | wxRIGHT | wxEXPAND, gap);
+  auto *actions = new wxBoxSizer(wxHORIZONTAL);
+  const auto button = [&](const char *name, const char *label) {
+    auto *control = new wxButton(&dialog, wxID_ANY, wx_ui_text(label));
+    control->SetName("font-" + wxString::FromUTF8(name));
+    actions->Add(control, 0, wxLEFT, gap);
+    return control;
+  };
+  auto *add = button("add", "Add");
+  auto *remove = button("remove", "Remove");
+  auto *up = button("up", "Move up");
+  auto *down = button("down", "Move down");
+  layout->Add(actions, 0, wxTOP | wxRIGHT, gap);
+  layout->Add(dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxALL | wxEXPAND, gap);
+  const auto select = [&](int row) {
+    rows->SetSelection(row);
+    installed->SetSelection(row == wxNOT_FOUND ? wxNOT_FOUND : installed->FindString(rows->GetString(row)));
+    remove->Enable(row != wxNOT_FOUND);
+    up->Enable(row > 0);
+    down->Enable(row != wxNOT_FOUND && row + 1 < static_cast<int>(rows->GetCount()));
+  };
+  rows->Bind(wxEVT_LISTBOX, [&](wxCommandEvent &event) { select(event.GetSelection()); });
+  installed->Bind(wxEVT_CHOICE, [&](wxCommandEvent &) {
+    const int row = rows->GetSelection();
+    if (row != wxNOT_FOUND) rows->SetString(row, installed->GetStringSelection());
+    else select(rows->Append(installed->GetStringSelection()));
+  });
+  add->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) {
+    const auto name = installed->GetStringSelection();
+    select(rows->Append(name.empty() ? wxString("Monospace") : name));
+    installed->SetFocus();
+  });
+  remove->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) {
+    const int row = rows->GetSelection();
+    if (row == wxNOT_FOUND) return;
+    rows->Delete(row);
+    select(std::min(row, static_cast<int>(rows->GetCount()) - 1));
+  });
+  const auto move = [&](int delta) {
+    const int row = rows->GetSelection();
+    const int next = row + delta;
+    if (row == wxNOT_FOUND || next < 0 || next >= static_cast<int>(rows->GetCount())) return;
+    const auto family = rows->GetString(row);
+    rows->SetString(row, rows->GetString(next));
+    rows->SetString(next, family);
+    select(next);
+  };
+  up->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { move(-1); });
+  down->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { move(1); });
+  select(rows->IsEmpty() ? wxNOT_FOUND : 0);
+  dialog.SetSizerAndFit(layout);
+  if (dialog.ShowModal() == wxID_OK) text.SetValue(wxJoin(rows->GetStrings(), '\n', '\0'));
+}
+
 void add_wx_setting_controls(wxBoxSizer &line, wxTextCtrl &text,
                              const SettingDefinition &definition) {
   const auto &key = definition.key;
   auto *controls = new SettingControls();
   text.SetClientObject(controls);
+  if ((key.section == "terminal" && key.name.ends_with("_key")) ||
+      (key.section == "general" && (key.name == "open_connection" || key.name == "open_application"))) {
+    auto *record = add_button(line, text, wxString::FromUTF8("…"), "-record");
+    record->SetToolTip(wx_ui_text("Press a key combination"));
+    record->Bind(wxEVT_BUTTON, [&text, key](wxCommandEvent &) { capture_shortcut(text, key); });
+    auto *clear = add_button(line, text, wxString::FromUTF8("×"), "-clear");
+    clear->SetToolTip(wx_ui_text("Clear key binding"));
+    clear->Bind(wxEVT_BUTTON, [&text](wxCommandEvent &) { text.SetValue(""); });
+  }
+  if (key.section == "terminal" && key.name == "font_families") {
+    auto *edit = add_button(line, text, wx_ui_text("Specify fonts"), "-edit");
+    edit->Bind(wxEVT_BUTTON, [&text](wxCommandEvent &) { edit_fonts(text); });
+  }
   controls->values = choices_for(definition);
   if (!controls->values.empty()) {
     const bool editable = (key.section == "terminal" && key.name == "encoding") ||

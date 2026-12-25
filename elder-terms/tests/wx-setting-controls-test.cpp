@@ -14,7 +14,10 @@
 #include <wx/button.h>
 #include <wx/choice.h>
 #include <wx/clrpicker.h>
+#include <wx/dialog.h>
 #include <wx/frame.h>
+#include <wx/listbox.h>
+#include <wx/uiaction.h>
 #include <wx/textctrl.h>
 
 class SettingControlsTest final : public wxApp {
@@ -79,6 +82,48 @@ public:
       check(content.find("exterior_background=#123456") != std::string::npos &&
             content.find("receive_effect=strong") != std::string::npos &&
             color->GetColour() == tint, "Picker selection was not persisted");
+    }
+    const auto click = [](wxWindow *button) {
+      wxCommandEvent event(wxEVT_BUTTON, button->GetId());
+      event.SetEventObject(button);
+      button->GetEventHandler()->ProcessEvent(event);
+    };
+    auto *record = find("terminal-zoom_in_key-record");
+    check(record && find("general-open_connection-record") && find("terminal-send_break_key-record"),
+          "Shortcut capture is unavailable");
+    if (record) {
+      CallAfter([] {
+        wxUIActionSimulator simulator;
+        simulator.Char(WXK_F8, wxMOD_CONTROL | wxMOD_SHIFT);
+      });
+      click(record);
+      auto *entry = dynamic_cast<wxTextCtrl *>(find("terminal-zoom_in_key"));
+      check(entry && entry->GetValue() == "ctrl+shift+F8", "Captured shortcut lost a modifier or key");
+      click(find("terminal-zoom_in_key-clear"));
+      check(entry->GetValue().empty(), "Shortcut could not be disabled");
+      click(wxWindow::FindWindowByName("inherit-terminal-zoom_in_key", launcher));
+    }
+    auto *edit_fonts = find("terminal-font_families-edit");
+    check(edit_fonts, "Missing font family editor");
+    if (edit_fonts) {
+      auto *fonts = dynamic_cast<wxTextCtrl *>(find("terminal-font_families"));
+      fonts->SetValue("Monospace\nSerif");
+      CallAfter([&] {
+        auto *list = dynamic_cast<wxListBox *>(wxWindow::FindWindowByName("font-families"));
+        auto *installed = dynamic_cast<wxChoice *>(wxWindow::FindWindowByName("installed-fonts"));
+        if (!list || !installed || installed->IsEmpty()) std::exit(1);
+        list->SetSelection(1);
+        click(wxWindow::FindWindowByName("font-up"));
+        check(list->GetString(0) == "Serif", "Font order did not change");
+        installed->SetSelection(0);
+        click(wxWindow::FindWindowByName("font-add"));
+        check(list->GetCount() == 3 && list->GetString(2) == installed->GetStringSelection(),
+              "Installed font was not added");
+        click(wxWindow::FindWindowByName("font-remove"));
+        dynamic_cast<wxDialog *>(wxGetTopLevelParent(list))->EndModal(wxID_OK);
+      });
+      click(edit_fonts);
+      check(fonts->GetValue() == "Serif\nMonospace", "Edited fonts were not returned in display order");
     }
     auto *zoom_out = dynamic_cast<wxTextCtrl *>(find("terminal-zoom_out_key"));
     if (!zoom_out) std::exit(1);
