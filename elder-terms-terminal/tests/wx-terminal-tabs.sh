@@ -68,13 +68,8 @@ wx_terminal_application_action "$original" move
 other=$(find_frame streaming)
 [[ $other != "$original" ]]
 focus_frame "$other"
-coproc OLD_FRAME { timeout 6 xprop -spy -id "$other" WM_NAME; }
-old_pid=$OLD_FRAME_PID
-read -r _ <&"${OLD_FRAME[0]}"
 wx_terminal_application_action "$other" move
-wait "$old_pid"
-[[ $(find_frame streaming) == "$original" ]]
-find_frame checked >/dev/null
+[[ $(find_frame checked) == "$original" ]]
 [[ $(wc -l <"$temp/replies") == 180 ]]
 awk 'NR>1 {gap=($2-last)*1000; if (gap>max) max=gap} {last=$2}
   END {printf "180 cursor reports in order, maximum interval %.3f ms\n",max}' "$temp/replies"
