@@ -169,7 +169,8 @@ void add_wx_setting_controls(wxBoxSizer &line, wxTextCtrl &text,
   text.SetClientObject(controls);
   controls->values = choices_for(definition);
   if (!controls->values.empty()) {
-    const bool editable = key.section == "ftp" || key.section == "http" ||
+    const bool editable = (key.section == "terminal" && key.name == "encoding") ||
+        key.section == "ftp" || key.section == "http" ||
         key.section == "webdav" || key.section == "smb" || key.section == "nfs";
     if (editable) {
       // Keep manual protocol values editable, including invalid values from a file.

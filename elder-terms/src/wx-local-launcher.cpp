@@ -12,6 +12,7 @@
 #include "wx-address-chooser.h"
 #endif
 #include "../../shared/src/settings-widget/settings-presentation.h"
+#include "../../shared/src/settings-widget/connection-url.h"
 #include "wx-serial-ports.h"
 #include "connection-catalog.h"
 #include "../../elder-terms-terminal/src/wx/terminal-host.h"
@@ -234,6 +235,9 @@ class LocalLauncher final : public wxFrame {
       {nfs_setting_key("gid")}, {nfs_setting_key("supplementary_gids")},
       {nfs_setting_key("connect_timeout_seconds")},
       {nfs_setting_key("request_timeout_seconds")}}};
+  wxTextCtrl *http_url = nullptr;
+  wxTextCtrl *webdav_url = nullptr;
+  wxStaticText *proxy_notice = nullptr;
   std::deque<Field> shared_fields;
   WxLauncherRules *macro_editor = nullptr;
   WxLauncherRules *link_editor = nullptr;
@@ -319,6 +323,71 @@ class LocalLauncher final : public wxFrame {
     }
     const auto label = current ? name->GetValue() : wx_ui_text("New connection");
     SetTitle((dirty ? "* " : "") + label + " - elder-terms");
+  }
+
+  wxTextCtrl *add_url_preview(wxPanel &page, const wxString &section) {
+    auto *form = page.GetSizer();
+    form->Add(new wxStaticText(&page, wxID_ANY, wx_ui_text("Connection URL")), 0,
+              wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
+    auto *url = new wxTextCtrl(&page, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxTE_READONLY);
+    url->SetName("setting-" + section + "-url");
+    form->Add(url, 1, wxEXPAND | wxRIGHT, FromDIP(8));
+    return url;
+  }
+
+  void update_protocol_controls(const SettingsStore &draft) {
+    const auto enable = [&](const Field &field, bool applicable) {
+      // Keep every action on the row in step with its input. Reset is
+      // meaningful only for an explicit value or an outstanding edit.
+      const bool active = applicable && !apply_runtime;
+      for (auto *item : field.text->GetContainingSizer()->GetChildren()) {
+        if (auto *control = item->GetWindow())
+          control->Enable(active && (control != field.reset || field.edited ||
+              setting_has_explicit_value(draft, field.key)));
+      }
+    };
+    const bool proxy = setting_boolean_value_or_default(draft, ssh_proxy_setting_key("enabled"), false);
+    for (const auto &field : shared_fields)
+      if (field.key.section == "ssh_proxy") enable(field, field.key.name == "enabled" || proxy);
+    proxy_notice->Show(selected_kind == "smb");
+    if (selected_kind == "ftp") {
+      const auto mode = ftp_connection_settings(draft).tls_mode;
+      for (const auto &field : ftp_fields) {
+        const auto &key = field.key.name;
+        const bool tls = (key.starts_with("tls") && key != "tls_mode") ||
+            key == "certificate_error_action" || key == "ca_file";
+        enable(field, !tls || (mode != FtpTlsMode::none &&
+               (key != "tls_auth_order" || mode == FtpTlsMode::explicit_tls)));
+      }
+    } else if (selected_kind == "http" || selected_kind == "webdav") {
+      const auto update = [&](const auto &controls, const auto &settings, bool auth,
+                              wxTextCtrl &preview, const std::string &url) {
+        for (const auto &field : controls) {
+          const auto &key = field.key.name;
+          const bool tls = key == "ca_file" || key == "certificate_error_action";
+          enable(field, (!tls || settings.scheme == "https") && (key != "username" || auth));
+        }
+        preview.ChangeValue(url.empty() || !settings.validation_errors.empty()
+            ? wx_ui_text("Complete the connection settings to preview the URL") : wxString::FromUTF8(url));
+      };
+      if (selected_kind == "http") {
+        const auto http = http_connection_settings(draft);
+        update(http_fields, http, http.authentication != HttpAuthentication::none, *http_url, http.start_url);
+      } else {
+        const auto dav = webdav_connection_settings(draft);
+        update(webdav_fields, dav, dav.authentication != WebdavAuthentication::none, *webdav_url,
+               webdav_url_preview(dav));
+      }
+    } else if (selected_kind == "nfs") {
+      const bool v4 = nfs_connection_settings(draft).version == "4.0";
+      for (const auto &field : nfs_fields) {
+        const auto &key = field.key.name;
+        if (key == "filename_encoding") continue;
+        enable(field, v4 ? key != "export_path" && key != "known_exports" &&
+                key != "discover_exports" && key != "mount_port" :
+                key != "namespace_path" && key != "known_namespace_paths" && key != "discover_namespace");
+      }
+    }
   }
 
   void update_actions() {
@@ -571,6 +640,7 @@ class LocalLauncher final : public wxFrame {
     // Refresh even inactive controls. Only transport changes within this
     // same draft may retain pending edits.
     for (auto *field : fields) show_field(*field);
+    update_protocol_controls(store);
     show_themes();
     macro_editor->load(store);
     link_editor->load(store);
@@ -656,6 +726,7 @@ class LocalLauncher final : public wxFrame {
         issues.push_back({{field->key}, detail.empty() ? "Invalid value" : detail});
       }
     }
+    update_protocol_controls(*candidate);
     if (issues.empty()) issues = wx_setting_issues(*candidate, selected_kind);
     for (auto *field : fields) {
       const auto problem = std::find_if(issues.begin(), issues.end(), [&](const auto &issue) {
@@ -982,6 +1053,9 @@ public:
       add_field(*http, http_fields[i]);
     for (std::size_t i = 0; i < webdav_fields.size(); ++i)
       add_field(*webdav, webdav_fields[i]);
+    http_url = add_url_preview(*http, "http");
+    webdav_url = add_url_preview(*webdav, "webdav");
+    proxy_notice = new wxStaticText(proxy, wxID_ANY, wx_ui_text("SMB over SSH proxy is experimental."));
     for (std::size_t i = 0; i < smb_fields.size(); ++i)
       add_field(*smb, smb_fields[i]);
     for (std::size_t i = 0; i < nfs_fields.size(); ++i)
@@ -1013,6 +1087,8 @@ public:
       add_shared(*logging, definition.key);
     for (const auto &definition : ssh_proxy_setting_definitions())
       add_shared(*proxy, definition.key);
+    proxy->GetSizer()->AddSpacer(0);
+    proxy->GetSizer()->Add(proxy_notice, 0, wxEXPAND);
     for (const auto &definition : sftp_connection_setting_definitions())
       add_shared(*sftp, definition.key);
     macros->SetSizer(new wxBoxSizer(wxVERTICAL));
@@ -1089,6 +1165,7 @@ public:
       show_kind();
       connection_kind->Disable();
       for (auto *field : fields) show_field(*field);
+      update_protocol_controls(store);
       show_themes();
       macro_editor->load(store);
       link_editor->load(store);

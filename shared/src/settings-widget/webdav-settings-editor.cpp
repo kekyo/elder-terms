@@ -5,6 +5,7 @@
 
 #include "webdav-settings-editor.h"
 #include "settings-presentation.h"
+#include "connection-url.h"
 #include "settings-validation.h"
 #include <elder-terms/modal-dialog.h>
 
@@ -62,28 +63,6 @@ static std::string effective_text(const SettingsStore &store, const char *name) 
   return setting_string_value_or_default(store, webdav_setting_key(name), "");
 }
 
-static std::string connection_url_preview(const WebdavConnectionSettings &settings) {
-  if (settings.address.empty() || !settings.validation_errors.empty()) return {};
-  auto host = settings.address;
-  if (host.find(':') != std::string::npos && !host.starts_with('[')) host = "[" + host + "]";
-  const auto base = std::unique_ptr<gchar, decltype(&g_free)>(
-      g_uri_unescape_string(settings.base_path.c_str(), "/\\"), g_free);
-  if (!base) return {};
-  std::string path(base.get());
-  if (path.ends_with('/')) path.pop_back();
-  path += settings.remote_directory;
-  if (settings.remote_directory.size() > 1 && path.ends_with('/')) path.pop_back();
-  const auto encoded = std::unique_ptr<gchar, decltype(&g_free)>(
-      g_uri_escape_string(path.c_str(), "/", FALSE), g_free);
-  if (!encoded) return {};
-  const auto url = settings.scheme + "://" + host + ":" + std::to_string(settings.port) + encoded.get();
-  const auto uri = std::unique_ptr<GUri, decltype(&g_uri_unref)>(
-      g_uri_parse(url.c_str(), G_URI_FLAGS_ENCODED, nullptr), g_uri_unref);
-  if (!uri || !g_uri_get_host(uri.get()) || std::string_view(g_uri_get_host(uri.get())).find('%') != std::string_view::npos)
-    return {};
-  return url;
-}
-
 static void update_validation(WebdavSettingsEditor *editor) {
   const auto settings = webdav_connection_settings(*editor->store);
   auto errors = settings.validation_errors;
@@ -107,7 +86,7 @@ static void update_validation(WebdavSettingsEditor *editor) {
     if (!field.valid) errors.push_back(setting_label(webdav_setting_key(field.name)) + ": " + _("Enter a valid value"));
   }
   gtk_label_set_text(GTK_LABEL(editor->error), errors.empty() ? "" : errors.front().c_str());
-  const auto url = errors.empty() ? connection_url_preview(settings) : std::string();
+  const auto url = errors.empty() ? webdav_url_preview(settings) : std::string();
   gtk_label_set_text(GTK_LABEL(editor->preview), url.empty()
       ? _("Complete the connection settings to preview the URL") : url.c_str());
 }

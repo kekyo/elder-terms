@@ -91,6 +91,56 @@ public:
     action(wxID_SAVE);
     action(wxID_OPEN);
     check(opened == 1, "Repaired settings could not launch");
+    const auto change = [&](const wxString &value) {
+      auto *choice = dynamic_cast<wxChoice *>(kind);
+      if (!choice || !choice->SetStringSelection(value)) std::exit(1);
+      wxCommandEvent event(wxEVT_CHOICE, choice->GetId());
+      event.SetEventObject(choice);
+      choice->GetEventHandler()->ProcessEvent(event);
+    };
+    const auto field = [&](const wxString &id) {
+      auto *text = dynamic_cast<wxTextCtrl *>(find(id));
+      if (!text) std::exit(1);
+      return text;
+    };
+    check(field("terminal-encoding")->IsShown() && find("terminal-encoding-choices"),
+          "Character encoding should support both selection and typing");
+    change("FTP/FTPS");
+    field("ftp-tls_mode")->SetValue("none");
+    check(!field("ftp-tls_min_version")->IsEnabled() &&
+          !find("ftp-ca_file-browse")->IsEnabled(), "Plain FTP should disable TLS controls");
+    field("ftp-tls_mode")->SetValue("implicit");
+    check(field("ftp-tls_min_version")->IsEnabled() &&
+          !field("ftp-tls_auth_order")->IsEnabled(), "Implicit FTPS should disable AUTH order");
+    field("ftp-tls_mode")->SetValue("explicit");
+    check(field("ftp-tls_auth_order")->IsEnabled(), "Explicit FTPS should enable AUTH order");
+    check(!field("ssh_proxy-address")->IsEnabled(), "Disabled proxy must lock endpoint");
+    field("ssh_proxy-enabled")->SetValue("true");
+    check(field("ssh_proxy-address")->IsEnabled(), "Cannot edit proxy endpoint");
+    field("ssh_proxy-enabled")->SetValue("false");
+    change("HTTP/HTTPS");
+    field("http-base_url")->SetValue("http://example.test/files/");
+    field("http-start_url")->SetValue("data.txt");
+    check(!field("http-username")->IsEnabled() && !field("http-ca_file")->IsEnabled(),
+          "Anonymous plain HTTP must disable credentials and TLS");
+    check(find("http-url") && field("http-url")->GetValue() == "http://example.test/files/data.txt",
+          "HTTP URL preview is missing or stale");
+    change("WebDAV");
+    field("webdav-address")->SetValue("2001:db8::1");
+    field("webdav-port")->SetValue("8443");
+    field("webdav-scheme")->SetValue("https");
+    field("webdav-base_path")->SetValue("/files/");
+    field("webdav-remote_directory")->SetValue("/two words");
+    check(find("webdav-url") && field("webdav-url")->GetValue() ==
+          "https://[2001:db8::1]:8443/files/two%20words", "WebDAV preview should escape paths and IPv6");
+    change("NFS");
+    field("nfs-version")->SetValue("4.0");
+    check(!field("nfs-mount_port")->IsEnabled() && field("nfs-namespace_path")->IsEnabled(),
+          "NFS v4 still offers MOUNT");
+    field("nfs-version")->SetValue("3");
+    check(field("nfs-mount_port")->IsEnabled() && !field("nfs-namespace_path")->IsEnabled(),
+          "NFS v3 still offers a v4 namespace");
+    change("Local");
     std::ofstream(root / "global.ini") << "[terminal]\nwidth=99\n";
     action(wxID_OPEN);
     check(opened == 1, "Launch used stale inherited settings");
