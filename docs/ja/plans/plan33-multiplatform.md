@@ -10,6 +10,8 @@ macOSへの移植は将来の課題です。今回の実装では、端末の表
 
 実装後の状況は[移植記録](./plan33-implementation.md)と[Linux版の比較基準](./plan33-linux-baseline.md)にまとめました。
 
+2026年12月25日追記。次はUbuntu上で共通UI版と移植前のGTK3版を比較し、失われた機能を戻します。[画面ごとの実装候補](#ubuntuでgtk3版の操作を再現するためのwxwidgetsの候補)と[33.8の完了条件](#338-ubuntuで共通ui版とgtk3版の機能差を解消する)を追加しました。Ubuntuで機能差を解消してから、共通UI版の次の評価をWindowsで行います。
+
 Linuxで既存の設定画面をwxWidgetsに組み込むと、[16条件のすべてでGTK3版と配置が一致](#wxgtkで現行の画面配置をどこまで保てるか)しました。
 
 Windows向けの事前調査で課題になったのは、[libdsmの警告とlibnfsのAPI差異](#windows向けの外部ライブラリの調査)です。[移植の第6段階](#移植の順序と各段階の完了条件)で対処しました。ビルド方法とWineでの転送結果は、移植記録の[SMB1](./plan33-implementation.md#smb1のワーカー)と[NFS](./plan33-implementation.md#nfsのバージョンとファイル作成)で確認できます。
@@ -142,6 +144,126 @@ wxGTK 3.2.4では、[wxNotebookの内部でGtkNotebook](https://github.com/wxWid
 | [端末](../../../images/local-terminal.png)の表示領域、ステータスバー、LED | boxrigの各OS用部品、状態に応じた独自描画 | 既存の描画を活かせる見込み。入力先、表示倍率、[切断時の重ね表示](../../../elder-terms-terminal/src/main-window.ui#L110-L137)を確認する |
 | [コンパクトモード](../../../images/compact-mode.png)とタイトルバー | Linuxでは`GtkHeaderBar`を併用し、OSごとに実装 | 操作ボタン、LED、接続に応じた色と透明度の変化を録画して比べる |
 | [端末タブ](../../../elder-terms-terminal/src/terminal-tabs.cpp#L392-L405)の分離と結合 | タブの操作とセッションの管理を分ける | ドラッグ中の表示、移動後のIMEとフォーカス、通信の継続を確認する |
+
+## UbuntuでGTK3版の操作を再現するためのwxWidgetsの候補
+
+比較の基準は移植前のGTK3版（`c3a0f1c2`）です。Ubuntuでは通常の`npm run dev`で起動するGTK3版と、`wx-terminal --launcher`で開く共通UI版を比べます。前述の16条件で配置が一致したのは、既存のGTK3画面を組み込んだ試作版でした。wxWidgetsの部品で作った共通UI版については、次の3つの資料を使います。
+
+| 比較資料 | 実装と確認に使う情報 |
+| --- | --- |
+| [機能差一覧](./plan33-ubuntu-feature-gaps.md) | 未対応16件、一部対応33件、挙動差17件の計66件。各操作を最後まで実行し、GTK3版と同じ結果を得られるか確かめる |
+| [画面要素の差異一覧](./plan33-ubuntu-ui-gaps.md) | 消えた操作、追加されたボタンやメニュー、名称、表示条件、操作後の選択状態。接続切り替えや保存で再現した3件の不具合も含む |
+| [設定項目と表示名の対照表](./plan33-ubuntu-setting-labels.md) | 接続別157項目とアプリケーション専用4項目。INIのセクションとキーごとに、日本語名、英語名、入力方法、タブ内の順番を照合する |
+
+接続別の157項目のうち、英語名が変わったのは109項目、主な入力操作が変わったのは92項目です。両方に該当する項目は72件ありました。フォントの選択や並べ替えなど、同名のまま操作が変わった項目も20件あります。
+
+失われた機能は共通UI版でも使えるようにします。画面の名称、配置順、選択肢、キー操作、意匠の基準はGTK3版です。以下はUbuntuの[wxGTK 3.2.4](./plan33-implementation.md#linuxでの再現手順)と、Windows向けの[wxMSW 3.2.8.1のビルド設定](./plan33-implementation.md#windowsでの再現手順)を基にした実装候補です。Ubuntuで実際に操作して採否を決めます。Windows実機での各候補の動作は未確認です。
+
+### 設定項目の定義と編集状態
+
+共通UI版の[接続別設定](../../../elder-terms/src/wx-local-launcher.cpp#L315)は、154項目に文字入力欄とInheritボタンを使っています。[全体設定](../../../elder-terms/src/wx-launcher-global.cpp#L157)も156項目を文字入力欄とDefaultボタンで表示します。例えば端末の列数の表示名は、接続別ではColumns、全体設定ではwidthです。
+
+項目ごとに表示名と翻訳、選択肢と説明、入力方法、継承方法、配置順、表示条件、有効条件、検証方法を共通に定義します。この定義を共用するのは、接続別、全体設定、テーマ、動作中の設定画面です。画面ごとに編集できる範囲を指定します。既存の[表示名、選択肢、継承元の文言](../../../shared/src/settings-widget/settings-presentation.cpp#L515)を活かし、値の保持と検証には`SettingsStore`を使います。
+
+選択式から文字入力に変わった56項目の第一候補は[wxChoice](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/choice.h)です。例えばコンパクトモードでは「無効（組み込み既定値）」「有効」「無効」を選べるようにします。テーマや全体設定から継承している場合は、その出所と現在の値を表示します。継承と、同じ値を明示的に指定した場合とを区別して保存することが条件です。
+
+| 画面要素 | 第一候補 | 代替案と判断基準 |
+| --- | --- | --- |
+| 設定タブ | `wxNotebook` | 独自のタブ表示が必要なら`wxSimplebook`と切り替えボタンを組み合わせる |
+| ラベルと入力欄 | `wxFlexGridSizer`の2列 | 複数列にまたがる欄は`wxGridBagSizer`。同じタブ内でラベルの左端と入力欄の開始位置をそろえる |
+| スクロール領域 | `wxScrolledWindow` | 既存のパネルにスクロールを追加する場合は`wxScrolled<wxPanel>` |
+| 固定の選択肢 | `wxChoice` | 有効・無効・継承だけなら3状態の`wxCheckBox`も候補。継承元を読める表示を優先する |
+| 候補と自由入力 | [wxComboBox](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/combobox.h) | 文字エンコーディングなどで独自の検索が必要なら`wxTextCtrl`と候補一覧を組み合わせる |
+| 数値 | `wxTextCtrl`と入力検証 | 上下限が明確な整数には`wxSpinCtrl`。空欄や自動指定の値を区別できることを条件にする |
+| ファイルとフォルダー | [wxFilePickerCtrl、wxDirPickerCtrl](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/filepicker.h) | 従来の参照ボタンや手入力を保つには`wxTextCtrl`と`wxFileDialog`、`wxDirDialog`を組み合わせる |
+| エラーと補足説明 | `wxStaticBitmap`、ツールチップ、`wxStaticText` | 画面全体への通知には`wxInfoBar`も使える。該当する行とタブを示し、無効な設定の保存や起動を防ぐ |
+
+接続別では[GTK3版の表示条件](../../../shared/src/settings-widget/settings-widget.cpp#L881)に合わせます。通常はローカルとシリアルで8タブ、SSHとTELNETで9タブ、SFTPで4タブ、FTP、HTTP、WebDAV、SMB、NFSで各3タブです。修正が必要なエラーがあるページも表示します。全体設定では接続方式の既定値を戻し、アプリケーション、接続の既定値、テーマ、情報の4ページに分けます。
+
+ページ本体を残してタブを取り外せるのが[RemovePage](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/bookctrl.h)です。再表示には`InsertPage`を使います。接続ごとに編集中の値を管理し、同じ接続の方式を変更しても入力を保ちます。別の接続に切り替えた後は、以前の接続の値を表示しません。表示、入力検証、保存の対象が食い違わないようにします。
+
+画面全体の代替案は[wxPropertyGrid](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/propgrid/propgrid.h)です。分類、名前、値、色、フォント、ファイルなどを一覧で編集できます。ただしGTK3版から操作方法が大きく変わり、継承やアイコン選択には専用の処理も必要です。[現在のWindows向けビルド](./plan33-implementation.md#L189)では`--disable-propgrid`を指定しているため、優先度を下げます。
+
+### 接続アイコンの選択
+
+Ubuntuのビルドに含まれる候補は、Emojiが3,787件、Materialの黒と白が各2,170件、Glyphs Polyが860件の計8,987件です。[既存の選択画面](../../../shared/src/settings-widget/connection-icon-picker.cpp#L151)では、画面に見える範囲の画像から順に読み込みます。
+
+| 候補 | 実装量 | 再現しやすい操作 | 追加で実装・検証する点 |
+| --- | --- | --- | --- |
+| A. [wxListCtrl](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/listctrl.h)のアイコン表示 | 小 | 標準の選択とキー操作 | グループの見出しと配置。`wxLC_VIRTUAL`はレポート表示用で、アイコン表示との併用ができない。全件表示時の読み込み負荷を確認する |
+| B. [wxGridとwxGridCellRenderer](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/grid.h) | 中 | 8列の配置、セルの選択とフォーカス移動 | セルに画像を描き、罫線、余白、見出しとグループ間の移動を調整する |
+| C. [wxVScrolledWindow](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/vscroll.h)に独自描画 | 大 | 表示中の行だけを描画し、見出しを固定する。GTK3版の配置と意匠に合わせやすい | クリック位置の判定、キー操作、フォーカス表示、読み上げ用の候補名と選択状態を実装する |
+
+第一候補はCです。4グループを8列で並べ、表示中の画像を読み込んで再利用します。スクロール中もグループ名が見えるようにします。Bと比較する際の判断材料は、スクロールの滑らかさ、キーボード操作、読み上げの使い勝手です。
+
+検索には[wxSearchCtrl](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/srchctrl.h)を使います。[名前と識別子の照合](../../../shared/src/settings-widget/connection-icon-picker.cpp#L215)ではハイフンと下線を空白と同じように扱い、大文字と小文字を区別しません。該当なしの表示、候補名のツールチップ、グループをまたぐ矢印移動、Enterでの決定、Escでの取り消しを再現します。再度開いたときは選択中の画像までスクロールします。
+
+選択画面で復元するのは、PNGとJPEGの参照、既定アイコンへの復帰、選択名、プレビュー、読み込みエラーの表示です。[既存の画像取得処理](../../../shared/src/connection-icon-presets.cpp#L54)はGResourceとGdkPixbufを使います。OS間で識別子とカタログを共用できるよう、候補の検索、画像の取得、画面への描画を分けます。
+
+### 色の選択、配色の比較、端末への反映
+
+タイトル／ステータスバーとコンテンツの背景は「継承」「色なし」「カスタム色」の3択です。選択欄の横には現在の色見本を置きます。インジケーターの点灯色と消灯色はそれぞれ「継承」「既定の色」「カスタム色」から選びます。[GTK3版の色設定](../../../shared/src/settings-widget/settings-widget.cpp#L2757)と同じく、選択を取り消した場合は元の色も継承状態も変更しません。
+
+| 対象 | 第一候補 | 代替案と判断基準 |
+| --- | --- | --- |
+| 色の選択 | `wxChoice`と[wxColourPickerCtrl](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/clrpicker.h)。[wxGTKではGtkColorButtonを使用](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/src/gtk/clrpicker.cpp) | 色見本の形、枠線、透明や継承の表示を細かく調整する場合は、独自の色見本から[wxColourDialog](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/colordlg.h)を開く |
+| 配色の比較 | [wxCollapsiblePane](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/collpane.h)の中に`wxPanel`を置き、`wxGraphicsContext`で描画。既存の[色変換処理](../../../shared/src/terminal-color-filter.cpp)を共用する | 小型のboxrigで実際の端末と同じ描画を試す。文字と背景の組み合わせをどこまで再現できるかで判断する |
+| 背景画像 | ファイル参照、解除、継承、配置、混色、不透明度を標準部品で編集 | パスの手入力と色見本を併設する。画像を使わない指定と継承を区別し、読み込めない場合は理由を示す |
+
+比較画面では暗い背景、明るい背景、接続の背景を切り替え、補正前と補正後のANSI 16色とサンプル文字を並べます。同じ設定を[端末の描画](../../../elder-terms-terminal/src/terminal-presentation.cpp#L56)にも反映し、文字セルの透過、明暗反転、色覚補助と強度を実際の出力で比べます。通信ランプの形状と点灯状態を保つために使えるのが、[現在の画像と着色処理](../../../elder-terms-terminal/src/wx/terminal-app.cpp#L572)です。
+
+色の選択とウインドウへの反映は別々に確認します。既存の[TerminalCaption](../../../elder-terms-terminal/src/wx/terminal-caption.h#L30)に接続名、アイコン、背景色を渡し、選択したタブに応じて更新します。Linuxで使うのは[共通UI版のGtkHeaderBar](../../../elder-terms-terminal/src/wx/terminal-caption-gtk.cpp#L15)と[既存のGTK CSSによる配色](../../../elder-terms-terminal/src/main-window.cpp#L748)です。ステータスバーの色と境界線の色、幅、表示もそろえます。WindowsではWin32のタイトルバー制御と独自描画を比較します。将来のmacOSで同じ設定を渡す先はAppKitです。
+
+### フォント、ショートカット、マクロとリンク
+
+| 対象 | 第一候補 | 代替案と判断基準 |
+| --- | --- | --- |
+| フォントファミリー | [wxFontEnumerator](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/fontenum.h)で列挙し、`wxComboBox`で絞り込みと手入力を可能にする | 各行に[wxFontPickerCtrl](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/fontpicker.h)を配置する方法もある。既存の設定ではサイズが別項目で、未導入のファミリー名も保持したいため、名前を選択する方式を優先する |
+| ショートカット | `wxTextCtrl`または`wxControl`を使った専用の入力欄 | [キーイベント](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/event.h)で押下と解放を扱う。編集中の組み合わせでアプリケーションの別の操作が発動しないことを確かめる |
+| 規則の一覧と詳細 | `wxListBox`、追加・削除ボタン、上下移動ボタン、`wxChoice`、`wxTextCtrl` | 行にエラーなど複数の情報を示すなら`wxDataViewListCtrl`。送信テキストには複数行入力を使う |
+| コマンドの引数 | [wxEditableListBox](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/editlbox.h)で文字列を追加、編集、削除、並べ替え | 空文字列の引数や各行の上下移動・削除ボタンを維持するには、入力欄とボタンを並べた専用の行を使う |
+
+フォントは継承と個別指定を切り替え、各行で選択、追加、上下移動、削除ができるようにします。保存したファミリーの順序を再読み込み後と起動した端末の両方で確認します。
+
+キー入力欄を共用するのは、接続別の9項目と全体設定の1項目です。[GTK3版の入力欄](../../../shared/src/key-binding-input-widget.cpp#L226)に合わせ、修飾キーだけを押した段階から表示し、重複と不正な組み合わせを通知します。Resetによる解除も戻します。キー名の正規化に使うのは[Linux](../../../shared/src/key-binding.cpp)と[Windows](../../../shared/src/key-binding-win32.cpp)の既存処理です。
+
+マクロはテキスト送信と外部コマンド実行で入力欄を切り替えます。リンクは認識元に応じて文字境界の指定を有効にし、パスを検証するときだけテンプレートを編集可能にします。新規規則の正規表現とリンクのコマンドの初期値は空欄です。番号の決め方、削除後の選択、既定規則の復元もそろえます。実行時には引数の順序と空文字列が保たれ、コマンド起動に失敗したときは画面に理由が出ることを確認します。
+
+### 接続先の探索と機器の選択
+
+IPスキャンの画面には`wxDialog`を使う案です。探索範囲の入力欄、`wxDataViewListCtrl`の結果一覧、`wxGauge`の進捗表示、停止と選択のボタンを置きます。SSH、TELNET、FTP、WebDAV、SMB、NFSの各アドレス欄から開き、検出したアドレスやホスト名を元の欄に転記します。
+
+シリアル機器の選択には`wxChoice`、手入力も必要な環境では`wxComboBox`が候補です。Linuxではデバイスパス、安定ID、物理ポートの3方式を選択できるようにし、安定ID、USBシリアル番号、現在のデバイスノードを`wxStaticText`に表示します。探索と検出処理は画面から分け、非同期の入出力にはcardioを使います。OSごとに実装するのは、Linuxの機器通知とWindowsのCOMポート検出です。
+
+### 端末のタブとドッキング
+
+| 候補 | 利点 | 制約と実装する処理 |
+| --- | --- | --- |
+| A. [wxAuiNotebook](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/aui/auibook.h) | ドラッグでの並べ替え、分割、別のタブ領域への移動、アイコン、閉じるボタン、タブの描画変更に対応 | wxWidgets 3.2.4では左右へのタブ配置が未実装。上部タブを使う場合の候補。現在の[Linux](../../../meson.build#L252)と[Windows](../../../elder-terms-terminal/Makefile.win32#L35)のリンク対象にauiを追加する必要がある |
+| B. `wxScrolledWindow`と専用のタブ行 | GTK3版と同じ左一覧にアイコンとタイトルを置き、マウスを重ねたときに閉じるボタンを表示できる | ドラッグ中の挿入位置を描き、右側の`wxSimplebook`などで表示する端末と入力先を切り替える |
+
+GTK3版の左一覧を保てるBを優先します。どちらの案でも、別プロセスの端末をまとめるには[セッションの引き渡し](#動作中のタブを別ウインドウへ移す方法)が必要です。移動を許可しない設定、移動中の通信、移動後のIMEとフォーカス、失敗した場合の復帰を確認します。同じ接続のタブを元のウインドウへ戻せるだけでは、別々に起動した端末をまとめる操作を満たしません。
+
+### ファイル転送、認証と転送履歴
+
+| 操作 | 実装候補 | 確認する動作 |
+| --- | --- | --- |
+| 左右の一覧と下部の履歴 | [wxSplitterWindow](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/splitter.h)を縦横に組み合わせる。固定配置でよい部分には`wxBoxSizer` | 左右の幅と履歴の高さを変更できる。パス、上へ移動、更新は左右にそれぞれ用意する |
+| ファイル一覧 | [wxDataViewCtrl](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/dataview.h)の複数選択。代替はレポート表示の`wxListCtrl` | 名前、サイズ、更新日時を表示し、複数ファイルとフォルダーを選べる |
+| 右クリック | `wxMenu` | 送受信、作成、改名、削除、ハッシュ確認、フォルダーを開く操作、HTTPのファイル受信とHTML展開を選択先に応じて表示する |
+| ドラッグ＆ドロップ | 一覧のドラッグイベントと[wxFileDropTarget、wxDropTarget](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/dnd.h) | 左右の一覧、外部ファイルマネージャー、端末へのドロップで、転送先と送信方法を選べる |
+| 転送ジョブ | `wxCollapsiblePane`とジョブごとの`wxGauge`、中止・再試行ボタン。代替は一覧の進捗列 | 行を開いて送受信先、時刻、成功・スキップ・失敗・未処理の件数を確認できる |
+| 上書きとエラー | `wxDialog`または`wxMessageDialog` | 衝突時は上書き、スキップ、中止を選べる。失敗時は再試行もできる |
+| 認証 | 転送画面内に`wxPanel`と入力欄を置く。別画面にする場合は`wxDialog` | ユーザー名、パスワード、FTPの匿名接続、証明書の詳細と承認・拒否を扱う |
+| 端末の転送メニュー | [wxFileDialog](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/filedlg.h)、`wxDirDialog`、端末上の進捗表示と中止ボタン | テキスト送信、方式別の複数選択、受信先とファイル名の指定、XMODEMとYMODEMの派生方式、ZMODEMの自動開始を戻す |
+
+転送処理で移植が必要なのは、再帰転送、キュー、キャンセル、再試行、衝突解決、ハッシュ計算です。単独のSFTPとSSH端末から開くSFTPの両方で、初期フォルダー、再接続、端末を閉じた後の転送継続を確かめます。
+
+### トレイとデスクトップ連携
+
+現在の[トレイメニュー](../../../elder-terms/src/wx-launcher-desktop.cpp#L153)にある[wxTaskBarIcon](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/taskbar.h)と`wxMenu`を使い、接続の種類、アイコン、ショートカット、開いている画面を表示します。[GTKの設定によってメニュー画像が表示されない](https://github.com/wxWidgets/wxWidgets/blob/v3.2.4/interface/wx/menuitem.h)場合も、接続の種類や番号で同名の端末を識別できることが条件です。情報画面にはバージョン、端末の描画方式、ランチャーのホットキー登録方式とetctlの利用可否を戻します。
+
+Linuxで必要な通知領域の検出や再登録には、[既存のトレイ処理](../../../elder-terms/src/tray-backend.cpp)を再利用する案もあります。OSごとに差し替えるのは、トレイ、グローバルホットキー、機器検出、ウインドウ装飾、boxrigの組み込みです。共通の設定画面からは各環境で利用できる操作と登録結果が分かるようにします。
 
 ## Windows向けの外部ライブラリの調査
 
@@ -325,9 +447,36 @@ macOS版に着手したら、まずboxrig coreをビルドして、疑似端末�
 
 完了条件は、タブを往復させても通信と転送が続き、移動に失敗しても元の端末で入力を続けられることです。各環境で利用できる機能と画面から選べる操作が一致することも確認します。
 
+### 33.8 Ubuntuで共通UI版とGTK3版の機能差を解消する
+
+33.1〜33.7の試作では、設定を保存して端末を開けることや、転送したファイルの内容が一致することを確かめました。これだけでは候補から値を選べるか、保存値が動作中の端末に反映されるか、転送失敗後に作業を続けられるかを判定できません。33.8では、[機能差一覧](./plan33-ubuntu-feature-gaps.md)の各操作をGTK3版と共通UI版で同じ初期条件から試します。
+
+各段階で共通ランチャーから対象の画面を開ける状態を保ちます。表の「対象」は機能差一覧の項目番号です。画面だけに現れる差は[画面要素の差異一覧](./plan33-ubuntu-ui-gaps.md)と[設定項目の対照表](./plan33-ubuntu-setting-labels.md)で補います。
+
+| 順序 | 操作できる成果物 | 対象 | 段階ごとの完了条件 |
+| --- | --- | --- | --- |
+| 1 | 接続を切り替えて編集・保存できるランチャー | L01〜L06 | 初回起動、10方式のタブと方式変更、未保存での試行、改名・複製・削除、外部編集と競合の処理を確認する。下記3件を再現する試験が通る |
+| 2 | 全体設定、テーマ管理、接続別の設定画面 | L07〜L10、L14、A09 | 日本語と英語で名称、順序、選択肢、継承元、参照ボタンを照合する。テーマの編集、言語変更後の再起動、既定値の再反映、入力エラーと重複の検出を確認する |
+| 3 | アイコンと配色を選んで開いた端末 | L13、D06〜D09 | 一覧での検索、キー操作、画像選択、色の変更と取り消しを確認する。保存後に起動してアイコン、背景、枠線、ランプ、通知音と視覚通知を照合する |
+| 4 | 接続先の探索、機器選択、切断後も操作できる端末 | L11、L12、T01〜T04、T15 | 検出結果から接続し、動作中の適用・保存・取り消しを確認する。正常終了、切断、機器の抜き差しで履歴、理由、自動終了、再接続を比較する |
+| 5 | 端末のキー入力、貼り付け、ログ、マクロとリンク | T05〜T14 | 起動経路ごとの設定、行列数、キー割り当て、端末に届く入力、改行と送信速度、ログの切り替え、規則の編集・実行・失敗通知を確認する |
+| 6 | ファイルサービスの接続と設定画面 | F01〜F06、F14 | 単独SFTP、プロキシ、各方式の認証と証明書確認、初期フォルダー、テーマ適用、設定変更後の再接続、SSH端末を閉じた後の動作を試す |
+| 7 | 複数項目を扱える転送画面と転送履歴 | F07〜F13 | 属性列、複数選択、再帰転送、ドラッグ、キュー、中止・再試行、上書き確認、右クリック操作とHTTP固有の受信方法を確認する。内容と結果件数も照合する |
+| 8 | 端末のテキスト送信とX/Y/ZMODEM転送 | F15〜F18 | ファイル選択、ドロップ、各方式の選択とZMODEMの自動開始を試す。受信名と内容が正しく、完了後も中止後も入力に戻れる |
+| 9 | 端末の左一覧、分離・結合、コンパクト表示 | D01〜D05 | 別々に開いた端末をまとめ、並べ替え、移動制限、失敗時の復帰を試す。通信、入力、転送の継続と表示設定の保存を確認する |
+| 10 | デスクトップからの起動、トレイ、情報画面 | A01〜A08、D10 | 多重起動、etctl、ログイン時の起動、新しいウインドウ、ホットキー、同名ウインドウの選択、バージョンと環境情報の表示を確認する |
+
+最初の段階で[画面と設定ファイルの食い違い](./plan33-ubuntu-ui-gaps.md#画面と設定ファイルの食い違い)が解消したと判断する条件は次の3つです。
+
+1. SSHからローカル接続に切り替えると、以前のアドレスやユーザー名が残らず、ローカル接続に不要なSSHタブが隠れる。
+2. ローカル接続では保存対象外のSSH欄に入力できない。表示中の編集可能な設定を変更して保存すると、INIと再読み込み後の値が一致する。
+3. 新規ローカル接続で起動コマンドを入力し、方式をSSHに変更してローカルに戻すと、未保存のコマンドが残っている。
+
+33.8の完了条件は、Ubuntuの共通UI版で66件の機能差を解消し、対照表にある設定と補助操作をGTK3版と同じ目的に使えることです。名称、表示順、追加されたメニューやボタンも照合し、残る表現上の違いと採用理由を記録します。X11とWaylandの違いは同じ環境のGTK3版と比べ、未確認の項目を合格に含めません。Windows版の次の評価は、ここまでの確認を終えてからです。
+
 ## 計画全体の完了条件
 
-LinuxとWindowsで33.1から33.7までの該当する操作を確認し、段階ごとの完了条件と照合します。記録に残すのは、OS別に画面の構成、端末の描画と入力、通信の所有者、共通化できた範囲を示す比較表です。採否の理由、未検証の組み合わせ、将来macOSで実装する箇所も記載します。
+LinuxとWindowsで33.1から33.7までの該当する操作を確認し、段階ごとの完了条件と照合します。33.8でUbuntu上の機能差を解消した後は、同じ操作のうちWindowsに該当するものをWindows版でも確かめます。記録に残すのは、OS別に画面の構成、端末の描画と入力、通信の所有者、共通化できた範囲を示す比較表です。採否の理由、未検証の組み合わせ、将来macOSで実装する箇所も記載します。
 
 実装前に用意するのは、利用者から見える動作を再現する試験です。変更前の失敗と変更後の成功を確認して段階ごとにコミットします。タブ移動や入力中の表示は録画でも照合します。
 
