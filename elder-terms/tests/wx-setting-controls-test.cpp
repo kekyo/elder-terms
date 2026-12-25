@@ -51,6 +51,9 @@ public:
       std::fprintf(stderr, "%s\n", message);
       passed = false;
     };
+    check(wxWindow::FindWindowByLabel(wxString::FromUTF8(
+              japanese ? "SSH proxyを使用" : "Use SSH proxy"), launcher),
+          "The SSH proxy switch needs its own label");
     if (japanese) {
       auto *pages = dynamic_cast<wxNotebook *>(find("general-icon")->GetParent()->GetParent());
       auto *kind = dynamic_cast<wxChoice *>(wxWindow::FindWindowByName("connection-kind", launcher));

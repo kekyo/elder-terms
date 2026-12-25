@@ -170,6 +170,7 @@ wxString wx_ui_text(const char *message) {
 }
 
 wxString wx_setting_label(const SettingKey &key) {
+  if (key.section == "ssh_proxy" && key.name == "enabled") return wx_ui_text("Use SSH proxy");
   return wxString::FromUTF8(setting_label(key));
 }
 
