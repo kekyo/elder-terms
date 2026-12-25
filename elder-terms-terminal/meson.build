@@ -1141,6 +1141,8 @@ if wxgtk_dep.found()
       args: ['-a', 'bash', files('tests/wx-terminal-group-keys.sh'), wx_terminal], timeout: 40)
     test('wx-terminal-group-locked', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-terminal-group-keys.sh'), wx_terminal, '--locked'], timeout: 30)
+    test('wx-terminal-join', find_program('xvfb-run'),
+      args: ['-a', 'bash', files('tests/wx-terminal-join.sh'), wx_terminal], timeout: 40)
     test('wx-terminal-tabs', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-tabs.sh'), wx_terminal], timeout: 60)
     if find_program('ffmpeg', required: false).found()

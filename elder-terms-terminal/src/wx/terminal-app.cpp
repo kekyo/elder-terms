@@ -32,6 +32,7 @@
 #include <wx/msgdlg.h>
 #include <wx/button.h>
 #include <wx/choice.h>
+#include <wx/choicdlg.h>
 #include <wx/dialog.h>
 #include <wx/textctrl.h>
 #include <wx/filename.h>
@@ -68,7 +69,8 @@ static constexpr int send_break = wxID_HIGHEST + 11;
 static constexpr int toggle_logging = wxID_HIGHEST + 12;
 static constexpr int send_text_file = wxID_HIGHEST + 13;
 
-static constexpr int tab_key_base = wxID_HIGHEST + 14;
+static constexpr int join_window = wxID_HIGHEST + 14;
+static constexpr int tab_key_base = wxID_HIGHEST + 15;
 
 void request_tab_command(wxWindow &parent, TerminalTabCommand command) {
   wxQueueEvent(wxGetTopLevelParent(&parent),
@@ -165,6 +167,7 @@ class TerminalApp final : public wxApp {
   struct Group {
     wxFrame *frame = nullptr;
     TerminalCaption caption;
+    wxBoxSizer *panes = nullptr;
     wxPanel *strip = nullptr;
     wxPanel *status = nullptr;
     wxStaticText *message = nullptr;
@@ -265,7 +268,7 @@ class TerminalApp final : public wxApp {
   }
 
   static void update_border(const GroupPtr &group, const TabPtr &tab) {
-    auto *item = group->frame->GetSizer()->GetItem(tab->panel);
+    auto *item = group->panes->GetItem(tab->panel);
     item->SetFlag(wxEXPAND | wxLEFT | wxRIGHT | (group->compact ? wxBOTTOM : 0));
     item->SetBorder(group->frame->FromDIP(tab->appearance.border));
   }
@@ -349,12 +352,12 @@ class TerminalApp final : public wxApp {
       }
     });
     tab->button = button;
-    group->strip->GetSizer()->Insert(position, button, 1, wxEXPAND);
-    group->frame->GetSizer()->Insert(1, tab->panel, 1, wxEXPAND);
+    group->strip->GetSizer()->Insert(position, button, 0, wxEXPAND);
+    group->panes->Insert(1, tab->panel, 1, wxEXPAND);
   }
 
   void detach(const GroupPtr &group, const TabPtr &tab) {
-    group->frame->GetSizer()->Detach(tab->panel);
+    group->panes->Detach(tab->panel);
     group->strip->GetSizer()->Detach(tab->button);
     tab->button->Destroy();
     tab->button = nullptr;
@@ -514,7 +517,7 @@ class TerminalApp final : public wxApp {
       return;
     }
     tab->retry = nullptr;
-    group->frame->GetSizer()->Replace(previous, tab->panel);
+    group->panes->Replace(previous, tab->panel);
     previous->Destroy();
     update_title(tab, "elder-terms");
     select(group, tab);
@@ -549,6 +552,9 @@ class TerminalApp final : public wxApp {
       menu.Append(next_tab, _("Next tab (Ctrl+Tab)"))->Enable(group->tabs.size() > 1);
       menu.Append(move_terminal, move_label(group))->Enable(live && allows_docking(group));
       menu.AppendCheckItem(compact_mode, _("&Compact mode"))->Check(group->compact);
+      if (live && allows_docking(group) && std::any_of(groups.begin(), groups.end(),
+            [&](const auto &other) { return other != group && allows_docking(other); }))
+        menu.Append(join_window, _("Move to window..."));
       menu.AppendSeparator();
       menu.Append(wxID_ZOOM_IN, _("Zoom in"))->Enable(live);
       menu.Append(wxID_ZOOM_OUT, _("Zoom out"))->Enable(live);
@@ -602,7 +608,7 @@ class TerminalApp final : public wxApp {
       std::swap(group->tabs[position], group->tabs[target]);
       auto *layout = group->strip->GetSizer();
       layout->Detach(tab->button);
-      layout->Insert(target, tab->button, 1, wxEXPAND);
+      layout->Insert(target, tab->button, 0, wxEXPAND);
       group->strip->Layout();
     }
   }
@@ -654,6 +660,7 @@ class TerminalApp final : public wxApp {
     if (id == wxID_REFRESH) { retry(tab); return; }
     if (!tab->terminal) return;
     switch (id) {
+      case join_window: choose_destination(group, tab); break;
       case move_terminal: if (allows_docking(group)) move(group, tab); break;
       case send_text_file:
         if (tab->terminal->send_text_file) choose_wx_terminal_text_file(*group->frame, *tab->terminal);
@@ -742,9 +749,11 @@ class TerminalApp final : public wxApp {
     group->caption = create_terminal_caption(*window);
     window->SetSizer(new wxBoxSizer(wxVERTICAL));
     group->strip = new wxPanel(window);
-    group->strip->SetSizer(new wxBoxSizer(wxHORIZONTAL));
+    group->panes = new wxBoxSizer(wxHORIZONTAL);
+    window->GetSizer()->Add(group->panes, 1, wxEXPAND);
+    group->strip->SetSizer(new wxBoxSizer(wxVERTICAL));
     group->strip->Hide();
-    window->GetSizer()->Add(group->strip, 0, wxEXPAND);
+    group->panes->Add(group->strip, 0, wxEXPAND);
     create_status(group);
 #ifdef __WXGTK__
     // Keep window shortcuts available to native inputs and disconnected tabs
@@ -765,6 +774,7 @@ class TerminalApp final : public wxApp {
     menu->Append(next_tab, _("Next tab (Ctrl+Tab)"));
     menu->Append(move_terminal, _("Move to new window"));
     menu->AppendCheckItem(compact_mode, _("Compact mode"));
+    menu->Append(join_window, _("Move to window..."));
     menu->Append(wxID_COPY, _("Copy\tCtrl+Shift+C"));
     menu->Append(wxID_PASTE, _("Paste\tCtrl+Shift+V"));
     menu->Append(open_modem, _("Modem transfer...\tCtrl+Shift+M"));
@@ -798,8 +808,33 @@ class TerminalApp final : public wxApp {
     return group;
   }
 
-  void move(const GroupPtr &group, const TabPtr &tab) {
-    auto destination = group->tabs.size() == 1 ? group->origin.lock() : GroupPtr{};
+  void choose_destination(const GroupPtr &group, const TabPtr &tab) {
+    if (!allows_docking(group)) return;
+    std::vector<GroupPtr> candidates;
+    wxArrayString labels;
+    for (const auto &target : groups) {
+      if (target == group || !target->selected || !allows_docking(target)) continue;
+      candidates.push_back(target);
+      labels.Add(wxString::Format("%zu. ", candidates.size()) + target->frame->GetTitle());
+    }
+    if (candidates.empty()) return;
+    GroupPtr target;
+    {
+      wxSingleChoiceDialog dialog(group->frame, _("Select a destination window"), _("Move to window"), labels);
+      // With just one choice the GTK scrollbar still needs its minimum height.
+      dialog.SetClientSize(dialog.FromDIP(wxSize(420, 260)));
+      dialog.Layout();
+      if (dialog.ShowModal() != wxID_OK || dialog.GetSelection() == wxNOT_FOUND) return;
+      target = candidates.at(dialog.GetSelection());
+    }
+    // Both sessions can end or change their permissions while the dialog is open.
+    if (tab->group.lock() == group && allows_docking(group) && allows_docking(target))
+      move(group, tab, target);
+  }
+
+  void move(const GroupPtr &group, const TabPtr &tab, GroupPtr destination = {}) {
+    const auto index = destination ? destination->tabs.size() : group->original_index;
+    if (!destination && group->tabs.size() == 1) destination = group->origin.lock();
     if (!allows_docking(destination)) {
       destination = create_frame(is_remote(*tab));
       if (group->tabs.size() > 1) {
@@ -830,7 +865,7 @@ class TerminalApp final : public wxApp {
       std::fputs("Cannot return terminal to its previous window\n", stderr);
     }
     detach(group, tab);
-    attach(destination, tab, group->original_index);
+    attach(destination, tab, index);
     retire_empty_group(group);
     SetTopWindow(destination->frame);
     select(destination, tab);
