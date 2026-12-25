@@ -182,6 +182,10 @@ try {
         await keys('ctrl+k');
         await windows('Canceled - WebDAV');
       } else {
+        if (!wine) {
+          await windows('File transfer failed');
+          await keys('Escape');
+        }
         await windows('Transfer failed - WebDAV');
         assert.equal(
           [...storage.files.values()][0].content.toString(),
@@ -213,6 +217,10 @@ try {
         await windows('Canceled - ' + service);
         assert.deepEqual(await readdir(local), []);
       } else if (decision === 'readonly') {
+        if (!wine) {
+          await windows('File transfer failed');
+          await keys('Escape');
+        }
         await windows('Transfer failed - ' + service);
         assert.deepEqual(await readdir(local), []);
         assert(requests.includes('/pub/'));

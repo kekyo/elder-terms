@@ -285,7 +285,15 @@ if $sftp; then
   cmp "$temp/reference" "$temp/local/転送.bin"
   printf 'keep existing destination' >"$temp/local/転送.bin"
   xdotool key ctrl+2 Home ctrl+d
-  timeout 10 xdotool search --sync --onlyvisible --name '^Transfer failed - SFTP$' >/dev/null
+  if $wine_mode; then
+    timeout 10 xdotool search --sync --onlyvisible --name '^Transfer failed - SFTP$' >/dev/null
+  else
+    prompt=$(timeout 10 xdotool search --sync --onlyvisible --name '^Destination already exists$' | head -1)
+    activate "$prompt"
+    xdotool key Escape
+    timeout 10 xdotool search --sync --onlyvisible --name '^Canceled - SFTP$' >/dev/null
+    activate "$browser"
+  fi
   [[ $(cat "$temp/local/転送.bin") == 'keep existing destination' ]]
   xdotool key ctrl+w
   activate "$window"

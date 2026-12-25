@@ -16,8 +16,9 @@
 #include <wx/settings.h>
 #endif
 #ifdef __WXGTK__
-#include "file-transfer-engine.h"
+#include "wx-transfer-queue.h"
 #include <ctime>
+#include <set>
 #include <wx/listctrl.h>
 #else
 #include "wx-transfer-job.h"
@@ -98,6 +99,9 @@ class WxTransferWindow final : public wxFrame {
   wxString service;
 #ifdef __WXGTK__
   TerminalCaption caption;
+  WxTransferQueue queue{*this};
+  wxString summary;
+  bool uploading = false;
   wxWeakRef<wxFrame> editor;
   wxPanel *surface = nullptr;
 #endif
@@ -118,6 +122,7 @@ class WxTransferWindow final : public wxFrame {
   std::optional<cardio::promise<void>> closing;
   cardio::cancellation_source cancellation;
   bool busy = false;
+  bool accepting_jobs = false;
   bool stopping = false;
 
 #ifdef __WXGTK__
@@ -200,12 +205,12 @@ class WxTransferWindow final : public wxFrame {
   void set_busy(bool value) {
     busy = value;
     for (auto *pane : {&local, &remote}) {
-      pane->list->Enable(!value);
+      pane->list->Enable(!value || accepting_jobs);
       pane->up->Enable(!value && client);
       pane->address->Enable(!value);
     }
-    upload->Enable(!value && client && client->path_capabilities(snapshot.canonical_path).create_children);
-    download->Enable(!value && client);
+    upload->Enable((!value || accepting_jobs) && client && client->path_capabilities(snapshot.canonical_path).create_children);
+    download->Enable((!value || accepting_jobs) && client);
     refresh->Enable(!value);
     cancel->Enable(value);
   }
@@ -222,6 +227,16 @@ class WxTransferWindow final : public wxFrame {
     stop.throw_if_cancellation_requested();
     if (listing.resource_type != RemoteFileType::directory)
       throw std::runtime_error("Select the file and choose Download");
+#ifdef __WXGTK__
+    // A refresh can reorder rows. Restore selections by identity within
+    // the same connection, never by the previous row number.
+    std::set<std::filesystem::path> selected_files;
+    std::set<std::string> selected_remote;
+    if (directory == local_directory)
+      for (const auto index : local.selected()) selected_files.insert(files.at(index).path);
+    if (listing.canonical_path == snapshot.canonical_path)
+      for (const auto index : remote.selected()) selected_remote.insert(snapshot.entries.at(index).path);
+#endif
     local_directory = std::move(directory);
     files = std::move(entries);
     snapshot = std::move(listing);
@@ -229,13 +244,19 @@ class WxTransferWindow final : public wxFrame {
     remote.address->ChangeValue(wxString::FromUTF8(client->display_path(snapshot.canonical_path)));
 #ifdef __WXGTK__
     local.list->DeleteAllItems();
-    for (const auto &item : files)
+    for (const auto &item : files) {
       append_item(*local.list, display_item(item.directory, path_text(item.path.filename())),
                   item.regular ? std::optional(item.size) : std::nullopt, item.modified);
+      if (selected_files.contains(item.path))
+        local.list->SetItemState(local.list->GetItemCount() - 1, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+    }
     remote.list->DeleteAllItems();
-    for (const auto &item : snapshot.entries)
+    for (const auto &item : snapshot.entries) {
       append_item(*remote.list, display_item(item.type == RemoteFileType::directory, item.name),
                   item.size, item.modification_time_unix_seconds);
+      if (selected_remote.contains(item.path))
+        remote.list->SetItemState(remote.list->GetItemCount() - 1, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+    }
 #else
     local.list->Clear();
     for (const auto &item : files)
@@ -266,9 +287,8 @@ class WxTransferWindow final : public wxFrame {
     return request;
   }
 
-  cardio::promise<void> copy_file(bool send, cardio::cancellation stop, bool selected_destination) {
-    auto request = selected_request(send, selected_destination);
-    request.callbacks.progress = [this](const FileTransferProgress &state) {
+  cardio::promise<void> copy_file(bool, cardio::cancellation stop) {
+    auto report = [this](const FileTransferProgress &state) {
       if (state.total_bytes && *state.total_bytes) {
         const auto ratio = std::min(1.0, static_cast<double>(state.transferred_bytes) / *state.total_bytes);
         progress->SetValue(static_cast<int>(ratio * 1000));
@@ -276,15 +296,23 @@ class WxTransferWindow final : public wxFrame {
       SetStatusText(wxString::FromUTF8(state.current_path + "  " + std::to_string(state.transferred_bytes)) +
                     _(" bytes"));
     };
-    auto pending = run_file_transfer_async(client, std::move(request), stop);
-    const auto result = co_await pending;
+    auto pending = queue.run(report, stop);
+    const auto last = co_await pending;
+    accepting_jobs = false;
+    if (!last.result) throw std::runtime_error("Transfer stopped");
+    const auto &result = *last.result;
     if (result.outcome == FileTransferOutcome::cancelled) throw cardio::canceled_exception();
     if (result.outcome == FileTransferOutcome::failed)
       throw std::runtime_error(result.failures.empty() ? "Transfer failed" : result.failures.front().message);
+    summary = wxString::Format(_("Completed: %llu    Skipped: %llu    Failed: %llu"),
+        static_cast<unsigned long long>(result.succeeded_items),
+        static_cast<unsigned long long>(result.skipped_items),
+        static_cast<unsigned long long>(result.failed_items));
+    progress->SetValue(0);
     progress->SetValue(1000);
   }
 #else
-  cardio::promise<void> copy_file(bool send, cardio::cancellation stop, bool) {
+  cardio::promise<void> copy_file(bool send, cardio::cancellation stop) {
     std::filesystem::path path;
     std::string identity;
     std::optional<std::uint64_t> total;
@@ -325,6 +353,11 @@ class WxTransferWindow final : public wxFrame {
 #endif
 
   cardio::promise<void> release_client() {
+#ifdef __WXGTK__
+    queue.disconnect(stopping);
+    remote.list->DeleteAllItems();
+    snapshot = {};
+#endif
     auto previous = std::exchange(client, {});
     if (previous && options.stop) {
       try { co_await options.stop(previous); }
@@ -332,7 +365,7 @@ class WxTransferWindow final : public wxFrame {
     }
   }
 
-  cardio::promise<void> execute(Action action, std::optional<std::string> identity, bool selected_destination = false) {
+  cardio::promise<void> execute(Action action, std::optional<std::string> identity) {
     const auto stop = cancellation.get_cancellation();
     bool committed = false;
     bool reconnect = false;
@@ -342,6 +375,9 @@ class WxTransferWindow final : public wxFrame {
         auto connecting = open(stop);
         client = co_await connecting;
         if (!client) throw std::runtime_error("File service unavailable");
+#ifdef __WXGTK__
+        queue.attach(client, service.utf8_string());
+#endif
       }
       if (action == Action::refresh) {
         if (!identity) identity = co_await client->resolve_input_path_async(
@@ -355,24 +391,34 @@ class WxTransferWindow final : public wxFrame {
         else SetTitle(service + " - elder-terms");
         SetStatusText(_("Double-click a directory to open it. Transfers create new files."));
       } else {
-        co_await copy_file(action == Action::upload, stop, selected_destination);
+        co_await copy_file(action == Action::upload, stop);
         committed = true;
         // A download leaves the remote directory intact. In particular, a
         // second GET of a read-only page can fail after a successful transfer.
+#ifdef __WXGTK__
+        co_await load(snapshot.canonical_path, uploading, stop);
+#else
         co_await load(snapshot.canonical_path, action == Action::upload, stop);
+#endif
         SetTitle((action == Action::upload ? _("Uploaded") : _("Downloaded")) + " - " + service);
+#ifdef __WXGTK__
+        SetStatusText(summary);
+#else
         SetStatusText(_("Transfer complete"));
+#endif
       }
     } catch (const std::exception &error) {
       // A canceled request may have left a partial reply on the channel.
       // Refresh opens a fresh channel on the same authenticated connection.
       const auto *remote_error = dynamic_cast<const RemoteFileError *>(&error);
-      reconnect = stop.is_cancellation_requested() || (remote_error && remote_error->connection_lost) ||
+      const bool canceled = stop.is_cancellation_requested() ||
+                            (action != Action::refresh && dynamic_cast<const cardio::canceled_exception *>(&error));
+      reconnect = canceled || (remote_error && remote_error->connection_lost) ||
                   action == Action::refresh || committed;
       if (committed) {
         SetTitle(_("Refresh failed") + " - " + service);
         SetStatusText(_("Transfer complete. Cannot refresh the list. ") + wxString::FromUTF8(error.what()));
-      } else if (stop.is_cancellation_requested()) {
+      } else if (canceled) {
         SetTitle(_("Canceled") + " - " + service);
         SetStatusText(_("Transfer canceled"));
       } else {
@@ -380,12 +426,13 @@ class WxTransferWindow final : public wxFrame {
         SetStatusText(wxString::FromUTF8(error.what()));
       }
     }
+    accepting_jobs = false;
     if (reconnect) co_await release_client();
     set_busy(false);
   }
 
   void start(Action action, std::optional<std::string> identity = {}, bool selected_destination = false) {
-    if (busy || stopping) return;
+    if (stopping || (busy && (!accepting_jobs || action == Action::refresh))) return;
     if (action != Action::refresh && (!client ||
         path_text(local_directory) != local.address->GetValue().utf8_string() ||
         client->display_path(snapshot.canonical_path) != remote.address->GetValue().utf8_string())) {
@@ -393,12 +440,27 @@ class WxTransferWindow final : public wxFrame {
       return;
     }
     if (action == Action::upload && !client->path_capabilities(snapshot.canonical_path).create_children) return;
+#ifdef __WXGTK__
+    if (action != Action::refresh) {
+      try {
+        queue.add(selected_request(action == Action::upload, selected_destination));
+      } catch (const std::exception &error) {
+        SetStatusText(wxString::FromUTF8(error.what()));
+        return;
+      }
+      uploading = action == Action::upload || (busy && uploading);
+      if (busy) return;
+      accepting_jobs = true;
+    }
+#else
+    (void)selected_destination;
+#endif
     cancellation = cardio::cancellation_source();
     set_busy(true);
     progress->SetValue(0);
     SetTitle(_("Working") + " - " + service);
     SetStatusText(action == Action::refresh ? _("Reading directories") : _("Transferring file"));
-    operation.emplace(execute(action, std::move(identity), selected_destination));
+    operation.emplace(execute(action, std::move(identity)));
   }
 
   void add_pane(wxPanel &panel, wxBoxSizer &columns, Pane &pane, const wxString &label) {
@@ -504,6 +566,7 @@ public:
     command(upload, _("Upload\tCtrl+U"), [this](wxCommandEvent &) { start(Action::upload); });
     command(download, _("Download\tCtrl+D"), [this](wxCommandEvent &) { start(Action::download); });
 #ifdef __WXGTK__
+    command(nullptr, _("Transfers\tCtrl+J"), [this](wxCommandEvent &) { queue.show(); });
     command(nullptr, _("Upload to selected folder"), [this](wxCommandEvent &) { start(Action::upload, {}, true); });
     command(nullptr, _("Download to selected folder"), [this](wxCommandEvent &) { start(Action::download, {}, true); });
 #endif

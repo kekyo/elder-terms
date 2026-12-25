@@ -941,6 +941,8 @@ if wxgtk_dep.found()
       '../elder-terms-file-transfer/src/nfs/nfs-name.cpp',
       '../elder-terms-file-transfer/src/nfs/nfs-v2.cpp',
       '../elder-terms-file-transfer/src/tls/certificate-policy.cpp',
+      '../elder-terms-file-transfer/src/file-transfer/wx-transfer-queue.cpp',
+      '../elder-terms-file-transfer/src/file-transfer/file-transfer-job.cpp',
       '../elder-terms-file-transfer/src/file-transfer/file-transfer-engine.cpp'],
     cpp_args: ['-I' + libxyzm_include_dir], link_with: [wx_modem, wx_launcher_library],
     dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep,
@@ -1036,7 +1038,7 @@ if wxgtk_dep.found()
         args: ['-a', find_program('node').full_path(), files('tests/wx-terminal-web.mts'), wx_terminal] + scenario,
         timeout: 65)
     endforeach
-    foreach scenario : [['none', 'approve'], ['none', 'tree'], ['none', 'cancel'], ['none', 'login'], ['none', 'anonymous'], ['explicit', 'approve'],
+    foreach scenario : [['none', 'approve'], ['none', 'tree'], ['none', 'conflict'], ['none', 'cancel'], ['none', 'login'], ['none', 'anonymous'], ['explicit', 'approve'],
                         ['explicit', 'reject'], ['explicit', 'mismatch'], ['explicit', 'cancel'],
                         ['implicit', 'trusted']]
       test('wx-ftp-' + scenario[0] + '-' + scenario[1], find_program('xvfb-run'),

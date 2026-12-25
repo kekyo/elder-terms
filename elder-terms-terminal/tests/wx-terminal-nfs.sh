@@ -68,14 +68,26 @@ printf 'new data' > "$temp/local/転送.bin"
 xdotool key F5
 focus_window 'NFS - elder-terms'
 xdotool key ctrl+1 Home ctrl+u
-focus_window 'Transfer failed - NFS'
+if [[ $binary == *.exe ]]; then
+  focus_window 'Transfer failed - NFS'
+else
+  focus_window 'Destination already exists'
+  xdotool key Escape
+  focus_window 'Canceled - NFS'
+fi
 guest 'cat 転送.bin' > "$temp/unchanged"
 cmp "$temp/original" "$temp/unchanged"
 guest 'mv 転送.bin target && ln -s target 転送.bin'
 xdotool key F5
 focus_window 'NFS - elder-terms'
 xdotool key ctrl+1 Home ctrl+u
-focus_window 'Transfer failed - NFS'
+if [[ $binary == *.exe ]]; then
+  focus_window 'Transfer failed - NFS'
+else
+  focus_window 'Destination already exists'
+  xdotool key Escape
+  focus_window 'Canceled - NFS'
+fi
 guest 'test -L 転送.bin && cat target' > "$temp/unchanged"
 cmp "$temp/original" "$temp/unchanged"
 guest 'rm 転送.bin'
@@ -91,6 +103,10 @@ for action in cancel timeout; do
     xdotool key ctrl+k
     focus_window 'Canceled - NFS'
   else
+    if [[ $binary != *.exe ]]; then
+      focus_window 'File transfer failed'
+      xdotool key Escape
+    fi
     focus_window 'Transfer failed - NFS'
   fi
   curl -fsS -X POST "$control/resume" >/dev/null

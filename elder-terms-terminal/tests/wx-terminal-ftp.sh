@@ -130,6 +130,27 @@ if [[ $decision == cancel ]]; then
 fi
 focus_window "Uploaded - $service"
 cmp "$temp/local/転送.bin" "$temp/remote/home/転送.bin"
+if [[ $decision == conflict ]]; then
+  printf 'local original' >"$temp/local/転送.bin"
+  xdotool key ctrl+2 Home ctrl+d
+  focus_window 'Destination already exists'
+  xdotool key Return
+  focus_window "Downloaded - $service"
+  grep -qx 'local original' "$temp/local/転送.bin"
+  xdotool key ctrl+2 Home ctrl+d
+  focus_window 'Destination already exists'
+  xdotool key alt+o
+  focus_window "Downloaded - $service"
+  cmp "$temp/local/転送.bin" "$temp/remote/home/転送.bin"
+  xdotool key ctrl+j
+  focus_window 'Transfers - FTP'
+  xdotool key Escape
+  focus_window "Downloaded - $service"
+  xdotool key ctrl+w
+  wait "$client"
+  client=
+  exit 0
+fi
 mv "$temp/local/転送.bin" "$temp/reference"
 xdotool key ctrl+2 Home ctrl+d
 focus_window "Downloaded - $service"
