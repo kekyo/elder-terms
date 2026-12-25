@@ -128,7 +128,7 @@ struct WxLauncherRules::Impl {
       line->Add(entry, 1, wxEXPAND);
       const auto button = [this, row, line, index, count = values.size()](
           const wxString &label, const char *name, int offset) {
-        auto *control = new wxButton(row, wxID_ANY, label);
+        auto *control = new wxButton(row, wxID_ANY, label, wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
         control->SetName(wxString::Format(macros ? "macro-argument-%zu-%s" :
             "hyperlink-argument-%zu-%s", index, name));
         control->Enable(offset == -2 || (offset == -1 && index > 0) ||
@@ -154,8 +154,6 @@ struct WxLauncherRules::Impl {
       row->SetSizer(line);
       arguments_box->Add(row, 0, wxEXPAND | wxBOTTOM, 4);
     }
-    arguments_rows->Layout();
-    arguments_panel->Layout();
   }
 
   void update_validation() {

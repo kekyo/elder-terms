@@ -653,7 +653,7 @@ class LocalLauncher final : public wxFrame {
     open->Enable(accepted);
     if (accepted) {
       title();
-      SetStatusText(wx_ui_text("F5 opens the connection without saving. Inherit restores the default value."));
+      SetStatusText("F5  " + wx_ui_text("Launch") + "     Ctrl+S  " + wx_ui_text("Save"));
     } else {
       error(reason.empty() ? validation : wxString::FromUTF8(reason));
     }
@@ -1243,7 +1243,7 @@ public:
       Bind(wxEVT_MENU, handle);
       Bind(wxEVT_BUTTON, handle);
       SetMinClientSize(FromDIP(wxSize(480, 260)));
-      SetClientSize(FromDIP(wxSize(670, 480)));
+      SetClientSize(FromDIP(wxSize(725, 560)));
       CentreOnParent();
       return;
     }
@@ -1297,7 +1297,11 @@ public:
         [this](const std::filesystem::path &path) { open_saved_profile(path); });
     SetMenuBar(bar);
     SetMinClientSize(FromDIP(wxSize(500, 260)));
-    SetClientSize(FromDIP(wxSize(760, 440)));
+    // Match the GTK launcher's initial workspace, with room for localized
+    // labels and all the actions in the icon and color rows.
+    const auto screen = wxGetClientDisplayRect();
+    const auto preferred = FromDIP(wxSize(900, 560));
+    SetClientSize(std::min(preferred.x, screen.width), std::min(preferred.y, screen.height));
     auto action = [this](wxCommandEvent &event) {
       switch (event.GetId()) {
         case wxID_NEW:

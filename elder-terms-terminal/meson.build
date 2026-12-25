@@ -1123,6 +1123,9 @@ if wxgtk_dep.found()
     wx_setting_controls_test = executable('wx-setting-controls-test',
       ['../elder-terms/tests/wx-setting-controls-test.cpp'], link_with: wx_launcher_library,
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+    test('wx-setting-controls-ja', find_program('xvfb-run'),
+      args: ['-a', wx_setting_controls_test, '--ja'], timeout: 30,
+      env: ['NO_AT_BRIDGE=1', 'G_DEBUG=fatal-warnings'])
     test('wx-setting-controls', find_program('xvfb-run'),
       args: ['-a', wx_setting_controls_test], timeout: 30)
     wx_address_chooser_test = executable('wx-address-chooser-test',

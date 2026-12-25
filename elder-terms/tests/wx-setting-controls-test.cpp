@@ -5,6 +5,7 @@
 
 #include "../src/wx-local-launcher.h"
 #include <elder-terms/settings.h>
+#include <elder-terms/localization.h>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +18,7 @@
 #include <wx/dialog.h>
 #include <wx/frame.h>
 #include <wx/listbox.h>
+#include <wx/notebook.h>
 #include <wx/uiaction.h>
 #include <wx/textctrl.h>
 
@@ -30,6 +32,8 @@ public:
     const auto path = root / "connections" / "Local.ini";
     std::ofstream(path) << "[general]\ntype=local\n";
     std::ofstream(root / "global.ini") << "[terminal]\nwidth=97\n";
+    const bool japanese = argc > 1 && wxString(argv[1]) == "--ja";
+    if (japanese) elder_terms::initialize_localization(elder_terms::ApplicationUiLanguage::japanese);
     int opened = 0;
     auto *launcher = elder_terms::create_local_launcher(root,
         [&](const elder_terms::SettingsStore &) { ++opened; return true; },
@@ -47,6 +51,43 @@ public:
       std::fprintf(stderr, "%s\n", message);
       passed = false;
     };
+    if (japanese) {
+      auto *pages = dynamic_cast<wxNotebook *>(find("general-icon")->GetParent()->GetParent());
+      auto *kind = dynamic_cast<wxChoice *>(wxWindow::FindWindowByName("connection-kind", launcher));
+      if (!pages || !kind || !wxWindow::FindWindowByLabel(wxString::FromUTF8("接続名"), launcher))
+        std::exit(1);
+      if (launcher->GetClientSize().x < launcher->FromDIP(900) ||
+          launcher->GetClientSize().y < launcher->FromDIP(560)) {
+        std::fputs("The initial launcher is smaller than the GTK layout\n", stderr);
+        passed = false;
+      }
+      for (unsigned int type = 0; type < kind->GetCount(); ++type) {
+        kind->SetSelection(type);
+        wxCommandEvent event(wxEVT_CHOICE, kind->GetId());
+        event.SetEventObject(kind);
+        kind->GetEventHandler()->ProcessEvent(event);
+        for (std::size_t index = 0; index < pages->GetPageCount(); ++index) {
+          if (type != 0 && index != 1) continue;
+          pages->SetSelection(index);
+          auto *page = pages->GetPage(index);
+          launcher->Layout();
+          wxYield();
+          for (auto *field : page->GetChildren()) {
+            if (!field->IsShownOnScreen()) continue;
+            if (field->GetScreenRect().GetRight() < pages->GetScreenRect().GetRight() &&
+                (!dynamic_cast<wxButton *>(field) || field->GetSize().x >= field->GetBestSize().x)) continue;
+            std::fprintf(stderr, "Clipped %s control %s at %d with page width %d\n",
+                pages->GetPageText(index).utf8_string().c_str(), field->GetName().utf8_string().c_str(),
+                field->GetRect().GetRight(), page->GetClientSize().x);
+            passed = false;
+            break;
+          }
+        }
+      }
+      launcher->Destroy();
+      std::filesystem::remove_all(root);
+      std::exit(passed ? 0 : 1);
+    }
     auto *color = dynamic_cast<wxColourPickerCtrl *>(find("general-exterior_background-color"));
     auto *effect = dynamic_cast<wxChoice *>(find("general-receive_effect-choice"));
     check(color && effect && effect->GetCount() == 4, "Missing color or receive effect selector");
