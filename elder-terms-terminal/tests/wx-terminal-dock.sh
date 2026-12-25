@@ -62,8 +62,17 @@ xdotool windowactivate --sync "$alpha" type continued
 xdotool key Return ctrl+Tab
 [[ $(window alpha) == "$alpha" ]]
 if [[ ${3:-} == --tab ]]; then
-  # Cross the drag threshold while still over the source row.
-  xdotool mousemove --sync --window "$alpha" 42 68 mousedown 1 mousemove_relative --sync 12 0
+  # Approach the first row, then cross GTK's drag threshold within it.
+  # A single jump from the terminal to outside the row may be coalesced.
+  for offset in {10..0}; do
+    xdotool mousemove --window "$alpha" "$((42+offset*6))" 68
+    sleep .025
+  done
+  xdotool mousedown 1
+  for step in {1..8}; do
+    xdotool mousemove_relative --sync 4 0
+    sleep .025
+  done
   for step in {1..22}; do
     xdotool mousemove "$((82+48*step))" "$((168+4*step))"
     sleep .025
