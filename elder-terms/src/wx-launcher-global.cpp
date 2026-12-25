@@ -476,6 +476,38 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
         ? *entry.invalid_raw_value : field_text(entry.value)));
     auto *clear = new wxButton(page, wxID_ANY, wx_ui_text("Default"));
     line->Add(text, 1, wxALIGN_CENTER_VERTICAL);
+    if (key.section == "general" && key.name == "new_window") {
+      // Keep the validated setting in the text control while presenting saved
+      // connections as the only visible choices.
+      text->Hide();
+      auto *connections = new wxChoice(page, wxID_ANY);
+      connections->SetName("new-window-connections");
+      auto names = std::make_shared<std::vector<std::string>>();
+      names->push_back("");
+      connections->Append(wx_ui_text("No connection"));
+      for (const auto &profile : list_connection_profiles(path.parent_path() / "connections")) {
+        names->push_back(profile.name);
+        connections->Append(wxString::FromUTF8(profile.name));
+      }
+      const auto initial = text->GetValue().utf8_string();
+      const auto found = std::find(names->begin(), names->end(), initial);
+      if (found == names->end()) {
+        names->push_back(initial);
+        connections->Append(wx_ui_text("Unavailable connection: ") + wxString::FromUTF8(initial));
+        connections->SetSelection(names->size() - 1);
+      } else connections->SetSelection(std::distance(names->begin(), found));
+      line->Add(connections, 1, wxEXPAND);
+      connections->Bind(wxEVT_CHOICE, [text, names](wxCommandEvent &event) {
+        text->SetValue(wxString::FromUTF8(names->at(event.GetSelection())));
+      });
+      text->Bind(wxEVT_TEXT, [text, connections, names](wxCommandEvent &event) {
+        const auto value = text->GetValue().utf8_string();
+        const auto found = std::find(names->begin(), names->end(), value);
+        connections->SetSelection(found == names->end() ? wxNOT_FOUND :
+            static_cast<int>(std::distance(names->begin(), found)));
+        event.Skip();
+      });
+    }
     add_wx_setting_controls(*line, *text, entry.definition);
     line->Add(clear, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
     form->Add(line, 1, wxEXPAND | wxRIGHT, gap);

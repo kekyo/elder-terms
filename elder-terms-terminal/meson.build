@@ -1109,6 +1109,11 @@ if wxgtk_dep.found()
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-setting-controls', find_program('xvfb-run'),
       args: ['-a', wx_setting_controls_test], timeout: 30)
+    wx_launcher_new_window_test = executable('wx-launcher-new-window-test',
+      ['../elder-terms/tests/wx-launcher-new-window-test.cpp'], link_with: wx_launcher_library,
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+    test('wx-launcher-new-window', find_program('xvfb-run'),
+      args: ['-a', wx_launcher_new_window_test], timeout: 30)
     wx_launcher_settings_test = executable('wx-launcher-settings-test',
       ['../elder-terms/tests/wx-launcher-settings-test.cpp'], link_with: wx_launcher_library,
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
