@@ -2,6 +2,8 @@
 # Search and accept a built-in icon by keyboard. Escape must leave it intact.
 set -euo pipefail
 root=$(mktemp -d)
+export XDG_RUNTIME_DIR="$root/runtime"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 pid=
 trap 'if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || :; fi; cat "$root/log" >&2; rm -rf "$root"' EXIT
 mkdir "$root/connections"

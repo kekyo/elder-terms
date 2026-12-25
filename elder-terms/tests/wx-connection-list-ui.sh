@@ -6,6 +6,8 @@ set -euo pipefail
 
 binary=$(realpath "${1:?wx-terminal binary is required}")
 scratch=$(mktemp -d)
+export XDG_RUNTIME_DIR="$scratch/runtime"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 launcher_pid=
 cleanup() {
   if [[ -n $launcher_pid ]]; then

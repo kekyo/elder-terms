@@ -2,6 +2,8 @@
 # The UI language is read from this launcher's own root before rendering.
 set -euo pipefail
 root=$(mktemp -d)
+export XDG_RUNTIME_DIR="$root/runtime"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 pid=
 trap 'if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || :; fi; rm -rf "$root"' EXIT
 mkdir "$root/connections"
