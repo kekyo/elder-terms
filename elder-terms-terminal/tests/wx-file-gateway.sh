@@ -26,7 +26,6 @@ read -r port <&"${WEB[0]}"
 printf '[general]\ntype=http\n[http]\nbase_url=http://127.0.0.1:%s/\nlocal_directory=%s/local\n' "$port" "$temp" >"$temp/http.ini"
 source "$(dirname "$0")/wx-terminal-ssh-gateway.sh"
 start_gateway "$temp/http.ini"
-sed -i 's|identity_file=Z:|identity_file=|' "$temp/http.ini"
 "$1" -c "$temp/http.ini" "--test-ssh-known-hosts-file=$temp/known_hosts" >"$temp/log" 2>&1 &
 pid=$!
 for i in {1..100}; do

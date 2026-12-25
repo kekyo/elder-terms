@@ -8,13 +8,18 @@ decision=${4:-approve}
 temp=$(mktemp -d)
 client=
 listener=
+gateway_pid=
 cleanup() {
   local status=$?
   if ((status)); then
     tail -n 12 "$temp/server.log" "$temp/client.log" >&2 || :
+    if [[ -f $temp/gateway.log ]]; then tail -n 18 "$temp/gateway.log" >&2 || :; fi
+    while read -r window; do xdotool getwindowname "$window" >&2 || :; done \
+      < <(xdotool search --onlyvisible --name . 2>/dev/null || :)
   fi
   if [[ -n $client ]]; then kill "$client" 2>/dev/null || :; fi
   if [[ -n $listener ]]; then kill "$listener" 2>/dev/null || :; fi
+  if [[ -n $gateway_pid ]]; then kill -- "-$gateway_pid" 2>/dev/null || :; fi
   rm -rf "$temp"
 }
 trap cleanup EXIT
@@ -69,36 +74,72 @@ fi
 if [[ $decision == login || $decision == anonymous ]]; then
   sed -i 's/^username=.*/username=wrong/' "$temp/profile.ini"
 fi
+if [[ $decision == gateway ]]; then
+  mkdir -m 700 "$temp/runtime" "$temp/config"
+  export XDG_RUNTIME_DIR="$temp/runtime" XDG_CONFIG_HOME="$temp/config" GDK_BACKEND=x11
+  source "$(dirname "$0")/wx-terminal-ssh-gateway.sh"
+  # Passive FTP allocates a separate loopback port for each data connection.
+  start_gateway "$temp/profile.ini" '*'
+fi
 export NO_AT_BRIDGE=1
-"${launch[@]}" -c "$prefix$temp/profile.ini" 2>"$temp/client.log" &
+extra=()
+if [[ $decision == gateway ]]; then extra+=("--test-ssh-known-hosts-file=$prefix$temp/known_hosts"); fi
+"${launch[@]}" -c "$prefix$temp/profile.ini" "${extra[@]}" 2>"$temp/client.log" &
 client=$!
 focus_window() {
   local window
   window=$(timeout 15 xdotool search --sync --onlyvisible --name "^$1$" |head -1)
   xdotool windowfocus --sync "$window"
 }
-focus_window 'FTP password'
-if [[ $decision == login ]]; then
-  xdotool key shift+Tab ctrl+a
-  xdotool type --clearmodifiers alice
-  xdotool key Tab
-elif [[ $decision == anonymous ]]; then
-  xdotool key Tab space
-fi
-xdotool type --clearmodifiers secret
-xdotool key Return
-if [[ $mode != none && $decision != trusted ]]; then
-  focus_window 'Certificate verification'
-  if [[ $decision == reject || $decision == mismatch ]]; then
-    xdotool key Return
-    focus_window "Transfer failed - $service"
-    if grep -q '^COMMAND USER' "$temp/server.log"; then exit 1; fi
-    xdotool key ctrl+w
-    wait "$client"
-    client=
-    exit 0
+if [[ $decision == gateway ]]; then
+  password_window= ssh_window= certificate_window= ready_window=
+  for _ in {1..400}; do
+    ready_window=$(xdotool search --onlyvisible --name "^$service - elder-terms$" 2>/dev/null | head -1 || :)
+    [[ -n $ready_window ]] && break
+    window=$(xdotool search --onlyvisible --name '^FTP password$' 2>/dev/null | head -1 || :)
+    if [[ -n $window && $window != "$password_window" ]]; then
+      password_window=$window
+      xdotool windowfocus --sync "$window"
+      xdotool type --clearmodifiers secret
+      xdotool key Return
+    fi
+    window=$(xdotool search --onlyvisible --name '^SSH proxy: SSH Authentication$' 2>/dev/null | head -1 || :)
+    if [[ -n $window && $window != "$ssh_window" ]]; then
+      ssh_window=$window
+      xdotool windowfocus --sync "$window" key Return
+    fi
+    window=$(xdotool search --onlyvisible --name '^Certificate verification$' 2>/dev/null | head -1 || :)
+    if [[ -n $window && $window != "$certificate_window" ]]; then
+      certificate_window=$window
+      xdotool windowfocus --sync "$window" key Tab Return
+    fi
+    sleep .05
+  done
+  [[ -n $ready_window ]]
+else
+  focus_window 'FTP password'
+  if [[ $decision == login ]]; then
+    xdotool key shift+Tab ctrl+a
+    xdotool type --clearmodifiers alice
+    xdotool key Tab
+  elif [[ $decision == anonymous ]]; then
+    xdotool key Tab space
   fi
-  xdotool key Tab Return
+  xdotool type --clearmodifiers secret
+  xdotool key Return
+  if [[ $mode != none && $decision != trusted ]]; then
+    focus_window 'Certificate verification'
+    if [[ $decision == reject || $decision == mismatch ]]; then
+      xdotool key Return
+      focus_window "Transfer failed - $service"
+      if grep -q '^COMMAND USER' "$temp/server.log"; then exit 1; fi
+      xdotool key ctrl+w
+      wait "$client"
+      client=
+      exit 0
+    fi
+    xdotool key Tab Return
+  fi
 fi
 focus_window "$service - elder-terms"
 if [[ $decision == drag ]]; then
@@ -188,6 +229,9 @@ if [[ $decision == cancel ]]; then
 fi
 focus_window "Uploaded - $service"
 cmp "$temp/local/転送.bin" "$temp/remote/home/転送.bin"
+if [[ $decision == gateway ]]; then
+  [[ $(grep -c direct-tcpip "$temp/gateway.log") -ge 2 ]]
+fi
 if [[ $decision == conflict ]]; then
   printf 'local original' >"$temp/local/転送.bin"
   xdotool key ctrl+2 Home ctrl+d
@@ -217,6 +261,9 @@ mv "$temp/local/転送.bin" "$temp/reference"
 xdotool key ctrl+2 Home ctrl+d
 focus_window "Downloaded - $service"
 cmp "$temp/local/転送.bin" "$temp/reference"
+if [[ $decision == gateway ]]; then
+  [[ $(grep -c direct-tcpip "$temp/gateway.log") -ge 3 ]]
+fi
 [[ $(find "$temp/remote/home" -mindepth 1 | wc -l) == 1 ]]
 if grep -q secret "$temp/profile.ini"; then exit 1; fi
 xdotool key ctrl+w

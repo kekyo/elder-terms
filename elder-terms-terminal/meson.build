@@ -1204,6 +1204,11 @@ if wxgtk_dep.found()
       if find_program('/usr/lib/openssh/sftp-server', required: false).found()
         test('wx-standalone-sftp', find_program('xvfb-run'),
           args: ['-a', files('tests/wx-terminal-ssh.sh'), wx_terminal, '--standalone-sftp'], timeout: 40)
+        foreach mode : ['none', 'explicit']
+          test('wx-ftp-' + mode + '-gateway', find_program('xvfb-run'),
+            args: ['-a', files('tests/wx-terminal-ftp.sh'), wx_terminal, ftp_test_server, mode, 'gateway'],
+            timeout: 75)
+        endforeach
         test('wx-file-gateway', find_program('xvfb-run'),
           args: ['-a', 'bash', files('tests/wx-file-gateway.sh'), wx_terminal], timeout: 40)
         test('wx-orphan-sftp', find_program('xvfb-run'),

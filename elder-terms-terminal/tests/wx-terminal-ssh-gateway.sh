@@ -2,6 +2,9 @@
 # Start a gateway restricted to the one loopback fixture owned by this test.
 # The caller supplies temp, port, and the destination profile.
 start_gateway() {
+  local allowed_port=${2:-$port}
+  local gateway_prefix=${prefix:-}
+  if [[ -z $gateway_prefix && ${binary:-} == *.exe ]]; then gateway_prefix=Z:; fi
   ssh-keygen -q -t ed25519 -N '' -f "$temp/gateway" >/dev/null
   ssh-keygen -q -t ed25519 -N '' -f "$temp/gateway-client" >/dev/null
   chmod 600 "$temp/gateway-client.pub"
@@ -18,7 +21,7 @@ PermitRootLogin no
 AllowUsers $(id -un)
 LogLevel DEBUG1
 AllowTcpForwarding local
-PermitOpen 127.0.0.1:$port
+PermitOpen 127.0.0.1:$allowed_port
 AllowAgentForwarding no
 X11Forwarding no
 PermitTTY no
@@ -44,6 +47,6 @@ enabled=true
 address=127.0.0.1
 port=$gateway_port
 username=$(id -un)
-identity_file=Z:$temp/gateway-client
+identity_file=$gateway_prefix$temp/gateway-client
 PROFILE
 }
