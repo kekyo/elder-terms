@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <string>
 
 class wxFrame;
 
@@ -27,4 +28,26 @@ wxFrame *create_local_launcher(const std::filesystem::path &root,
     std::function<bool(const SettingsStore &)> connect_local,
     std::function<bool(const RemoteConnectionProfile &)> connect_remote);
 
-}
+/** Starts a local session with the source path, empty for a new unsaved draft. */
+using WxLocalProfileOpener = std::function<bool(const SettingsStore &, const std::filesystem::path &)>;
+
+/** Creates the launcher with a path-aware terminal callback for runtime settings. */
+wxFrame *create_profile_launcher(const std::filesystem::path &root, WxLocalProfileOpener connect_local,
+    std::function<bool(const RemoteConnectionProfile &)> connect_remote);
+
+/** Binds the connection editor to one running session. */
+struct WxRuntimeEditor {
+  /** Session whose closure also dismisses the editor. */
+  wxFrame &owner;
+  /** Initial settings, including changes applied without saving. */
+  const SettingsStore &initial;
+  /** Empty if the connection has no persistent profile. */
+  std::filesystem::path path;
+  /** Applies the candidate and saves if requested. Returns a diagnostic on failure. */
+  std::function<std::string(const SettingsStore &, bool)> apply;
+};
+
+/** @returns A visible editor for the supplied live session. */
+wxFrame *show_runtime_editor(WxRuntimeEditor editor);
+
+} // namespace elder_terms

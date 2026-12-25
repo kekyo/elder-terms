@@ -271,6 +271,76 @@ class GtkTerminalHost final : public TerminalHost {
     return boxrig_ui_view_set_background_image(view, background_image ? &native : nullptr) == BOXRIG_UI_OK;
   }
 
+  void configure_cursor(boxrig_ui_view *view) {
+    if (apply_terminal_selection_style(view) != BOXRIG_UI_OK ||
+        boxrig_ui_view_set_rectangular_copy_policy(view, trim_block_copy
+            ? BOXRIG_UI_RECTANGULAR_COPY_TRIM_TRAILING_SPACES
+            : BOXRIG_UI_RECTANGULAR_COPY_PRESERVE_SPACES) != BOXRIG_UI_OK)
+      g_warning("Cannot set terminal selection preferences");
+    auto style = boxrig_ui_cursor_style_default();
+    style.shape = cursor.shape == TerminalCursorShape::bar ? BOXRIG_UI_CURSOR_SHAPE_BAR :
+        cursor.shape == TerminalCursorShape::underline ? BOXRIG_UI_CURSOR_SHAPE_UNDERLINE :
+        BOXRIG_UI_CURSOR_SHAPE_BLOCK;
+    style.presentation = BOXRIG_UI_CURSOR_PRESENTATION_FOCUSED;
+    style.blink = cursor.blink ? BOXRIG_UI_CURSOR_BLINK_ENABLED : BOXRIG_UI_CURSOR_BLINK_STEADY;
+    if (boxrig_ui_view_set_cursor_style(view, &style) != BOXRIG_UI_OK)
+      g_warning("Cannot set terminal cursor");
+  }
+
+  void refresh_image() {
+    if (image_cancel) {
+      g_cancellable_cancel(image_cancel);
+      g_clear_object(&image_cancel);
+    }
+    background_image.reset();
+    if (!image_settings.path.empty()) {
+      image_cancel = g_cancellable_new();
+      load_terminal_background_image(image_settings.path, image_cancel,
+          [this, owner = std::weak_ptr<bool>(alive)](TerminalBackgroundImagePtr image, std::string error) {
+            if (owner.expired()) return;
+            if (!error.empty()) {
+              std::fprintf(stderr, "Background image: %s\n", error.c_str());
+              return;
+            }
+            background_image = std::move(image);
+            if (!configure_appearance(terminal_runtime_widget(runtime)))
+              g_warning("Cannot set terminal background image");
+            terminal_runtime_refresh(runtime);
+          });
+    }
+  }
+
+  bool apply_live(const SettingsStore &candidate) {
+    if (stopping) return false;
+    const auto previous = terminal_display_settings(settings);
+    const auto changed_image = terminal_background_image_settings(candidate).path != image_settings.path;
+    if (!configure_display(candidate)) return false;
+    initial_grid.reset();
+    const auto display = terminal_display_settings(candidate);
+    if ((previous.height != display.height || previous.width != display.width) &&
+        terminal_runtime_set_preferred_grid(runtime, display.height, display.width) != BOXRIG_UI_OK)
+      return false;
+    auto_close = general_auto_close(candidate);
+    cursor = terminal_cursor_settings(candidate);
+    trim_block_copy = terminal_block_copy_trim_trailing_spaces(candidate);
+    preserve_window = terminal_font_zoom_mode(candidate) == TerminalFontZoomMode::preserve_window;
+    if (changed_image) refresh_image();
+    auto *widget = terminal_runtime_widget(runtime);
+    if (!configure_appearance(widget)) return false;
+    sync_blur();
+    configure_cursor(boxrig_gtk3_terminal_widget_view(widget));
+    configure_indicators(candidate);
+    apply_terminal_bell_settings(bell, terminal_bell_settings(candidate));
+    configure_actions(candidate);
+    const auto text = terminal_text_settings(candidate, kind);
+    terminal_runtime_request_input_settings(runtime, text);
+    if (connected && terminal_runtime_connection_state(runtime).encoding != text.encoding)
+      terminal_runtime_request_encoding(runtime, text.encoding);
+    settings = candidate;
+    terminal_runtime_refresh(runtime);
+    return true;
+  }
+
   static void run_action(std::string command, std::vector<std::string> arguments) {
     const auto error = spawn_terminal_command(std::move(command), std::move(arguments));
     if (!error.empty()) std::fprintf(stderr, "Terminal action failed: %s\n", error.c_str());
@@ -287,7 +357,10 @@ class GtkTerminalHost final : public TerminalHost {
           else std::fprintf(stderr, "Hyperlink: %s\n", result.error.c_str());
         });
     const auto settings = terminal_log_settings(store);
-    if (!settings.enabled) return;
+    if (log) {
+      apply_terminal_log_settings(log, settings);
+      return;
+    }
     log = create_terminal_log({
         .settings = settings,
         .now = {},
@@ -405,6 +478,8 @@ public:
       configure_indicators(remote_store);
     }
     const auto &store = remote ? remote_store : std::get<SettingsStore>(source);
+    this->settings = store;
+    apply_settings = [this](const SettingsStore &candidate) { return apply_live(candidate); };
     starting_shell = !remote;
     auto_close = general_auto_close(store);
     if (remote) kind = remote->kind;
@@ -458,19 +533,7 @@ public:
           auto *view = boxrig_gtk3_terminal_widget_view(widget);
           if (!configure_appearance(widget)) g_warning("Cannot set terminal appearance");
           sync_blur();
-          if (apply_terminal_selection_style(view) != BOXRIG_UI_OK ||
-              boxrig_ui_view_set_rectangular_copy_policy(view, trim_block_copy
-                  ? BOXRIG_UI_RECTANGULAR_COPY_TRIM_TRAILING_SPACES
-                  : BOXRIG_UI_RECTANGULAR_COPY_PRESERVE_SPACES) != BOXRIG_UI_OK)
-            g_warning("Cannot set terminal selection preferences");
-          auto style = boxrig_ui_cursor_style_default();
-          style.shape = cursor.shape == TerminalCursorShape::bar ? BOXRIG_UI_CURSOR_SHAPE_BAR :
-              cursor.shape == TerminalCursorShape::underline ? BOXRIG_UI_CURSOR_SHAPE_UNDERLINE :
-              BOXRIG_UI_CURSOR_SHAPE_BLOCK;
-          style.presentation = BOXRIG_UI_CURSOR_PRESENTATION_FOCUSED;
-          style.blink = cursor.blink ? BOXRIG_UI_CURSOR_BLINK_ENABLED : BOXRIG_UI_CURSOR_BLINK_STEADY;
-          if (boxrig_ui_view_set_cursor_style(view, &style) != BOXRIG_UI_OK)
-            g_warning("Cannot set terminal cursor");
+          configure_cursor(view);
           // wx knows about the wrapper, but the nested boxrig widget is the
           // keyboard and IME target. A renderer replacement also maps a new target.
           g_signal_connect_after(widget, "map", G_CALLBACK(+[](GtkWidget *target, gpointer data) {
@@ -534,21 +597,7 @@ public:
         g_warning("Cannot update terminal color palette");
       }
     });
-    if (!image_settings.path.empty()) {
-      image_cancel = g_cancellable_new();
-      load_terminal_background_image(image_settings.path, image_cancel,
-          [this, owner = std::weak_ptr<bool>(alive)](TerminalBackgroundImagePtr image, std::string error) {
-            if (owner.expired()) return;
-            if (!error.empty()) {
-              std::fprintf(stderr, "Background image: %s\n", error.c_str());
-              return;
-            }
-            background_image = std::move(image);
-            if (!configure_appearance(terminal_runtime_widget(runtime)))
-              g_warning("Cannot set terminal background image");
-            terminal_runtime_refresh(runtime);
-          });
-    }
+    refresh_image();
     can_copy = [this] {
       boxrig_ui_selection selection{};
       auto *view = boxrig_gtk3_terminal_widget_view(terminal_runtime_widget(runtime));

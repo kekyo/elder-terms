@@ -22,6 +22,7 @@
 #include <memory>
 #include <glib.h>
 #include <wx/button.h>
+#include <wx/accel.h>
 #include <wx/choice.h>
 #include <wx/frame.h>
 #include <wx/listbox.h>
@@ -131,7 +132,9 @@ class LocalLauncher final : public wxFrame {
     bool edited = false;
   };
   const std::filesystem::path directory;
-  const std::function<bool(const SettingsStore &)> connect_local;
+  const WxLocalProfileOpener connect_local;
+  std::function<std::string(const SettingsStore &, bool)> apply_runtime;
+  bool runtime_save = false;
   const std::function<bool(const RemoteConnectionProfile &)> connect_remote;
   std::vector<ConnectionProfile> profiles;
   std::optional<std::filesystem::path> current;
@@ -307,6 +310,10 @@ class LocalLauncher final : public wxFrame {
   }
 
   void title() {
+    if (apply_runtime) {
+      SetTitle((dirty ? "* " : "") + wx_ui_text("Connection settings") + " - " + name->GetValue());
+      return;
+    }
     const auto label = current ? name->GetValue() : wx_ui_text("New connection");
     SetTitle((dirty ? "* " : "") + label + " - elder-terms");
   }
@@ -327,7 +334,7 @@ class LocalLauncher final : public wxFrame {
     title();
     const bool valid = shortcuts_valid();
     open->Enable(valid);
-    save->Enable(valid);
+    save->Enable(valid && (!apply_runtime || runtime_save));
     SetStatusText(valid ? wx_ui_text("Unsaved changes") : wx_ui_text("Invalid or conflicting terminal key bindings"));
   }
 
@@ -706,12 +713,28 @@ class LocalLauncher final : public wxFrame {
 #endif
     auto candidate = store;
     if (!update_candidate(&candidate)) return false;
+    if (apply_runtime) {
+      if (persist && !runtime_save) return false;
+      const auto reason = apply_runtime(candidate, persist);
+      if (!reason.empty()) {
+        SetStatusText(wxString::FromUTF8(reason));
+        return false;
+      }
+      if (persist) Destroy();
+      else {
+        store = std::move(candidate);
+        dirty = false;
+        title();
+        SetStatusText(wx_ui_text("Applied"));
+      }
+      return true;
+    }
     if (!persist) {
       if (!name->GetValue().empty())
         set_explicit_setting_value(&candidate, general_name_setting_key(),
                                    std::string(name->GetValue().utf8_string()));
       const bool connected = selected_kind == "local"
-          ? connect_local(candidate)
+          ? connect_local(candidate, current.value_or(std::filesystem::path{}))
           : connect_remote({current.value_or(std::filesystem::path{}), {},
                             directory.parent_path() / "global.ini",
                             std::make_shared<const SettingsStore>(std::move(candidate))});
@@ -816,7 +839,7 @@ class LocalLauncher final : public wxFrame {
       return;
     }
     if (general_connection_kind(saved) == ConnectionKind::local_shell) {
-      if (!connect_local(saved)) SetStatusText(wx_ui_text("Could not start the local shell."));
+      if (!connect_local(saved, path)) SetStatusText(wx_ui_text("Could not start the local shell."));
     } else if (!connect_remote({path, {}, global_path,
                                 std::make_shared<const SettingsStore>(std::move(saved))})) {
       SetStatusText(wx_ui_text("Could not start the connection."));
@@ -825,9 +848,9 @@ class LocalLauncher final : public wxFrame {
 
 public:
   LocalLauncher(const std::filesystem::path &root,
-      std::function<bool(const SettingsStore &)> start_local,
-      std::function<bool(const RemoteConnectionProfile &)> start_remote)
-      : wxFrame(nullptr, wxID_ANY, "elder-terms"),
+      WxLocalProfileOpener start_local,
+      std::function<bool(const RemoteConnectionProfile &)> start_remote, WxRuntimeEditor *session)
+      : wxFrame(session ? &session->owner : nullptr, wxID_ANY, "elder-terms"),
         directory(root.empty() ? default_connection_directory() : root / "connections"),
         connect_local(std::move(start_local)),
         connect_remote(std::move(start_remote)) {
@@ -1040,19 +1063,65 @@ public:
         {links, wx_ui_text("Links"), "terminal"}};
     for (const auto &tab : tabs) tab.panel->Hide();
     split->SetMinimumPaneSize(FromDIP(100));
-    split->SplitVertically(list, pages, FromDIP(175));
+    if (session) {
+      list->Hide();
+      split->Initialize(pages);
+    } else split->SplitVertically(list, pages, FromDIP(175));
     main->Add(split, 1, wxEXPAND | wxALL, gap);
     auto *buttons = new wxBoxSizer(wxHORIZONTAL);
-    auto *create = new wxButton(this, wxID_NEW, wx_ui_text("New"));
+    auto *create = session ? new wxButton(this, wxID_CANCEL, wx_ui_text("Cancel")) :
+        new wxButton(this, wxID_NEW, wx_ui_text("New"));
     buttons->Add(create);
     buttons->AddStretchSpacer();
     save = new wxButton(this, wxID_SAVE, wx_ui_text("Save"));
-    open = new wxButton(this, wxID_OPEN, wx_ui_text("Launch"));
+    open = session ? new wxButton(this, wxID_APPLY, wx_ui_text("Apply")) :
+        new wxButton(this, wxID_OPEN, wx_ui_text("Launch"));
     buttons->Add(save);
     buttons->Add(open, 0, wxLEFT, gap);
     main->Add(buttons, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, gap);
     SetSizer(main);
     CreateStatusBar();
+    if (session) {
+      apply_runtime = std::move(session->apply);
+      runtime_save = !session->path.empty();
+      store = session->initial;
+      const auto label = session->path.empty() ? wx_ui_text("New connection") :
+          wxString::FromUTF8(glib_filename(session->path.stem()));
+      name->ChangeValue(label);
+      name->SetEditable(false);
+      list->Append(label);
+      list->SetSelection(0);
+      selected_kind = setting_string_value_or_default(store, general_type_setting_key(), "local");
+      show_kind();
+      connection_kind->Disable();
+      for (auto *field : fields) show_field(*field);
+      show_themes();
+      macro_editor->load(store);
+      link_editor->load(store);
+      title();
+      save->Enable(runtime_save);
+      const wxAcceleratorEntry shortcuts[] = {
+          {wxACCEL_CTRL, 'S', wxID_SAVE}, {wxACCEL_ALT, 'A', wxID_APPLY},
+          {wxACCEL_NORMAL, WXK_ESCAPE, wxID_CANCEL}, {wxACCEL_CTRL, 'I', wxID_FIND}};
+      SetAcceleratorTable(wxAcceleratorTable(std::size(shortcuts), shortcuts));
+      auto handle = [this](wxCommandEvent &event) {
+        switch (event.GetId()) {
+          case wxID_CANCEL: Destroy(); break;
+          case wxID_SAVE: apply(true); break;
+          case wxID_APPLY: apply(false); break;
+#ifdef __WXGTK__
+          case wxID_FIND: choose_connection_icon(*icon_editor); break;
+#endif
+          default: event.Skip();
+        }
+      };
+      Bind(wxEVT_MENU, handle);
+      Bind(wxEVT_BUTTON, handle);
+      SetMinClientSize(FromDIP(wxSize(480, 260)));
+      SetClientSize(FromDIP(wxSize(670, 480)));
+      CentreOnParent();
+      return;
+    }
     auto *menu = new wxMenu();
     menu->Append(wxID_NEW, _("New\tCtrl+N"));
     menu->Append(wxID_SAVE, _("Save\tCtrl+S"));
@@ -1192,7 +1261,20 @@ public:
 wxFrame *create_local_launcher(const std::filesystem::path &root,
     std::function<bool(const SettingsStore &)> connect_local,
     std::function<bool(const RemoteConnectionProfile &)> connect_remote) {
-  auto *launcher = new LocalLauncher(root, std::move(connect_local), std::move(connect_remote));
+  return create_profile_launcher(root, [connect = std::move(connect_local)](
+      const SettingsStore &settings, const std::filesystem::path &) { return connect(settings); },
+      std::move(connect_remote));
+}
+
+wxFrame *show_runtime_editor(WxRuntimeEditor editor) {
+  auto *window = new LocalLauncher({}, {}, {}, &editor);
+  window->Show();
+  return window;
+}
+
+wxFrame *create_profile_launcher(const std::filesystem::path &root, WxLocalProfileOpener connect_local,
+    std::function<bool(const RemoteConnectionProfile &)> connect_remote) {
+  auto *launcher = new LocalLauncher(root, std::move(connect_local), std::move(connect_remote), nullptr);
   launcher->show_on_startup();
   return launcher;
 }

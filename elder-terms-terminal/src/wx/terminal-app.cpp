@@ -42,6 +42,10 @@
 #include <wx/stattext.h>
 #include <wx/timer.h>
 #include <wx/utils.h>
+#include <wx/weakref.h>
+#ifdef __WXGTK__
+#include <elder-terms/settings/settings-store-io.h>
+#endif
 
 namespace elder_terms {
 
@@ -106,6 +110,7 @@ bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event,
   if (event.key == BOXRIG_KEY_F6 && !event.modifiers) id = move_terminal;
   if (event.key == BOXRIG_KEY_F7 && !event.modifiers) id = compact_mode;
   if (event.modifiers == BOXRIG_MODIFIER_CONTROL) {
+    if (key == ',') id = wxID_PREFERENCES;
     if (key == '=' || key == '+' || event.key == BOXRIG_KEY_KP_ADD) id = wxID_ZOOM_IN;
     if (key == '-' || event.key == BOXRIG_KEY_KP_SUBTRACT) id = wxID_ZOOM_OUT;
   }
@@ -129,6 +134,8 @@ class TerminalApp final : public wxApp {
   struct Tab {
     std::weak_ptr<Group> group;
     TerminalSource source;
+    std::filesystem::path profile_path;
+    wxWeakRef<wxFrame> editor;
     TerminalFrameSettings appearance;
     std::unique_ptr<TerminalHost> terminal;
     wxPanel *panel = nullptr;
@@ -436,6 +443,7 @@ class TerminalApp final : public wxApp {
   void remove_tab(const TabPtr &tab) {
     auto group = tab->group.lock();
     if (!group) return;
+    if (tab->editor) tab->editor->Destroy();
     tab->panel->Hide();
     detach(group, tab);
     tab->panel->Destroy();
@@ -489,13 +497,7 @@ class TerminalApp final : public wxApp {
     if (!tab->terminal) return false;
     if (const auto *store = std::get_if<SettingsStore>(&tab->source))
       tab->terminal->configure_indicators(*store);
-    tab->appearance = tab->terminal->frame_settings;
-    const auto tinted = [](const std::optional<RgbColor> &color) {
-      // Both custom states use the brighter template, just as in the GTK view.
-      return color ? lamp("green-on.png", color) : wxBitmapBundle{};
-    };
-    tab->custom_on = tinted(tab->terminal->on_color);
-    tab->custom_off = tinted(tab->terminal->off_color);
+    update_appearance(tab);
     tab->terminal->signal = [weak](TerminalSignal signal) {
       if (auto item = weak.lock()) notify(item, signal);
     };
@@ -504,6 +506,56 @@ class TerminalApp final : public wxApp {
     };
     return true;
   }
+
+  static void update_appearance(const TabPtr &tab) {
+    tab->appearance = tab->terminal->frame_settings;
+    const auto tinted = [](const std::optional<RgbColor> &color) {
+      // Both custom states use the brighter template, just as in the GTK view.
+      return color ? lamp("green-on.png", color) : wxBitmapBundle{};
+    };
+    tab->custom_on = tinted(tab->terminal->on_color);
+    tab->custom_off = tinted(tab->terminal->off_color);
+  }
+
+#ifdef __WXGTK__
+  void edit_settings(const GroupPtr &group, const TabPtr &tab) {
+    if (!tab->terminal || !tab->terminal->apply_settings) return;
+    if (tab->editor && !tab->editor->IsBeingDeleted()) {
+      tab->editor->Raise();
+      return;
+    }
+    tab->editor = show_runtime_editor({*group->frame, tab->terminal->settings, tab->profile_path,
+      [this, weak = std::weak_ptr<Tab>(tab)](const SettingsStore &candidate, bool save) -> std::string {
+        auto item = weak.lock();
+        if (!item || item->stopping || !item->terminal) return "Terminal closed";
+        auto owner = item->group.lock();
+        if (!owner || owner->closing) return "Terminal closed";
+        auto &host = *item->terminal;
+        const auto previous = host.settings;
+        if (!host.apply_settings(candidate)) {
+          host.apply_settings(previous);
+          return "Failed to apply terminal settings";
+        }
+        if (save) {
+          const auto result = save_settings(candidate, item->profile_path);
+          if (!result.saved) {
+            host.apply_settings(previous);
+            return result.warnings.empty() ? "Failed to save connection" : result.warnings.front();
+          }
+        }
+        if (auto *profile = std::get_if<RemoteConnectionProfile>(&item->source))
+          profile->draft = std::make_shared<const SettingsStore>(candidate);
+        else item->source = candidate;
+        const bool previous_compact = item->appearance.compact;
+        update_appearance(item);
+        if (owner->selected == item) {
+          if (previous_compact != item->appearance.compact) set_compact(owner, item->appearance.compact);
+          select(owner, item);
+        }
+        return {};
+      }});
+  }
+#endif
 
   void retry(const TabPtr &tab) {
     if (tab->stopping) return;
@@ -563,6 +615,9 @@ class TerminalApp final : public wxApp {
         menu.Append(wxID_REFRESH, _("Reconnect\tCtrl+Shift+R"))->Enable(!tab->stopping &&
             (!host || (host->reconnect && !host->disconnect_reason.empty())));
       menu.AppendSeparator();
+#ifdef __WXGTK__
+      menu.Append(wxID_PREFERENCES, _("Connection settings") + "\tCtrl+,")->Enable(live && host->apply_settings);
+#endif
       menu.Append(wxID_ABOUT, _("About elder-terms"));
       menu.Append(wxID_CLOSE, _("Close tab\tCtrl+Shift+W"));
     }
@@ -598,7 +653,10 @@ class TerminalApp final : public wxApp {
       return;
     }
     if (tab->stopping) return;
-    if (id == new_tab) { add_tab(group, tab->source); return; }
+#ifdef __WXGTK__
+    if (id == wxID_PREFERENCES) { edit_settings(group, tab); return; }
+#endif
+    if (id == new_tab) { add_tab(group, tab->source, tab->profile_path); return; }
     if (id == wxID_CLOSE) { close_tab(tab); return; }
     if (id == wxID_REFRESH) { retry(tab); return; }
     if (!tab->terminal) return;
@@ -687,6 +745,7 @@ class TerminalApp final : public wxApp {
     const wxAcceleratorEntry shortcuts[] = {
         {wxACCEL_NORMAL, WXK_F6, move_terminal},
         {wxACCEL_NORMAL, WXK_F7, compact_mode},
+        {wxACCEL_CTRL, ',', wxID_PREFERENCES},
         {wxACCEL_CTRL | wxACCEL_SHIFT, 'W', wxID_CLOSE},
         {wxACCEL_CTRL | wxACCEL_SHIFT, 'T', new_tab},
         {wxACCEL_CTRL | wxACCEL_SHIFT, 'R', wxID_REFRESH},
@@ -772,9 +831,10 @@ class TerminalApp final : public wxApp {
     destination->frame->Raise();
   }
 
-  bool add_tab(const GroupPtr &group, const TerminalSource &source) {
+  bool add_tab(const GroupPtr &group, const TerminalSource &source, const std::filesystem::path &path) {
     auto tab = std::make_shared<Tab>();
     tab->source = source;
+    tab->profile_path = path;
     tab->notifications.Bind(wxEVT_TIMER, [weak = std::weak_ptr<Tab>(tab)](wxTimerEvent &) {
       if (auto item = weak.lock()) {
         item->sent = item->received = item->bell = false;
@@ -793,7 +853,7 @@ class TerminalApp final : public wxApp {
     return true;
   }
 
-  bool open_terminal(const TerminalSource &source) {
+  bool open_terminal(const TerminalSource &source, const std::filesystem::path &path = {}) {
     const auto *profile = std::get_if<RemoteConnectionProfile>(&source);
     if (profile) {
       const auto defaults = profile->global_path.empty()
@@ -804,7 +864,7 @@ class TerminalApp final : public wxApp {
     auto group = create_frame(profile != nullptr);
     group->frame->SetClientSize(group->frame->FromDIP(wxSize(800, 500)));
     SetTopWindow(group->frame);
-    return add_tab(group, source);
+    return add_tab(group, source, profile ? profile->path : path);
   }
 
   static std::filesystem::path path_argument(const wxString &argument) {
@@ -816,8 +876,8 @@ class TerminalApp final : public wxApp {
 public:
   bool OnInit() override {
     if ((argc == 2 || argc == 3) && argv[1] == "--launcher") {
-      launcher = create_local_launcher(argc == 3 ? path_argument(argv[2]) : std::filesystem::path{},
-          [this](const SettingsStore &settings) { return open_terminal(settings); },
+      launcher = create_profile_launcher(argc == 3 ? path_argument(argv[2]) : std::filesystem::path{},
+          [this](const SettingsStore &settings, const auto &path) { return open_terminal(settings, path); },
           [this](const RemoteConnectionProfile &profile) { return open_terminal(profile); });
       SetTopWindow(launcher);
       launcher->Bind(wxEVT_DESTROY, [this](wxWindowDestroyEvent &event) {
@@ -847,7 +907,7 @@ public:
         // same layered store as the launcher for display and runtime actions.
         auto profile = load_connection_profile(path);
         for (const auto &warning : profile.warnings) std::fprintf(stderr, "%s\n", warning.c_str());
-        return profile.loaded && open_terminal(std::move(profile.store));
+        return profile.loaded && open_terminal(std::move(profile.store), path);
 #else
         return open_terminal(std::move(loaded.store));
 #endif

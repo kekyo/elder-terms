@@ -123,6 +123,10 @@ struct TerminalHost {
   std::function<bool()> can_break;
   /** Requests one BREAK signal. */
   std::function<void()> send_break;
+  /** Last successfully applied live settings. */
+  SettingsStore settings;
+  /** Applies a validated candidate to this terminal without closing the session. */
+  std::function<bool(const SettingsStore &)> apply_settings;
   /** Starts another connection on the retained terminal. False while busy. */
   std::function<bool()> reconnect;
   /** Reason a retained terminal is currently disconnected, or a final transport error. */
