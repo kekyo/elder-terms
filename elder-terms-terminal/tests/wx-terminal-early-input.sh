@@ -3,7 +3,8 @@
 # The launcher must not require waiting for a prompt or clicking a second time.
 set -euo pipefail
 temp=$(mktemp -d)
-export XDG_RUNTIME_DIR="$temp"
+export XDG_RUNTIME_DIR="$temp/runtime"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 app=
 cleanup() {
   if [[ -n $app ]]; then kill "$app" 2>/dev/null || :; fi

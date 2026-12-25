@@ -42,6 +42,7 @@
 #include "../../shared/src/connection-runtime/launch-options.h"
 #include "application-version-config.h"
 #include "terminal-session-detail.h"
+#include "terminal-new-window.h"
 #include "gtk-initialization.h"
 #include "main-window.h"
 #include "terminal-tabs.h"
@@ -1953,28 +1954,6 @@ static void install_transfer_menu(ApplicationState *state) {
                             menu);
 }
 
-static bool select_new_window_connection(elder_terms::LaunchOptions *options) {
-  if (!options->new_window || options->config_path.has_value() ||
-      options->startup_config_path.has_value()) {
-    return true;
-  }
-  const auto global_path = elder_terms::default_global_config_path();
-  const auto global = elder_terms::load_global_settings(global_path, 12.0);
-  const auto name = elder_terms::application_new_window_connection(global.store);
-  if (name.empty()) {
-    return true;
-  }
-  // A connection name is a repository file stem, never an arbitrary path.
-  if (std::filesystem::path(name).filename() != name || name == "." ||
-      name == ".." || name.find('\\') != std::string::npos) {
-    std::cerr << "Error: invalid New Window connection name: " << name << '\n';
-    return false;
-  }
-  options->config_path = global_path.parent_path() / "connections" /
-                         (name + ".ini");
-  return true;
-}
-
 static bool track_session(ApplicationState *s) {
   return elder_terms::track_terminal_dock_page(s->session_id, s->launcher, [s](auto timestamp, const auto &token) {
     if (!s->tab || s->closing) return;
@@ -2601,7 +2580,7 @@ int main(int argc, char **argv) {
   gtk_disable_setlocale();
   auto launch_options =
     elder_terms::parse_launch_options(&argc, argv);
-  if (!select_new_window_connection(&launch_options)) {
+  if (!elder_terms::select_new_window_connection(&launch_options)) {
     return 1;
   }
   elder_terms::initialize_terminal_gtk(&argc, &argv);

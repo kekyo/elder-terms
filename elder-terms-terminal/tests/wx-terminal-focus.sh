@@ -3,7 +3,8 @@
 # and the visible block cursor. No test command focuses the new terminal.
 set -euo pipefail
 temp=$(mktemp -d)
-export XDG_RUNTIME_DIR="$temp"
+export XDG_RUNTIME_DIR="$temp/runtime"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 pid=
 wm=
 cleanup() {

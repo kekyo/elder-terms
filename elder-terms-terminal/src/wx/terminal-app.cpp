@@ -18,6 +18,7 @@
 #include "application-version-config.h"
 #include "../../../elder-terms/src/wx-launcher-control.h"
 #include "../terminal-session-detail.h"
+#include "../terminal-new-window.h"
 #include "../../../shared/src/connection-runtime/widget-background.h"
 #include "../../../shared/src/connection-runtime/launch-options.h"
 #include <elder-terms/settings.h>
@@ -979,9 +980,10 @@ public:
     for (auto &argument : arguments) raw.push_back(argument.data());
     raw.push_back(nullptr);
     int remaining = argc;
-    const auto options = parse_launch_options(&remaining, raw.data());
-    if (remaining != 1 || (argc > 1 && !options.config_path && !options.startup_config_path)) {
-      std::fputs("Usage: wx-terminal [-c CONNECTION.ini] [-s STARTUP.ini] | --launcher [CONFIG_DIR]\n", stderr);
+    auto options = parse_launch_options(&remaining, raw.data());
+    if (!select_new_window_connection(&options)) return false;
+    if (remaining != 1 || (argc > 1 && !options.new_window && !options.config_path && !options.startup_config_path)) {
+      std::fputs("Usage: wx-terminal [--new-window] [-c CONNECTION.ini] [-s STARTUP.ini] | --launcher [CONFIG_DIR] [--application-settings|--about|--autostart]\n", stderr);
       return false;
     }
     const auto global = default_global_config_path();
@@ -989,7 +991,7 @@ public:
                                   .startup_config_path = options.startup_config_path,
                                   .global_config_path = global}, 12.0);
     for (const auto &warning : profile.warnings) std::fprintf(stderr, "%s\n", warning.c_str());
-    if (!profile.loaded) return false;
+    if (!profile.loaded || (options.new_window && !terminal_connection_profile(profile.store))) return false;
     const auto path = options.config_path.value_or(std::filesystem::path{});
     if (general_connection_kind(profile.store) == ConnectionKind::local_shell) {
       if (!options.test.ssh_known_hosts_file.empty()) return false;

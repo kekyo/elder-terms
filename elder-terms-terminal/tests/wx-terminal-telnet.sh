@@ -6,7 +6,8 @@ binary=$1
 wine_mode=false
 [[ $binary == *.exe ]] && wine_mode=true
 temp=$(mktemp -d)
-export XDG_RUNTIME_DIR="$temp"
+export XDG_RUNTIME_DIR="$temp/runtime"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 export XDG_CONFIG_HOME="$temp/config"
 source "$(dirname "$0")/wx-terminal-menu.sh"
 server_pid=

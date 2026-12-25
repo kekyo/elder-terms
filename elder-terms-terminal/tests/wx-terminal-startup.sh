@@ -2,7 +2,8 @@
 # Compare actual PTY geometry for global, connection, startup and launcher paths.
 set -euo pipefail
 dir=$(mktemp -d)
-export XDG_RUNTIME_DIR="$dir"
+export XDG_RUNTIME_DIR="$dir/runtime"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 pid=
 trap 'if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || :; fi; cat "$dir/log" >&2; rm -rf "$dir"' EXIT
 export NO_AT_BRIDGE=1 GDK_BACKEND=x11 XDG_CONFIG_HOME="$dir" SHELL="$dir/peer" LC_ALL=C.UTF-8
@@ -45,3 +46,7 @@ printf '[terminal]\nheight=18\n' >"$dir/once.ini"
 run '18 69' -s "$dir/once.ini" -c "$profile"
 run '18 72' -s "$dir/once.ini"
 grep -qx height=19 "$profile"
+printf '\n[general]\nnew_window=Grid\n' >>"$root/global.ini"
+run '19 69' --new-window
+printf '[general]\nnew_window=../escape\n' >"$root/global.ini"
+if "$binary" --new-window; then echo 'Invalid connection name accepted' >&2; exit 1; fi

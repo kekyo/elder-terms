@@ -3,7 +3,8 @@
 set -euo pipefail
 binary=$1
 temp=$(mktemp -d)
-export XDG_RUNTIME_DIR="$temp"
+export XDG_RUNTIME_DIR="$temp/runtime"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 pid=
 cleanup() {
   if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || :; fi

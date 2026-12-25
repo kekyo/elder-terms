@@ -2,7 +2,8 @@
 # Check display color correction and configured BEL playback from a live PTY.
 set -euo pipefail
 scratch=$(mktemp -d)
-export XDG_RUNTIME_DIR="$scratch"
+export XDG_RUNTIME_DIR="$scratch/runtime"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 app=
 cleanup() {
   if [[ -n $app ]]; then kill "$app" 2>/dev/null || :; fi

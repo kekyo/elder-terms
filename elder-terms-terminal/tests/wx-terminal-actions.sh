@@ -2,7 +2,8 @@
 # Check the effects of the settings passed from the launcher to a live PTY.
 set -euo pipefail
 temp=$(mktemp -d)
-export XDG_RUNTIME_DIR="$temp"
+export XDG_RUNTIME_DIR="$temp/runtime"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 app=
 cleanup() {
   if [[ -n $app ]]; then kill "$app" 2>/dev/null || :; fi
