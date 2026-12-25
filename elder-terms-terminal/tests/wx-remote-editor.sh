@@ -141,11 +141,12 @@ for kind in Telnet Serial; do
   pid=
 done
 
-# A recognized invalid value should be editable without rewriting other keys.
+# Only the port is invalid. The unrelated history setting must be within
+# its own allowed range (at least 1000 lines) and must survive the repair.
 mkdir -p "$temp/invalid/connections"
 profile="$temp/invalid/connections/Repair.ini"
 for bad in 70000 wrong; do
-  printf '[general]\ntype=ssh\n[ssh]\naddress=example.org\nport=%s\n[terminal]\nscrollback_lines=777\n' "$bad" >"$profile"
+  printf '[general]\ntype=ssh\n[ssh]\naddress=example.org\nport=%s\n[terminal]\nscrollback_lines=1777\n' "$bad" >"$profile"
   "$binary" --launcher "$temp/invalid" > "$temp/invalid.out" 2> "$temp/invalid.err" &
   pid=$!
   window=$(wait_title 'Invalid settings')
@@ -157,7 +158,7 @@ for bad in 70000 wrong; do
   xdotool key ctrl+s
   wait_title Repair >/dev/null
   grep -q '^port=2200$' "$profile"
-  grep -q '^scrollback_lines=777$' "$profile"
+  grep -q '^scrollback_lines=1777$' "$profile"
   xdotool key ctrl+q
   wait "$pid"
   pid=
