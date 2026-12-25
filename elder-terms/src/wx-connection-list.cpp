@@ -16,13 +16,125 @@
 #include <wx/frame.h>
 #include <wx/fswatcher.h>
 #include <wx/evtloop.h>
-#include <wx/listbox.h>
+#include <wx/dc.h>
+#include <wx/settings.h>
+#include <wx/statbmp.h>
+#include <wx/weakref.h>
+#include "wx-connection-icon.h"
+#include "../../elder-terms-terminal/src/wx/terminal-dispatcher.h"
+#include <elder-terms/connection-icon.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/textdlg.h>
 #include <wx/utils.h>
 
 namespace elder_terms {
+
+struct WxConnectionRows::Row {
+  wxString name;
+  wxBitmap bitmap;
+  cardio::cancellation_source cancellation;
+  ~Row() { (void)cancellation.cancel(); }
+};
+
+WxConnectionRows::WxConnectionRows(wxWindow *parent)
+    : wxVListBox(parent, wxID_ANY), dispatcher(terminal_dispatcher()) {}
+
+void WxConnectionRows::OnDrawItem(wxDC &dc, const wxRect &rect, size_t index) const {
+  const auto &row = *rows.at(index);
+  const int edge = FromDIP(24);
+  if (row.bitmap.IsOk())
+    dc.DrawBitmap(row.bitmap, rect.x + FromDIP(4), rect.y + (rect.height - edge) / 2, true);
+  dc.SetTextForeground(IsSelected(index) ? wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHTTEXT)
+                                         : GetForegroundColour());
+  dc.DrawText(row.name, rect.x + edge + FromDIP(10), rect.y + (rect.height - dc.GetCharHeight()) / 2);
+}
+
+wxCoord WxConnectionRows::OnMeasureItem(size_t) const {
+  return std::max(FromDIP(32), GetCharHeight() + FromDIP(6));
+}
+
+wxString WxConnectionRows::GetStringSelection() const {
+  return GetSelection() == wxNOT_FOUND ? wxString() : rows.at(GetSelection())->name;
+}
+
+int WxConnectionRows::FindString(const wxString &label, bool case_sensitive) const {
+  for (size_t i = 0; i < rows.size(); ++i)
+    if (label.IsSameAs(rows[i]->name, case_sensitive)) return static_cast<int>(i);
+  return wxNOT_FOUND;
+}
+
+int WxConnectionRows::HitTest(const wxPoint &point) const {
+  const int index = VirtualHitTest(point.y);
+  return index >= 0 && static_cast<size_t>(index) < rows.size() ? index : wxNOT_FOUND;
+}
+
+void WxConnectionRows::Clear() {
+  wxVListBox::Clear();
+  rows.clear();
+}
+
+void WxConnectionRows::Append(const wxString &name) {
+  auto row = std::make_shared<Row>();
+  row->name = name;
+  rows.push_back(std::move(row));
+  SetItemCount(rows.size());
+}
+
+void WxConnectionRows::Delete(size_t index) {
+  rows.erase(rows.begin() + index);
+  SetItemCount(rows.size());
+}
+
+void WxConnectionRows::SetString(size_t index, const wxString &name) {
+  rows.at(index)->name = name;
+  RefreshRow(index);
+}
+
+static cardio::promise<void> load_row_image(std::string specification,
+    cardio::cancellation cancellation,
+    std::function<void(const wxBitmap &, const wxString &)> publish) {
+  try {
+    auto result = co_await load_connection_icon_async(std::move(specification), cancellation);
+    if (!cancellation.is_cancellation_requested() && result.image)
+      publish(wxBitmap(GDK_PIXBUF(g_object_ref(result.image.get()))), wxString::FromUTF8(result.error));
+  } catch (const cardio::canceled_exception &) {
+    // This row was removed or the user picked another icon.
+  } catch (const std::exception &error) {
+    if (!cancellation.is_cancellation_requested()) publish({}, wxString::FromUTF8(error.what()));
+  }
+}
+
+void WxConnectionRows::set_icon(size_t index, const std::string &specification, wxStaticBitmap *preview) {
+  if (index >= rows.size()) return;
+  auto &row = rows[index];
+  (void)row->cancellation.cancel();
+  row->cancellation = cardio::cancellation_source{};
+  auto show = [this, index, weak = std::weak_ptr<Row>(row),
+               target = wxWeakRef<wxStaticBitmap>(preview), specification](
+                  const wxBitmap &bitmap, const wxString &error) {
+    auto current = weak.lock();
+    if (!current) return;
+    const auto scaled = [&](int size) {
+      const int edge = FromDIP(size);
+      return bitmap.IsOk() ? wxBitmap(bitmap.ConvertToImage().Scale(edge, edge, wxIMAGE_QUALITY_HIGH))
+                           : wx_connection_thumbnail("default", edge);
+    };
+    current->bitmap = scaled(24);
+    RefreshRow(index);
+    if (target && static_cast<int>(index) == GetSelection()) {
+      target->SetBitmap(scaled(28));
+      target->SetToolTip(error.empty() ? wxString::FromUTF8(specification) : error);
+    }
+  };
+  if (specification.starts_with("file:")) {
+    show({}, {});
+    cardio::fire_and_forget(load_row_image(specification, row->cancellation.get_cancellation(),
+                                          std::move(show)));
+  } else {
+    show(wx_connection_thumbnail(specification, FromDIP(40)), {});
+  }
+}
 
 std::string next_connection_copy_name(
     const std::string &source_name,
@@ -77,7 +189,7 @@ static std::string connection_id(const std::optional<std::string> &contents) {
 
 struct WxConnectionList::State {
   wxFrame &owner;
-  wxListBox &list;
+  WxConnectionRows &list;
   std::filesystem::path directory;
   WxConnectionListCallbacks callbacks;
   std::unique_ptr<wxFileSystemWatcher> watcher;
@@ -90,7 +202,7 @@ struct WxConnectionList::State {
   std::optional<std::filesystem::path> renamed_path;
   std::weak_ptr<State> self;
 
-  State(wxFrame &owner_value, wxListBox &list_value,
+  State(wxFrame &owner_value, WxConnectionRows &list_value,
         const std::filesystem::path &directory_value,
         WxConnectionListCallbacks callbacks_value)
       : owner(owner_value), list(list_value), directory(directory_value),
@@ -337,7 +449,7 @@ struct WxConnectionList::State {
   }
 };
 
-WxConnectionList::WxConnectionList(wxFrame &owner, wxListBox &list,
+WxConnectionList::WxConnectionList(wxFrame &owner, WxConnectionRows &list,
                                    const std::filesystem::path &directory,
                                    WxConnectionListCallbacks callbacks)
     : state(std::make_shared<State>(owner, list, directory,

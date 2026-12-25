@@ -16,7 +16,7 @@
 #include <wx/button.h>
 #include <wx/choice.h>
 #include <wx/frame.h>
-#include <wx/listbox.h>
+#include "../src/wx-connection-list.h"
 #include <wx/notebook.h>
 #include <wx/textctrl.h>
 
@@ -98,7 +98,7 @@ public:
     if (!converted) std::fputs("Saved connection cannot change transport\n", stderr);
     if (!converted) std::exit(1);
     auto *name = dynamic_cast<wxTextCtrl *>(launcher->FindWindowByName("connection-name", launcher));
-    auto *list = dynamic_cast<wxListBox *>(launcher->FindWindowByName("connection-list", launcher));
+    auto *list = dynamic_cast<elder_terms::WxConnectionRows *>(launcher->FindWindowByName("connection-list", launcher));
     action(wxID_NEW);
     if (!name || !list || name->GetValue() != "New connection" ||
         list->GetStringSelection() != name->GetValue()) {

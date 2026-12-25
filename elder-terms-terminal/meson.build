@@ -900,6 +900,7 @@ if wxgtk_dep.found()
     '../elder-terms/src/wx-setting-controls.cpp',
     '../shared/src/settings-widget/settings-presentation.cpp',
     '../elder-terms/src/wx-connection-list.cpp',
+    '../elder-terms/src/wx-connection-icon.cpp',
     '../elder-terms/src/connection-repository.cpp',
     '../elder-terms/src/wx-launcher-rules.cpp',
     '../elder-terms/src/wx-launcher-global.cpp',
@@ -1035,13 +1036,15 @@ if wxgtk_dep.found()
       args: ['-a', wx_selector_test], timeout: 30)
     wx_connection_list_test = executable('wx-connection-list-test',
       ['../elder-terms/tests/wx-connection-list-test.cpp'], link_with: wx_launcher_library,
-      dependencies: [wxgtk_dep, elder_terms_dep])
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-connection-list', wx_connection_list_test)
     test('wx-connection-list-ui', find_program('xvfb-run'),
       args: ['-a', 'bash', files('../elder-terms/tests/wx-connection-list-ui.sh'), wx_terminal], timeout: 45)
     wx_launcher_drafts_test = executable('wx-launcher-drafts-test',
       ['../elder-terms/tests/wx-launcher-drafts-test.cpp'], link_with: wx_launcher_library,
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+    test('wx-launcher-icon', find_program('xvfb-run'),
+      args: ['-a', 'bash', files('../elder-terms/tests/wx-launcher-icon.sh'), wx_terminal], timeout: 30)
     test('wx-launcher-language', find_program('xvfb-run'),
       args: ['-a', 'bash', files('../elder-terms/tests/wx-launcher-language.sh'), wx_terminal], timeout: 30)
     test('wx-launcher-drafts', find_program('xvfb-run'),

@@ -12,7 +12,7 @@ for language in ja en; do
   pid=$!
   expected='New connection'
   if [[ $language == ja ]]; then expected='新しい接続'; fi
-  window=$(timeout 5 xdotool search --sync --onlyvisible --pid "$pid" --name 'elder-terms$' | head -1)
+  window=$(timeout 5 xdotool search --sync --onlyvisible --all --pid "$pid" --name 'elder-terms$' | head -1)
   title=$(xdotool getwindowname "$window")
   if [[ $title != "$expected - elder-terms" ]]; then
     echo "Unexpected launcher title for $language: $title" >&2

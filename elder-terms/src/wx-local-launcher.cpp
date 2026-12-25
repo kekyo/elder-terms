@@ -40,6 +40,8 @@
 #include <gtk/gtk.h>
 #include "connection-repository.h"
 #include "wx-connection-list.h"
+#include "wx-connection-icon.h"
+#include <wx/statbmp.h>
 #endif
 
 namespace elder_terms {
@@ -133,9 +135,18 @@ class LocalLauncher final : public wxFrame {
   std::vector<ConnectionProfile> profiles;
   std::optional<std::filesystem::path> current;
   SettingsStore store;
+#ifndef __WXGTK__
   wxListBox *list;
-#ifdef __WXGTK__
+#else
+  WxConnectionRows *list;
   std::unique_ptr<WxConnectionList> actions;
+  wxStaticBitmap *icon_preview = nullptr;
+  wxTextCtrl *icon_editor = nullptr;
+
+  void show_icon() {
+    const auto value = icon_editor->GetValue();
+    list->set_icon(selected_index(), value.utf8_string(), icon_preview);
+  }
 #endif
   wxNotebook *pages;
   wxTextCtrl *name;
@@ -338,6 +349,9 @@ class LocalLauncher final : public wxFrame {
     field.text->SetToolTip(wxString::FromUTF8(setting_fallback_label(
         store, field.key, field.text->GetValue().utf8_string())));
     sync_wx_setting_controls(*field.text);
+#ifdef __WXGTK__
+    if (field.text == icon_editor) show_icon();
+#endif
     field.edited = false;
   }
 
@@ -367,6 +381,18 @@ class LocalLauncher final : public wxFrame {
                                wxDefaultSize, wxBU_EXACTFIT);
     field.reset->SetName(wxString::FromUTF8(
         "inherit-" + field.key.section + "-" + field.key.name));
+#ifdef __WXGTK__
+    if (key.section == "general" && key.name == "icon") {
+      icon_editor = field.text;
+      icon_preview = new wxStaticBitmap(&page, wxID_ANY, wx_connection_thumbnail("default", FromDIP(28)));
+      line->Add(icon_preview, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, gap);
+      auto *choose = new wxButton(&page, wxID_ANY, wx_ui_text("Choose icon…"),
+                                   wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+      choose->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { choose_connection_icon(*icon_editor); });
+      line->Add(choose, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, gap);
+      field.reset->SetLabel(wx_ui_text("Default icon"));
+    }
+#endif
     line->Add(field.text, 1, wxALIGN_CENTER_VERTICAL);
     const auto definition = std::find_if(store.entries.begin(), store.entries.end(),
         [&key](const auto &entry) {
@@ -381,6 +407,9 @@ class LocalLauncher final : public wxFrame {
           serial_ports->GetSelection() != wxNOT_FOUND &&
           serial_ports->GetStringSelection() != field.text->GetValue())
         serial_ports->SetSelection(wxNOT_FOUND);
+#endif
+#ifdef __WXGTK__
+      if (field.text == icon_editor) show_icon();
 #endif
       sync_wx_setting_controls(*field.text);
       field.reset->Enable();
@@ -499,7 +528,13 @@ class LocalLauncher final : public wxFrame {
     profiles = list_connection_profiles(directory);
     list->Enable();
     list->Clear();
-    for (const auto &profile : profiles) list->Append(wxString::FromUTF8(profile.name));
+    for (const auto &profile : profiles) {
+      list->Append(wxString::FromUTF8(profile.name));
+#ifdef __WXGTK__
+      const auto loaded = load_connection_profile(profile.path);
+      list->set_icon(list->GetCount() - 1, general_connection_icon(loaded.store), nullptr);
+#endif
+    }
     if (dirty && selected_index() == wxNOT_FOUND) list->Append(name->GetValue());
     list->SetSelection(selected_index());
   }
@@ -725,7 +760,11 @@ public:
     auto *main = new wxBoxSizer(wxVERTICAL);
     auto *split = new wxSplitterWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                         wxSP_LIVE_UPDATE | wxSP_3D);
+#ifdef __WXGTK__
+    list = new WxConnectionRows(split);
+#else
     list = new wxListBox(split, wxID_ANY);
+#endif
     list->SetName("connection-list");
     pages = new wxNotebook(split, wxID_ANY);
 #ifdef __WXGTK__
@@ -944,6 +983,12 @@ public:
     };
     add_page_action(macros, _("Macros\tCtrl+5"));
     add_page_action(links, _("Links\tCtrl+6"));
+#ifdef __WXGTK__
+    const auto icon_id = menu->Append(wxID_ANY, wx_ui_text("Choose icon…") + "\tCtrl+I")->GetId();
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) {
+      if (pages->IsEnabled()) choose_connection_icon(*icon_editor);
+    }, icon_id);
+#endif
     menu->Append(wxID_PREFERENCES, wx_ui_text("Application settings"));
     menu->AppendSeparator();
     menu->Append(wxID_EXIT, _("Quit\tCtrl+Q"));

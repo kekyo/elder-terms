@@ -15,11 +15,44 @@
 #include <vector>
 
 #include <wx/string.h>
+#include <wx/vlbox.h>
 
 class wxFrame;
-class wxListBox;
+class wxStaticBitmap;
 
 namespace elder_terms {
+
+struct TerminalDispatcher;
+
+/** A single-selection connection list with per-profile icons. */
+class WxConnectionRows final : public wxVListBox {
+  struct Row;
+  std::shared_ptr<TerminalDispatcher> dispatcher;
+  std::vector<std::shared_ptr<Row>> rows;
+  void OnDrawItem(wxDC &dc, const wxRect &rect, size_t index) const override;
+  wxCoord OnMeasureItem(size_t index) const override;
+public:
+  /** Creates the connection list in the launcher splitter. */
+  explicit WxConnectionRows(wxWindow *parent);
+  /** @returns Number of saved rows plus the optional draft. */
+  size_t GetCount() const { return rows.size(); }
+  /** @returns The selected name or an empty string. */
+  wxString GetStringSelection() const;
+  /** @returns The index of a matching name, or wxNOT_FOUND. */
+  int FindString(const wxString &label, bool case_sensitive) const;
+  /** @returns The row at a client coordinate, or wxNOT_FOUND. */
+  int HitTest(const wxPoint &point) const;
+  /** Clears the rows and cancels pending icon loads. */
+  void Clear();
+  /** Appends a connection with its display name. */
+  void Append(const wxString &name);
+  /** Removes a draft at the supplied index. */
+  void Delete(size_t index);
+  /** Changes the name shown for a draft. */
+  void SetString(size_t index, const wxString &name);
+  /** Loads a saved icon or current draft into the list and optional preview. */
+  void set_icon(size_t index, const std::string &specification, wxStaticBitmap *preview);
+};
 
 /** Returns the first available numbered copy name for a profile. */
 std::string next_connection_copy_name(
@@ -58,7 +91,7 @@ struct WxConnectionListCallbacks {
 class WxConnectionList final {
 public:
   /** Attaches context menu, F2, and directory monitoring to the list. */
-  WxConnectionList(wxFrame &owner, wxListBox &list,
+  WxConnectionList(wxFrame &owner, WxConnectionRows &list,
                    const std::filesystem::path &directory,
                    WxConnectionListCallbacks callbacks);
   ~WxConnectionList();
