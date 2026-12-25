@@ -97,7 +97,14 @@ public:
         address->GetValue() == "new.example" && !has_page(notebook, "Local");
     if (!converted) std::fputs("Saved connection cannot change transport\n", stderr);
     if (!converted) std::exit(1);
+    auto *name = dynamic_cast<wxTextCtrl *>(launcher->FindWindowByName("connection-name", launcher));
+    auto *list = dynamic_cast<wxListBox *>(launcher->FindWindowByName("connection-list", launcher));
     action(wxID_NEW);
+    if (!name || !list || name->GetValue() != "New connection" ||
+        list->GetStringSelection() != name->GetValue()) {
+      std::fputs("New draft needs a selected, editable name in the list\n", stderr);
+      std::exit(1);
+    }
     command->SetValue("/bin/sh -l");
     const bool retained = change_type("SSH") && change_type("Local") &&
         command->GetValue() == "/bin/sh -l";
@@ -121,9 +128,8 @@ public:
     }
     change_type("SFTP");
     address->SetValue("files.example");
-    auto *name = dynamic_cast<wxTextCtrl *>(launcher->FindWindowByName("connection-name", launcher));
-    if (!name) std::exit(1);
     name->SetValue("Files");
+    if (list->GetStringSelection() != name->GetValue()) std::exit(1);
     action(wxID_SAVE);
     std::ifstream file(root / "connections" / "Files.ini");
     const std::string contents(std::istreambuf_iterator<char>(file), {});

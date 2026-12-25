@@ -897,6 +897,8 @@ if wxgtk_dep.found()
     build_by_default: true)
   wx_launcher_sources = [
     '../elder-terms/src/wx-local-launcher.cpp',
+    '../elder-terms/src/wx-connection-list.cpp',
+    '../elder-terms/src/connection-repository.cpp',
     '../elder-terms/src/wx-launcher-rules.cpp',
     '../elder-terms/src/wx-launcher-global.cpp',
     '../elder-terms/src/wx-launcher-desktop.cpp',
@@ -1029,6 +1031,12 @@ if wxgtk_dep.found()
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-serial-selector', find_program('xvfb-run'),
       args: ['-a', wx_selector_test], timeout: 30)
+    wx_connection_list_test = executable('wx-connection-list-test',
+      ['../elder-terms/tests/wx-connection-list-test.cpp'], link_with: wx_launcher_library,
+      dependencies: [wxgtk_dep, elder_terms_dep])
+    test('wx-connection-list', wx_connection_list_test)
+    test('wx-connection-list-ui', find_program('xvfb-run'),
+      args: ['-a', 'bash', files('../elder-terms/tests/wx-connection-list-ui.sh'), wx_terminal], timeout: 45)
     wx_launcher_drafts_test = executable('wx-launcher-drafts-test',
       ['../elder-terms/tests/wx-launcher-drafts-test.cpp'], link_with: wx_launcher_library,
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])

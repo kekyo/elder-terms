@@ -336,11 +336,17 @@ static ConnectionSaveResult save_connection_profile(
     add_error(&result, validation.error);
     return result;
   }
-  if (validation.name.find_first_of("\\:<>\"|?*") != std::string::npos ||
+  if (validation.name.find('\\') != std::string::npos) {
+    add_error(&result, "connection name contains a path separator");
+    return result;
+  }
+#ifdef _WIN32
+  if (validation.name.find_first_of(":<>\"|?*") != std::string::npos ||
       validation.name.back() == '.') {
     add_error(&result, "connection name contains a Windows path character");
     return result;
   }
+#endif
   const auto target = directory / path_from_utf8(validation.name + ".ini");
   if (original_path && *original_path != target) {
     add_error(&result, "existing profile cannot be renamed by saving");

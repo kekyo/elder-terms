@@ -34,6 +34,8 @@
 #include <wx/textctrl.h>
 #ifdef __WXGTK__
 #include <gtk/gtk.h>
+#include "connection-repository.h"
+#include "wx-connection-list.h"
 #endif
 
 namespace elder_terms {
@@ -137,6 +139,9 @@ class LocalLauncher final : public wxFrame {
   std::optional<std::filesystem::path> current;
   SettingsStore store;
   wxListBox *list;
+#ifdef __WXGTK__
+  std::unique_ptr<WxConnectionList> actions;
+#endif
   wxNotebook *pages;
   wxTextCtrl *name;
   wxChoice *connection_kind;
@@ -414,14 +419,23 @@ class LocalLauncher final : public wxFrame {
   void select(int index) {
     current.reset();
     dirty = false;
-    list->SetSelection(index);
+    if (list->GetCount() > profiles.size()) list->Delete(profiles.size());
     name->SetEditable(index == wxNOT_FOUND);
-    if (index == wxNOT_FOUND) name->ChangeValue("");
-    else {
+    if (index == wxNOT_FOUND) {
+      auto label = _("New connection");
+      for (int suffix = 2; list->FindString(label, true) != wxNOT_FOUND; ++suffix)
+        label = wxString::Format(_("New connection %d"), suffix);
+      name->ChangeValue(label);
+      list->Append(label);
+    } else {
       const auto &profile = profiles.at(index);
       current = profile.path;
       name->ChangeValue(wxString::FromUTF8(profile.name));
     }
+#ifdef __WXGTK__
+    if (actions) actions->observe_selection();
+#endif
+    list->SetSelection(selected_index());
     std::string reason;
     store = {};
     load_launcher_store(&store, directory.parent_path() / "global.ini", current, &reason);
@@ -452,6 +466,7 @@ class LocalLauncher final : public wxFrame {
       for (std::size_t i = 0; i < profiles.size(); ++i)
         if (profiles[i].path == *current) return static_cast<int>(i);
     }
+    if (list->GetCount() > profiles.size()) return static_cast<int>(profiles.size());
     return wxNOT_FOUND;
   }
 
@@ -460,10 +475,12 @@ class LocalLauncher final : public wxFrame {
     list->Enable();
     list->Clear();
     for (const auto &profile : profiles) list->Append(wxString::FromUTF8(profile.name));
+    if (dirty && selected_index() == wxNOT_FOUND) list->Append(name->GetValue());
     list->SetSelection(selected_index());
   }
 
   void reload() {
+    dirty = false;
     refresh_list();
     const int index = selected_index();
     select(index == wxNOT_FOUND && !profiles.empty() ? 0 : index);
@@ -561,7 +578,13 @@ class LocalLauncher final : public wxFrame {
       if (!connected) error(_("Could not start the connection."));
       return connected;
     }
-    const auto saved = save_candidate(current, name->GetValue().utf8_string(), candidate);
+#ifdef __WXGTK__
+    if (!actions->before_save()) return false;
+#endif
+    auto path = current;
+    std::error_code status;
+    if (path && !std::filesystem::exists(*path, status) && !status) path.reset();
+    const auto saved = save_candidate(path, name->GetValue().utf8_string(), candidate);
     if (!saved.saved) {
       error(saved.warnings.empty() ? _("Could not save the connection.") :
             wxString::FromUTF8(saved.warnings.front()));
@@ -587,6 +610,46 @@ class LocalLauncher final : public wxFrame {
         ? save_local_connection_profile(directory, path, label, candidate)
         : save_remote_connection_profile(directory, path, label, selected_kind, candidate);
   }
+
+#ifdef __WXGTK__
+  void attach_list_actions() {
+    const auto initial = create_initial_local_terminal_profile(directory);
+    actions = std::make_unique<WxConnectionList>(*this, *list, directory, WxConnectionListCallbacks{
+        .profiles = [this] { return profiles; },
+        .current_path = [this] { return current; },
+        .is_dirty = [this] { return dirty; },
+        .confirm_discard = [this] { return confirm_discard(); },
+        .select_profile = [this](const auto &path) {
+          current = path;
+          dirty = false;
+          refresh_list();
+          select(selected_index());
+        },
+        .refresh_list_preserving_editor = [this] { refresh_list(); },
+        .track_external_rename = [this](const auto &path) {
+          current = path;
+          name->ChangeValue(wxString::FromUTF8(glib_filename(path.stem())));
+          title();
+        },
+        .save_profile = [this] { return apply(true); },
+        .duplicate_profile = [this](const std::string &label) {
+          auto candidate = store;
+          if (!update_candidate(&candidate)) return ConnectionSaveResult{};
+          return save_candidate(std::nullopt, label, candidate);
+        },
+        .replace_default_reference = [this](const auto &from, const auto &to) {
+          const auto global_path = directory.parent_path() / "global.ini";
+          const auto global = load_global_settings(global_path, 12.0);
+          if (application_new_window_connection(global.store) == from &&
+              !save_new_window_connection(to, global_path).saved)
+            error(_("Failed to save New Window connection"));
+        },
+        .focus_name = [this] { focus_field(name); },
+        .show_error = [this](const wxString &message) { error(message); }});
+    reload();
+    if (!initial.warnings.empty()) error(wxString::FromUTF8(initial.warnings.front()));
+  }
+#endif
 
   void open_saved_profile(const std::filesystem::path &path) {
     const auto available = list_connection_profiles(directory);
@@ -620,6 +683,7 @@ public:
     auto *split = new wxSplitterWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                         wxSP_LIVE_UPDATE | wxSP_3D);
     list = new wxListBox(split, wxID_ANY);
+    list->SetName("connection-list");
     pages = new wxNotebook(split, wxID_ANY);
 #ifdef __WXGTK__
     // Keep long connection tab lists inside the available notebook width.
@@ -929,11 +993,18 @@ public:
       else event.Skip();
     });
     list->Bind(wxEVT_LISTBOX, [this](wxCommandEvent &event) {
+      if (event.GetSelection() == selected_index()) return;
       if (confirm_discard()) select(event.GetSelection());
       else list->SetSelection(selected_index());
     });
     list->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent &) { apply(false); });
-    name->Bind(wxEVT_TEXT, [this](wxCommandEvent &) { changed(); });
+    name->Bind(wxEVT_TEXT, [this](wxCommandEvent &) {
+      if (!current && list->GetCount() > profiles.size()) {
+        list->SetString(profiles.size(), name->GetValue());
+        list->SetSelection(profiles.size());
+      }
+      changed();
+    });
     connection_kind->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) {
       const auto selection = connection_kind->GetSelection();
       if (selection == wxNOT_FOUND) return;
@@ -942,7 +1013,11 @@ public:
       show_kind();
       changed();
     });
+#ifdef __WXGTK__
+    attach_list_actions();
+#else
     reload();
+#endif
     if (profiles.empty()) focus_field(name);
     else list->SetFocus();
   }

@@ -86,6 +86,13 @@ static void test_save_local_preserves_unedited_values() {
 
 static void test_rejects_collision_traversal_and_nonlocal() {
   const auto directory = temporary_directory();
+#ifndef _WIN32
+  const auto local_store = elder_terms::create_settings_store(
+      elder_terms::local_shell_connection_setting_definitions());
+  expect(elder_terms::save_local_connection_profile(
+             directory, std::nullopt, "Work: Laptop.", local_store).saved,
+         "Linux profile names may contain a colon and a trailing period");
+#endif
   const auto local = directory / "Local.ini";
   const auto remote = directory / "Remote.ini";
   write_file(local, "[general]\ntype=local\n");
