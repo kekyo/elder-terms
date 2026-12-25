@@ -12,6 +12,7 @@ namespace elder_terms {
 
 /** Borrowed resources for a live page while its host exists. */
 struct WxDockSession {
+  GtkWidget *attachment = nullptr; /**< Native drop area shared with file transfers. */
   TerminalRuntime *runtime = nullptr; /**< Terminal and connection. */
   TerminalLogState *log = nullptr; /**< Active log to flush or resume. */
   std::optional<TerminalTransportRequest> serial; /**< Recovery callbacks for a serial port. */

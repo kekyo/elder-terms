@@ -712,6 +712,7 @@ public:
     gtk_drag_dest_add_uri_targets(attachment);
     g_signal_connect(attachment, "drag-data-received", G_CALLBACK(+[](GtkWidget *,
         GdkDragContext *context, gint, gint, GtkSelectionData *data, guint, guint time, gpointer user) {
+      if (gtk_selection_data_get_target(data) != gdk_atom_intern_static_string("text/uri-list")) return;
       auto &host = *static_cast<GtkTerminalHost *>(user);
       std::vector<std::string> files;
       gchar **uris = gtk_selection_data_get_uris(data);
@@ -757,6 +758,7 @@ public:
     apply_terminal_bell_settings(bell, terminal_bell_settings(store));
     configure_actions(store);
     dock = std::make_shared<WxDockSession>();
+    dock->attachment = attachment;
     dock->runtime = runtime;
     dock->log = log;
     dock->restore_links = [this] { configure_links(settings); };

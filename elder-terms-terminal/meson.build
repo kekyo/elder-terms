@@ -1074,9 +1074,13 @@ if wxgtk_dep.found()
        '../elder-terms/src/connection-catalog.cpp'],
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-desktop', wx_desktop_test)
-    if find_program('xmessage', required: false).found()
+    if find_program('kwin_x11', required: false).found() and find_program('dbus-run-session', required: false).found() and find_program('xprop', required: false).found()
+      test('wx-terminal-drag-tab', find_program('bash'),
+        args: [files('tests/wx-terminal-dock.sh'), wx_terminal, '--tab'], timeout: 50)
       test('wx-terminal-dock', find_program('bash'),
         args: [files('tests/wx-terminal-dock.sh'), wx_terminal], timeout: 50)
+    endif
+    if find_program('xmessage', required: false).found()
       test('wx-terminal-desktop', find_program('xvfb-run'),
         args: ['-a', files('tests/wx-terminal-desktop.sh'), wx_terminal], timeout: 35)
     endif

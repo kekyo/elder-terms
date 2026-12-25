@@ -367,6 +367,9 @@ class TerminalApp final : public wxApp {
       }
     });
     tab->button = button;
+#ifdef __WXGTK__
+    drag_tab(*button, tab);
+#endif
     group->strip->GetSizer()->Insert(position, button, 0, wxEXPAND);
     group->panes->Insert(1, tab->panel, 1, wxEXPAND);
   }
@@ -455,6 +458,9 @@ class TerminalApp final : public wxApp {
       });
     }, checkpoint);
     if (!tab->terminal) return false;
+#ifdef __WXGTK__
+    if (tab->terminal->dock) accept_tabs(tab->terminal->dock->attachment, true);
+#endif
     if (const auto *store = std::get_if<SettingsStore>(&tab->source))
       tab->terminal->configure_indicators(*store);
     update_appearance(tab);
@@ -1022,7 +1028,74 @@ class TerminalApp final : public wxApp {
       std::fputs("Terminal window move was not accepted\n", stderr);
   }
 
+  static GtkTargetEntry *drag_format() {
+    static GtkTargetEntry type{const_cast<char *>("application/x-elder-terms-terminal-tabs"), 0, 0};
+    return &type;
+  }
+
+  static void drag_tab(wxToggleButton &button, const TabPtr &tab) {
+    auto *widget = GTK_WIDGET(button.GetHandle());
+    gtk_drag_source_set(widget, GDK_BUTTON1_MASK, drag_format(), 1, GDK_ACTION_COPY);
+    auto *reference = new std::weak_ptr<Tab>(tab);
+    g_object_set_data_full(G_OBJECT(widget), "wx-terminal-tab", reference, +[](gpointer data) {
+      delete static_cast<std::weak_ptr<Tab> *>(data);
+    });
+    g_signal_connect(widget, "drag-data-get", G_CALLBACK(+[](GtkWidget *, GdkDragContext *,
+        GtkSelectionData *selection, guint, guint, gpointer data) {
+      const auto page = static_cast<std::weak_ptr<Tab> *>(data)->lock();
+      auto source = page ? page->group.lock() : nullptr;
+      if (!allows_docking(source)) return;
+      const auto token = offer_dock(source, page);
+      gtk_selection_data_set(selection, gtk_selection_data_get_target(selection), 8,
+          reinterpret_cast<const guchar *>(token.data()), token.size());
+    }), reference);
+  }
+
+  static void accept_tabs(GtkWidget *widget, bool files) {
+    // Only the handoff acknowledgement releases a page, never GTK's
+    // automatic delete-after-move. File drops must always leave originals intact.
+    gtk_drag_dest_set(widget, GTK_DEST_DEFAULT_ALL, drag_format(), 1, GDK_ACTION_COPY);
+    if (files) gtk_drag_dest_add_uri_targets(widget);
+    g_signal_connect(widget, "drag-data-received", G_CALLBACK(+[](GtkWidget *widget, GdkDragContext *drag,
+        gint, gint y, GtkSelectionData *selection, guint, guint, gpointer) {
+      if (gtk_selection_data_get_target(selection) != gdk_atom_intern_static_string(drag_format()->target)) return;
+      auto *app = static_cast<TerminalApp *>(wxTheApp);
+      auto *frame = gtk_widget_get_toplevel(widget);
+      const auto found = std::find_if(app->groups.begin(), app->groups.end(),
+          [frame](const auto &item) { return item->frame->GetHandle() == frame; });
+      if (found == app->groups.end() || !allows_docking(*found)) return;
+      auto target = *found;
+      if (auto *widget = gtk_drag_get_source_widget(drag)) {
+        auto *reference = static_cast<std::weak_ptr<Tab> *>(g_object_get_data(G_OBJECT(widget), "wx-terminal-tab"));
+        const auto tab = reference ? reference->lock() : nullptr;
+        if (!tab) return;
+        // Complete GTK's drag before changing parents or destroying its source button.
+        app->CallAfter([app, tab, target, y] {
+          auto source = tab->group.lock();
+          if (!allows_docking(source) || !allows_docking(target)) return;
+          if (source != target) {
+            app->move(source, tab, target);
+            return;
+          }
+          auto index = std::find(source->tabs.begin(), source->tabs.end(), tab) - source->tabs.begin();
+          if (const auto height = tab->button->GetSize().GetHeight(); height > 0) {
+            const auto wanted = std::clamp(y / height, 0, static_cast<int>(source->tabs.size()) - 1);
+            while (index < wanted) { app->tab_command(source, tab, TerminalTabCommand::move_down); ++index; }
+            while (index > wanted) { app->tab_command(source, tab, TerminalTabCommand::move_up); --index; }
+          }
+          app->select(source, tab);
+        });
+      } else {
+        const auto size = gtk_selection_data_get_length(selection);
+        if (size <= 0 || size > 256) return;
+        std::string token(reinterpret_cast<const char *>(gtk_selection_data_get_data(selection)), size);
+        cardio::fire_and_forget(app->receive_dock(target, std::move(token)));
+      }
+    }), nullptr);
+  }
+
   void enable_docking(const GroupPtr &group) {
+    accept_tabs(GTK_WIDGET(group->frame->GetHandle()), false);
     if (!dock_dispatcher) {
       dock_dispatcher = terminal_dispatcher();
       initialize_terminal_dock_bus({

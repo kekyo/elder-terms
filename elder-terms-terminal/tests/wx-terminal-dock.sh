@@ -33,7 +33,9 @@ done
 SCRIPT
 chmod +x "$temp/peer"
 window() { timeout 6 xdotool search --sync --onlyvisible --name "^dock-$1$" |head -1; }
-for name in alpha beta; do
+names=(alpha beta)
+if [[ ${3:-} == --tab ]]; then names+=(gamma); fi
+for name in "${names[@]}"; do
   printf '[general]\ntype=local\n[local]\ncommand_line=%s/peer %s\n' "$temp" "$name" >"$temp/$name.ini"
   "$binary" -c "$temp/$name.ini" 2>"$temp/$name.err" & pids+=($!)
   window "$name"
@@ -41,6 +43,10 @@ done
 alpha=$(window alpha)
 beta=$(window beta)
 xdotool windowmove "$alpha" 40 100 windowmove "$beta" 950 100
+if [[ ${3:-} == --tab ]]; then
+  gamma=$(window gamma)
+  xdotool windowmove "$gamma" 950 100
+fi
 xdotool windowactivate --sync "$beta" type before
 xdotool key Return
 timeout 5 bash -c 'until grep -qx before "$OUT/beta/input" 2>/dev/null; do sleep .05; done'
@@ -55,10 +61,25 @@ timeout 7 bash -c 'until [[ $(xdotool getwindowname "$1") == dock-beta ]]; do sl
 xdotool windowactivate --sync "$alpha" type continued
 xdotool key Return ctrl+Tab
 [[ $(window alpha) == "$alpha" ]]
-xdotool type done
-xdotool key Return
+if [[ ${3:-} == --tab ]]; then
+  xdotool mousemove --window "$alpha" 42 68 mousedown 1
+  for step in {1..22}; do
+    xdotool mousemove "$((82+48*step))" "$((168+4*step))"
+    sleep .025
+  done
+  xdotool mouseup 1
+  timeout 7 bash -c 'until [[ $(xdotool getwindowname "$1") == dock-alpha ]]; do sleep .05; done' _ "$gamma"
+  xdotool windowactivate --sync "$gamma" type done
+  xdotool key Return
+  [[ $(window gamma) == "$gamma" ]]
+  xdotool type done
+  xdotool key Return
+else
+  xdotool type done
+  xdotool key Return
+fi
 [[ $(window beta) == "$alpha" ]]
-xdotool type done
+xdotool windowactivate --sync "$alpha" type done
 xdotool key Return
 timeout 5 bash -c 'until grep -qx done "$OUT/beta/input"; do sleep .05; done'
 diff -u <(printf 'before\ncontinued\ndone\n') "$temp/beta/input"
@@ -66,3 +87,4 @@ diff -u <(printf 'done\n') "$temp/alpha/input"
 # The process that owned the original PTY stays until its child is reaped.
 wait "${pids[1]}"
 wait "${pids[2]}"
+if [[ ${3:-} == --tab ]]; then wait "${pids[3]}"; fi
