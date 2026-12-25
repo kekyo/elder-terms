@@ -21,12 +21,35 @@ INI
 "$1" -c "$temp/Workspace.ini" >"$temp/log" 2>&1 &
 pid=$!
 window=$(timeout 8 xdotool search --sync --onlyvisible --all --pid "$pid" --name '^elder-terms$' |head -1)
+coproc OBSERVER { "$2" --observe; }
+snapshot() {
+  echo "$1" >&"${OBSERVER[1]}"
+  while read -r -t 5 line <&"${OBSERVER[0]}"; do
+    if [[ $line == END ]]; then return 0; fi
+    printf '%s\n' "$line"
+  done
+  return 1
+}
 xdotool windowfocus --sync "$window"
 width=$(xdotool getwindowgeometry --shell "$window"|sed -n 's/^WIDTH=//p')
+# With no clipboard owner and no link under the pointer, Paste must be
+# insensitive and Copy Link should not be offered.
+xdotool mousemove --window "$window" 230 122 click 3
+snapshot sensitivity >"$temp/context"
+grep -E '[[:space:]](Copy|Paste|Copy Link)$' "$temp/context"
+grep -qx $'disabled\tPaste' "$temp/context"
+if grep -q $'\tCopy Link$' "$temp/context"; then exit 1; fi
+xdotool key Escape
+xdotool mousemove --window "$window" "$((width-195))" 26 click 1
+snapshot labels >"$temp/transfer"
+grep -Fx 'Text (Send)' "$temp/transfer"
+grep -Fx 'Log recording' "$temp/transfer"
+xdotool key Escape
 xdotool mousemove --window "$window" "$((width-155))" 26 click 1
 xdotool key End Up Return
 timeout 5 xdotool search --onlyvisible --sync --name '^About elder-terms$'
-"$2" | tee "$temp/labels"
+snapshot labels >"$temp/labels"
+cat "$temp/labels"
 grep -F 'Workspace' "$temp/labels"
 grep -F 'local terminal' "$temp/labels"
 grep -E 'Version [0-9]+\.' "$temp/labels"

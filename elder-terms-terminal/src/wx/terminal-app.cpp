@@ -6,6 +6,7 @@
 #include "terminal-host.h"
 #include "terminal-caption.h"
 #include "../../../elder-terms/src/wx-local-launcher.h"
+#include "../../../elder-terms/src/wx-setting-controls.h"
 #include "../../../elder-terms/src/connection-catalog.h"
 #include "../../../elder-terms-file-transfer/src/file-transfer/wx-file-profile.h"
 #include "terminal-shortcut.h"
@@ -578,21 +579,36 @@ class TerminalApp final : public wxApp {
     auto *host = tab->terminal.get();
     const bool live = host && !tab->stopping;
     wxMenu menu;
+    const auto paste_item = [&](const wxString &label) {
+      auto *item = menu.Append(wxID_PASTE, label + "\tCtrl+Shift+V");
+      item->Enable(live && !host->check_paste);
+      if (live && host->check_paste) {
+        host->check_paste([target = wxWeakRef<wxMenu>(&menu)](bool available) {
+          if (target) target->Enable(wxID_PASTE, available);
+        });
+      }
+    };
     if (which == context_menu) {
       if (!live) return;
       menu.Append(wxID_COPY, _("&Copy\tCtrl+Shift+C"))->Enable(!host->can_copy || host->can_copy());
-      menu.Append(copy_link, _("Copy &Link"))->Enable(static_cast<bool>(host->copy_link));
-      menu.Append(wxID_PASTE, _("&Paste\tCtrl+Shift+V"));
+      if (host->copy_link) menu.Append(copy_link, _("Copy &Link"));
+      paste_item(_("&Paste"));
       menu.AppendSeparator();
       menu.Append(send_break, _("Send &BREAK"))->Enable(host->can_break && host->can_break());
     } else if (which == transfer_menu) {
       if (!live || (!host->send_text_file && !host->show_files && !host->start_modem)) return;
-      if (host->send_text_file) menu.Append(send_text_file, _("Text (Send)"));
+      if (host->send_text_file) menu.Append(send_text_file, wx_ui_text("Text (Send)"))->Enable(host->connected);
       if (host->send_text_file && is_remote(*tab) && (host->show_files || host->start_modem))
         menu.AppendSeparator();
       if (host->show_files) menu.Append(open_files, _("Open SFTP\tCtrl+Shift+F"));
       if (is_remote(*tab) && host->start_modem)
         menu.Append(open_modem, _("Modem transfer...\tCtrl+Shift+M"));
+#ifdef __WXGTK__
+      if (host->toggle_log) {
+        menu.AppendSeparator();
+        menu.AppendCheckItem(toggle_logging, wx_ui_text("Log recording"))->Check(terminal_log_settings(host->settings).enabled);
+      }
+#endif
     } else {
       menu.Append(new_tab, _("&New tab with this connection\tCtrl+Shift+T"));
       menu.Append(next_tab, _("Next tab (Ctrl+Tab)"))->Enable(group->tabs.size() > 1);
@@ -605,7 +621,7 @@ class TerminalApp final : public wxApp {
       menu.Append(wxID_ZOOM_IN, _("Zoom in"))->Enable(live);
       menu.Append(wxID_ZOOM_OUT, _("Zoom out"))->Enable(live);
       menu.Append(wxID_COPY, _("Copy\tCtrl+Shift+C"))->Enable(live && (!host->can_copy || host->can_copy()));
-      menu.Append(wxID_PASTE, _("Paste\tCtrl+Shift+V"))->Enable(live);
+      paste_item(wx_ui_text("Paste"));
       if (is_remote(*tab) || (host && host->reconnect))
         menu.Append(wxID_REFRESH, _("Reconnect\tCtrl+Shift+R"))->Enable(!tab->stopping &&
             (!host || (host->reconnect && !host->disconnect_reason.empty())));

@@ -127,6 +127,8 @@ struct TerminalHost {
   std::function<void(bool increase)> zoom;
   /** Whether the current selection can be copied. */
   std::function<bool()> can_copy;
+  /** Asynchronously reports whether the active session can paste clipboard text. */
+  std::function<void(std::function<void(bool)>)> check_paste;
   /** Copies the link under the pointer when the context menu was requested. */
   std::function<void()> copy_link;
   /** Checks transport support for a BREAK signal. */

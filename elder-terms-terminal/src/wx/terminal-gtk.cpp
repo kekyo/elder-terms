@@ -863,6 +863,23 @@ public:
           (selection.shape == BOXRIG_UI_SELECTION_RECTANGULAR ?
            selection.row_count && selection.visual_column_count : selection.range_valid);
     };
+    check_paste = [this](std::function<void(bool)> result) {
+      // Query formats only. The actual paste still checks the session
+      // generation when the clipboard owner supplies the text.
+      struct Query {
+        GtkTerminalHost *host;
+        std::weak_ptr<bool> owner;
+        std::function<void(bool)> report;
+      };
+      auto *clipboard = gtk_widget_get_clipboard(box, GDK_SELECTION_CLIPBOARD);
+      gtk_clipboard_request_targets(clipboard, +[](GtkClipboard *, GdkAtom *targets, gint count, gpointer data) {
+        std::unique_ptr<Query> query(static_cast<Query *>(data));
+        if (query->owner.expired()) return;
+        const auto &host = *query->host;
+        query->report(host.connected && !host.stopping && !host.sending_text && !host.prompting &&
+                      targets && count > 0 && gtk_targets_include_text(targets, count));
+      }, new Query{this, alive, std::move(result)});
+    };
     can_break = [this] { return terminal_runtime_can_send_break(runtime); };
     send_break = [this] {
       if (!terminal_runtime_send_break(runtime, {
