@@ -214,11 +214,6 @@ public:
     auto *global_width = dynamic_cast<wxTextCtrl *>(
         find_named(&global_dialog, "global-terminal-width"));
     bool complete = true;
-    if (find_named(&global_dialog, "global-general-icon") ||
-        find_named(&global_dialog, "global-general-open_connection")) {
-      std::fputs("The global editor offers connection-only options\n", stderr);
-      complete = false;
-    }
     const auto defaults = elder_terms::create_default_settings(
         elder_terms::default_terminal_display_settings(14), "Local");
     for (const auto &entry : defaults.entries) {
