@@ -200,10 +200,14 @@ if [[ $decision == conflict ]]; then
   xdotool key alt+o
   focus_window "Downloaded - $service"
   cmp "$temp/local/転送.bin" "$temp/remote/home/転送.bin"
-  xdotool key ctrl+j
-  focus_window 'Transfers - FTP'
-  xdotool key Escape
+  # Retry the latest download from the embedded history, then verify
+  # that the new job really replaces the local file.
+  printf 'retry target' >"$temp/local/転送.bin"
+  xdotool key ctrl+j End Tab Tab space
+  focus_window 'Destination already exists'
+  xdotool key alt+o
   focus_window "Downloaded - $service"
+  cmp "$temp/local/転送.bin" "$temp/remote/home/転送.bin"
   xdotool key ctrl+w
   wait "$client"
   client=

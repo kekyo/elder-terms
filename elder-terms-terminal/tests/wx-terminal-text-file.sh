@@ -43,6 +43,16 @@ if [[ -n ${2:-} ]]; then
     sleep .025
   done
   xdotool mouseup 1
+  # The source supplies the file asynchronously. Wait for the destination
+  # menu to take the keyboard before choosing the send method.
+  timeout 5 bash -c '
+    while :; do
+      for id in $(xdotool search --onlyvisible --pid "$1"); do
+        if xprop -id "$id" _NET_WM_WINDOW_TYPE 2>/dev/null | grep -q POPUP_MENU; then exit 0; fi
+      done
+      sleep .05
+    done
+  ' _ "$app"
   xdotool key Home Return
 else
   width=$(xdotool getwindowgeometry --shell "$window" |sed -n 's/^WIDTH=//p')
