@@ -147,9 +147,9 @@ struct WxLauncherRules::Impl {
         });
         line->Add(control, 0, wxLEFT, 4);
       };
-      button("↑", "move-up", -1);
-      button("↓", "move-down", 1);
-      button("−", "remove", -2);
+      button(wxString::FromUTF8("↑"), "move-up", -1);
+      button(wxString::FromUTF8("↓"), "move-down", 1);
+      button(wxString::FromUTF8("−"), "remove", -2);
       entry->Bind(wxEVT_TEXT, [this](wxCommandEvent &) { mark_changed(); });
       row->SetSizer(line);
       arguments_box->Add(row, 0, wxEXPAND | wxBOTTOM, 4);

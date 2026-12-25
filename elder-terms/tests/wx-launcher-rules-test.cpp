@@ -88,6 +88,8 @@ public:
     auto *move_argument = dynamic_cast<wxButton *>(find_named(&macros, "macro-argument-1-move-up"));
     require(first_argument && second_argument && move_argument,
         "Macro arguments need independent editable rows and controls");
+    require(move_argument->GetLabel() == wxString::FromUTF8("↑"),
+        "Moving an argument must have a visible up arrow in every locale");
     first_argument->SetValue("first");
     second_argument->SetValue("second");
     click(move_argument);
