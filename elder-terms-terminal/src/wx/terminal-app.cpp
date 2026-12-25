@@ -16,6 +16,7 @@
 #ifdef __WXGTK__
 #include <elder-terms/localization.h>
 #include "application-version-config.h"
+#include "../../../elder-terms/src/wx-launcher-control.h"
 #include "../terminal-session-detail.h"
 #include "../../../shared/src/connection-runtime/widget-background.h"
 #include "../../../shared/src/connection-runtime/launch-options.h"
@@ -145,6 +146,9 @@ bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event,
 
 class TerminalApp final : public wxApp {
   wxFrame *launcher = nullptr;
+#ifdef __WXGTK__
+  std::unique_ptr<WxLauncherControl> launcher_control;
+#endif
   struct Group;
   struct Tab {
     std::weak_ptr<Group> group;
@@ -373,6 +377,7 @@ class TerminalApp final : public wxApp {
   void update_top_window() {
     if (launcher && groups.empty()) {
       SetTopWindow(launcher);
+
     }
   }
 
@@ -931,14 +936,36 @@ class TerminalApp final : public wxApp {
   }
 
 public:
+#ifdef __WXGTK__
+  static inline auto launch_action = WxLauncherAction::show;
+#endif
+
   bool OnInit() override {
     if ((argc == 2 || argc == 3) && argv[1] == "--launcher") {
       launcher = create_profile_launcher(argc == 3 ? path_argument(argv[2]) : std::filesystem::path{},
           [this](const SettingsStore &settings, const auto &path) { return open_terminal(settings, path); },
           [this](const RemoteConnectionProfile &profile) { return open_terminal(profile); });
       SetTopWindow(launcher);
+#ifdef __WXGTK__
+      try {
+        launcher_control = create_wx_launcher_control(*launcher, argc == 3 ? path_argument(argv[2])
+            : default_connection_directory().parent_path());
+      } catch (const std::exception &error) {
+        std::fprintf(stderr, "Cannot start launcher: %s\n", error.what());
+        launcher->Destroy();
+        return false;
+      }
+      if (launch_action == WxLauncherAction::settings || launch_action == WxLauncherAction::about)
+        wxQueueEvent(launcher, new wxCommandEvent(wxEVT_MENU,
+            launch_action == WxLauncherAction::settings ? wxID_PREFERENCES : wxID_ABOUT));
+#endif
       launcher->Bind(wxEVT_DESTROY, [this](wxWindowDestroyEvent &event) {
-        if (event.GetEventObject() == launcher) launcher = nullptr;
+        if (event.GetEventObject() == launcher) {
+#ifdef __WXGTK__
+          launcher_control.reset();
+#endif
+          launcher = nullptr;
+        }
         event.Skip();
       });
       return true;
@@ -1000,6 +1027,17 @@ public:
 wxIMPLEMENT_APP_NO_MAIN(elder_terms::TerminalApp);
 
 int main(int argc, char **argv) {
+  if (argc >= 2 && std::string_view(argv[1]) == "--launcher") {
+    using elder_terms::WxLauncherAction;
+    auto &action = elder_terms::TerminalApp::launch_action;
+    const std::string_view last(argv[argc - 1]);
+    if (last == "--application-settings") action = WxLauncherAction::settings;
+    else if (last == "--about") action = WxLauncherAction::about;
+    else if (last == "--autostart") action = WxLauncherAction::autostart;
+    if (action != WxLauncherAction::show) argv[--argc] = nullptr;
+    if (argc > 3) return 1;
+    if (auto status = elder_terms::forward_wx_launcher_request(action)) return *status;
+  }
   const auto root = argc == 3 && std::string_view(argv[1]) == "--launcher"
       ? std::filesystem::path(argv[2]) : elder_terms::default_connection_directory().parent_path();
   const auto language = elder_terms::load_application_ui_language_preference(root / "global.ini");

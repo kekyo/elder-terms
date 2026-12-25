@@ -4,6 +4,7 @@ set -eu
 
 binary=$1
 temp=$(mktemp -d)
+export XDG_RUNTIME_DIR="$temp"
 app=
 other=
 cleanup() {

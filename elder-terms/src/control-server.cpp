@@ -57,8 +57,11 @@ static cardio::promise<std::string> dispatch_request(ControlServerState *state,
   const std::string token = packet.substr(second + 1);
   if ((command != "open-application" && command != "open-connection" &&
        command != "open-connection-id" &&
-       command != "setup") ||
-      ((command == "open-application" || command == "setup") &&
+       command != "setup" && command != "open-settings" && command != "open-about" &&
+       command != "autostart") ||
+      ((command == "open-application" || command == "setup" ||
+        command == "open-settings" || command == "open-about" ||
+        command == "autostart") &&
        !connection.empty()) ||
       (command == "open-connection" && connection.empty()) ||
       (command == "open-connection-id" &&
@@ -68,6 +71,12 @@ static cardio::promise<std::string> dispatch_request(ControlServerState *state,
   const ControlReply reply = co_await state->callback({
       .command = command == "setup"
                      ? ControlCommand::setup
+                     : command == "autostart"
+                           ? ControlCommand::autostart
+                     : command == "open-settings"
+                           ? ControlCommand::open_settings
+                     : command == "open-about"
+                           ? ControlCommand::open_about
                      : command == "open-connection"
                            ? ControlCommand::open_connection
                            : command == "open-connection-id"

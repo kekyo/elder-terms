@@ -2,6 +2,7 @@
 # Compare actual PTY geometry for global, connection, startup and launcher paths.
 set -euo pipefail
 dir=$(mktemp -d)
+export XDG_RUNTIME_DIR="$dir"
 pid=
 trap 'if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || :; fi; cat "$dir/log" >&2; rm -rf "$dir"' EXIT
 export NO_AT_BRIDGE=1 GDK_BACKEND=x11 XDG_CONFIG_HOME="$dir" SHELL="$dir/peer" LC_ALL=C.UTF-8

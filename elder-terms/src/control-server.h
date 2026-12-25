@@ -22,6 +22,12 @@ enum class ControlCommand {
   open_connection_id,
   /** Configures and reports global hotkeys. */
   setup,
+  /** Opens the application settings of the resident launcher. */
+  open_settings,
+  /** Opens the resident launcher's information dialog. */
+  open_about,
+  /** Ignores a repeated login-time autostart request. */
+  autostart,
 };
 
 /** A transport-independent request to control the launcher. */

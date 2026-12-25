@@ -35,6 +35,15 @@ using WxLocalProfileOpener = std::function<bool(const SettingsStore &, const std
 wxFrame *create_profile_launcher(const std::filesystem::path &root, WxLocalProfileOpener connect_local,
     std::function<bool(const RemoteConnectionProfile &)> connect_remote);
 
+/**
+ * Opens one saved connection through an existing launcher.
+ * @param launcher The profile launcher returned by create_profile_launcher.
+ * @param key Saved connection name or persistent UUID.
+ * @param by_id Whether key is a persistent UUID instead of a name.
+ * @return True when the saved profile was found and its window opened.
+ */
+bool open_wx_launcher_saved_connection(wxFrame &launcher, const std::string &key, bool by_id);
+
 /** Binds the connection editor to one running session. */
 struct WxRuntimeEditor {
   /** Session whose closure also dismisses the editor. */

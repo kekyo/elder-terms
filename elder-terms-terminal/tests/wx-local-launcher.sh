@@ -2,6 +2,7 @@
 # Exercise both notebook pages with the keyboard at a narrow window size.
 set -eu
 temp=$(mktemp -d)
+export XDG_RUNTIME_DIR="$temp"
 trap 'if [[ -n "${pid:-}" ]]; then kill "$pid" 2>/dev/null || :; fi; rm -rf -- "$temp"' EXIT
 export SHELL=/bin/false OUTPUT="$temp/result" NO_AT_BRIDGE=1 GDK_BACKEND=x11
 export LC_ALL=C.UTF-8

@@ -263,7 +263,7 @@ foreach icon_size : ['16', '22', '24', '32', '48', '64', '128', '256']
   )
 endforeach
 
-executable(
+etctl = executable(
   'etctl',
   ['src/control-client.cpp', 'src/control-socket.cpp'],
   install: true,

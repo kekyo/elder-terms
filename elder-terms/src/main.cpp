@@ -3257,6 +3257,17 @@ static cardio::promise<elder_terms::ControlReply> handle_control_request(
   if (request.command == elder_terms::ControlCommand::setup) {
     co_return setup_hotkeys(state);
   }
+  if (request.command == elder_terms::ControlCommand::autostart)
+    co_return {true, false, ""};
+  if (request.command == elder_terms::ControlCommand::open_settings ||
+      request.command == elder_terms::ControlCommand::open_about) {
+    cancellation.throw_if_cancellation_requested();
+    state->activated = true;
+    open_application_dialog(state,
+        request.command == elder_terms::ControlCommand::open_about
+            ? ApplicationDialogPage::about : ApplicationDialogPage::application);
+    co_return {true, false, ""};
+  }
   std::optional<std::filesystem::path> path;
   if (request.connection.has_value()) {
     // Resolve against the current repository rather than trusting client paths

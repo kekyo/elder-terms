@@ -826,27 +826,44 @@ class LocalLauncher final : public wxFrame {
     else Close(true);
   }
 
-  void open_saved_profile(const std::filesystem::path &path) {
+  bool open_saved_profile(const std::filesystem::path &path) {
     const auto available = list_connection_profiles(directory);
     if (std::none_of(available.begin(), available.end(), [&path](const ConnectionProfile &profile) {
           return profile.path == path;
-        })) return;
+        })) return false;
     SettingsStore saved;
     std::string reason;
     const auto global_path = directory.parent_path() / "global.ini";
     if (!load_launcher_store(&saved, global_path, path, &reason)) {
       SetStatusText(wxString::FromUTF8(reason));
-      return;
+      return false;
     }
     if (general_connection_kind(saved) == ConnectionKind::local_shell) {
-      if (!connect_local(saved, path)) SetStatusText(wx_ui_text("Could not start the local shell."));
+      if (!connect_local(saved, path)) {
+        SetStatusText(wx_ui_text("Could not start the local shell."));
+        return false;
+      }
     } else if (!connect_remote({path, {}, global_path,
                                 std::make_shared<const SettingsStore>(std::move(saved))})) {
       SetStatusText(wx_ui_text("Could not start the connection."));
+      return false;
     }
+    return true;
   }
 
 public:
+  bool open_saved(const std::string &key, bool by_id) {
+    for (const auto &profile : list_connection_profiles(directory)) {
+      if (!by_id && profile.name == key) return open_saved_profile(profile.path);
+      if (by_id) {
+        const auto loaded = load_connection_profile(profile.path);
+        if (loaded.loaded && general_connection_id(loaded.store) == key)
+          return open_saved_profile(profile.path);
+      }
+    }
+    return false;
+  }
+
   LocalLauncher(const std::filesystem::path &root,
       WxLocalProfileOpener start_local,
       std::function<bool(const RemoteConnectionProfile &)> start_remote, WxRuntimeEditor *session)
@@ -1162,6 +1179,7 @@ public:
     }, icon_id);
 #endif
     menu->Append(wxID_PREFERENCES, wx_ui_text("Application settings"));
+    menu->Append(wxID_ABOUT, wx_ui_text("About elder-terms"));
     menu->AppendSeparator();
     menu->Append(wxID_EXIT, _("Quit\tCtrl+Q"));
     auto *bar = new wxMenuBar();
@@ -1206,6 +1224,10 @@ public:
           }
           break;
         }
+        case wxID_ABOUT:
+          wxMessageBox(_("A terminal application inspired by personal computing in the 1990s."),
+                       wx_ui_text("About elder-terms"), wxOK | wxICON_INFORMATION, this);
+          break;
         case wxID_EXIT:
           if (confirm_discard()) Close(true);
           break;
@@ -1277,6 +1299,11 @@ wxFrame *create_profile_launcher(const std::filesystem::path &root, WxLocalProfi
   auto *launcher = new LocalLauncher(root, std::move(connect_local), std::move(connect_remote), nullptr);
   launcher->show_on_startup();
   return launcher;
+}
+
+bool open_wx_launcher_saved_connection(wxFrame &launcher, const std::string &key, bool by_id) {
+  auto *profiles = dynamic_cast<LocalLauncher *>(&launcher);
+  return profiles && profiles->open_saved(key, by_id);
 }
 
 }
