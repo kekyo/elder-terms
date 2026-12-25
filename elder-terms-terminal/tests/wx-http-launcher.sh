@@ -106,7 +106,7 @@ xdotool key ctrl+a
 xdotool type --clearmodifiers http
 next_field # address
 xdotool type --clearmodifiers dav.example.test
-next_field # inherited port
+xdotool key Tab Tab Tab ctrl+a # Inherit, IP scan, inherited port
 xdotool key Tab ctrl+a # base_path; the inherited port has no active reset button
 xdotool type --clearmodifiers /collection/
 next_field # authentication

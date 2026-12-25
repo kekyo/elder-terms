@@ -78,7 +78,7 @@ xdotool type --clearmodifiers FTPS
 for _ in {1..4}; do xdotool key ctrl+4 Down; done
 xdotool key ctrl+2
 xdotool type --clearmodifiers secure.example
-xdotool key Tab Tab ctrl+a
+xdotool key Tab Tab Tab ctrl+a # Inherit, IP scan, port
 xdotool type --clearmodifiers 990
 xdotool key Tab Tab ctrl+a
 xdotool type --clearmodifiers bob

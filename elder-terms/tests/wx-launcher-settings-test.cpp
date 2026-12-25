@@ -267,6 +267,12 @@ public:
       std::fputs("Corrected FTP TLS bounds should enable Save\n", stderr);
       std::exit(1);
     }
+    for (const auto *transport : {"ssh", "telnet", "ftp", "webdav", "smb", "nfs"}) {
+      if (!find_named(launcher, wxString("choose-address-") + transport)) {
+        std::fprintf(stderr, "Cannot choose a discovered address for %s\n", transport);
+        std::exit(1);
+      }
+    }
     bool complete = true;
     const auto defaults = elder_terms::create_default_settings(
         elder_terms::default_terminal_display_settings(14), "Local");

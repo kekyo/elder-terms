@@ -8,6 +8,9 @@
 #include "wx-launcher-rules.h"
 #include "wx-launcher-global.h"
 #include "wx-setting-controls.h"
+#ifdef __WXGTK__
+#include "wx-address-chooser.h"
+#endif
 #include "../../shared/src/settings-widget/settings-presentation.h"
 #include "wx-serial-ports.h"
 #include "connection-catalog.h"
@@ -401,6 +404,17 @@ class LocalLauncher final : public wxFrame {
           return entry.definition.key.section == key.section && entry.definition.key.name == key.name;
         });
     if (definition != store.entries.end()) add_wx_setting_controls(*line, *field.text, definition->definition);
+#ifdef __WXGTK__
+    if (key.name == "address" && (key.section == "ssh" || key.section == "telnet" ||
+        key.section == "ftp" || key.section == "webdav" || key.section == "smb" || key.section == "nfs")) {
+      auto *choose = new wxButton(&page, wxID_ANY,
+          wxString::FromUTF8(settings_ui_text(SettingsUiText::ip_scan)), wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+      choose->SetName(wxString::FromUTF8("choose-address-" + key.section));
+      choose->Enable(!GetParent());
+      choose->Bind(wxEVT_BUTTON, [&field](wxCommandEvent &) { choose_wx_address(*field.text); });
+      line->Add(choose, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
+    }
+#endif
     line->Add(field.reset, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
     sizer->Add(line, 1, wxEXPAND | wxRIGHT, gap);
     field.text->Bind(wxEVT_TEXT, [this, &field](wxCommandEvent &) {

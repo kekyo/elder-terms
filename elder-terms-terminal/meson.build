@@ -909,6 +909,7 @@ if wxgtk_dep.found()
     '../elder-terms/src/hotkey-setup.cpp',
     '../elder-terms/src/tray-backend.cpp',
     '../elder-terms/src/wx-serial-ports.cpp',
+    '../elder-terms/src/wx-address-chooser.cpp',
     '../elder-terms/src/connection-catalog.cpp',
   ]
   wx_launcher_library = static_library('wx-launcher-ui', wx_launcher_sources,
@@ -1124,6 +1125,11 @@ if wxgtk_dep.found()
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-setting-controls', find_program('xvfb-run'),
       args: ['-a', wx_setting_controls_test], timeout: 30)
+    wx_address_chooser_test = executable('wx-address-chooser-test',
+      ['../elder-terms/tests/wx-address-chooser-test.cpp'], link_with: wx_launcher_library,
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+    test('wx-address-chooser', find_program('xvfb-run'),
+      args: ['-a', wx_address_chooser_test], timeout: 25)
     wx_launcher_new_window_test = executable('wx-launcher-new-window-test',
       ['../elder-terms/tests/wx-launcher-new-window-test.cpp'], link_with: wx_launcher_library,
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
