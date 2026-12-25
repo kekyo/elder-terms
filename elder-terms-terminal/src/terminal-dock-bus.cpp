@@ -2,7 +2,6 @@
 // Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
 // Under MIT.
 #include "terminal-dock-bus.h"
-#include "terminal-tabs.h"
 #include <filesystem>
 #include <map>
 #include <set>
@@ -10,6 +9,7 @@
 #include <unistd.h>
 
 namespace elder_terms {
+static TerminalDockWindows windows;
 static constexpr char path[] = "/net/kekyo/ElderTerms/Dock";
 static constexpr char interface[] = "net.kekyo.ElderTerms.Dock";
 static constexpr char prefix[] = "net.kekyo.ElderTerms.DockWindow.p";
@@ -98,7 +98,7 @@ static void dispatch(GDBusConnection *, const gchar *sender, const gchar *, cons
   if (std::string_view(method) == "CanDropAtWindow") {
     guint32 xid;
     g_variant_get(args, "(u)", &xid);
-    g_dbus_method_invocation_return_value(invocation, g_variant_new("(b)", can_receive_terminal_window_drop(xid)));
+    g_dbus_method_invocation_return_value(invocation, g_variant_new("(b)", windows.accepts(xid)));
     return;
   }
   const char *key;
@@ -106,7 +106,7 @@ static void dispatch(GDBusConnection *, const gchar *sender, const gchar *, cons
   if (std::string_view(method) == "DropAtWindow") {
     guint32 xid;
     g_variant_get_child(args, 1, "u", &xid);
-    if (std::string_view(key).starts_with(std::string(sender) + "/") && receive_terminal_window_drop(xid, key))
+    if (std::string_view(key).starts_with(std::string(sender) + "/") && windows.receive(xid, key))
       g_dbus_method_invocation_return_value(invocation, nullptr);
     else g_dbus_method_invocation_return_dbus_error(invocation, "net.kekyo.ElderTerms.Dock.Closed", "Window unavailable");
     return;
@@ -210,9 +210,10 @@ void send_terminal_window_drop(const std::string &peer, guint32 xid, const std::
 static void set_peer(const std::string &name, bool present) {
   if (!name.starts_with(prefix) || name == presence_name()) return;
   if (present) peers.insert(name); else peers.erase(name);
-  set_terminal_tab_external_peers(!peers.empty());
+  windows.peers(!peers.empty());
 }
-void initialize_terminal_dock_bus() {
+void initialize_terminal_dock_bus(TerminalDockWindows front_end) {
+  windows = std::move(front_end);
   bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
   if (!bus) return;
   auto *xml = g_dbus_node_info_new_for_xml(methods, nullptr);

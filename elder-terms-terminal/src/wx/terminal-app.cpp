@@ -19,6 +19,9 @@
 #include "../../../elder-terms/src/wx-launcher-control.h"
 #include "../terminal-session-detail.h"
 #include "../terminal-new-window.h"
+#include "wx-terminal-dock.h"
+#include "../titlebar-dock.h"
+#include <elder-terms/connection-identity.h>
 #include "../../../shared/src/connection-runtime/widget-background.h"
 #include "../../../shared/src/connection-runtime/launch-options.h"
 #include <elder-terms/settings.h>
@@ -163,6 +166,9 @@ class TerminalApp final : public wxApp {
     wxButton *retry = nullptr;
     wxString title = "elder-terms";
     wxString identity;
+#ifdef __WXGTK__
+    std::string id = generate_connection_id();
+#endif
     bool stopping = false;
     bool sent = false;
     bool received = false;
@@ -192,6 +198,7 @@ class TerminalApp final : public wxApp {
     TabPtr selected;
     std::weak_ptr<Group> origin;
     std::size_t original_index = 0;
+    bool busy = false;
     bool closing = false;
     bool retired = false;
     bool compact = false;
@@ -378,7 +385,6 @@ class TerminalApp final : public wxApp {
   void update_top_window() {
     if (launcher && groups.empty()) {
       SetTopWindow(launcher);
-
     }
   }
 
@@ -386,6 +392,9 @@ class TerminalApp final : public wxApp {
     if (!group->tabs.empty() || group->retired) return;
     group->retired = true;
     std::erase(groups, group);
+#ifdef __WXGTK__
+    if (groups.empty()) publish_terminal_dock_window(false);
+#endif
     group->frame->Destroy();
     if (!groups.empty()) SetTopWindow(groups.back()->frame);
     else update_top_window();
@@ -431,7 +440,7 @@ class TerminalApp final : public wxApp {
     if (group->selected == tab) select(group, tab);
   }
 
-  bool connect(const TabPtr &tab) {
+  bool connect(const TabPtr &tab, std::span<const std::uint8_t> checkpoint = {}) {
     auto weak = std::weak_ptr<Tab>(tab);
     tab->terminal = create_terminal_host(*tab->panel, tab->source, [this, weak] {
       // The final I/O completion can still be using the host on its stack.
@@ -444,7 +453,7 @@ class TerminalApp final : public wxApp {
         if (!retained && is_remote(*tab) && !tab->stopping) disconnected(tab, reason);
         else remove_tab(tab);
       });
-    });
+    }, checkpoint);
     if (!tab->terminal) return false;
     if (const auto *store = std::get_if<SettingsStore>(&tab->source))
       tab->terminal->configure_indicators(*store);
@@ -600,7 +609,7 @@ class TerminalApp final : public wxApp {
   }
 
   static bool allows_docking(const GroupPtr &group) {
-    if (!group || group->closing || group->retired) return false;
+    if (!group || group->closing || group->retired || group->busy) return false;
 #ifdef __WXGTK__
     for (const auto &item : group->tabs)
       if (!item->terminal || item->stopping || !terminal_docking_enabled(item->terminal->settings))
@@ -631,7 +640,7 @@ class TerminalApp final : public wxApp {
   }
 
   void command(const GroupPtr &group, wxCommandEvent &event) {
-    if (group->closing || group->retired) return;
+    if (group->closing || group->retired || group->busy) return;
     const auto tab = group->selected;
     if (!tab) return;
     const auto id = event.GetId();
@@ -769,6 +778,9 @@ class TerminalApp final : public wxApp {
     auto *window = new wxFrame(nullptr, wxID_ANY, wxString());
     group->frame = window;
     group->caption = create_terminal_caption(*window);
+#ifdef __WXGTK__
+    enable_docking(group);
+#endif
     window->SetSizer(new wxBoxSizer(wxVERTICAL));
     group->strip = new wxPanel(window);
     group->panes = new wxBoxSizer(wxHORIZONTAL);
@@ -820,7 +832,7 @@ class TerminalApp final : public wxApp {
 #endif
     window->Bind(wxEVT_MENU, [this, group](wxCommandEvent &event) { command(group, event); });
     window->Bind(wxEVT_CLOSE_WINDOW, [this, group](wxCloseEvent &) {
-      if (group->closing || group->retired) return;
+      if (group->closing || group->retired || group->busy) return;
       group->closing = true;
       const auto tabs = group->tabs;
       for (const auto &tab : tabs) close_tab(tab);
@@ -829,6 +841,226 @@ class TerminalApp final : public wxApp {
     groups.push_back(group);
     return group;
   }
+
+#ifdef __WXGTK__
+  bool external_peers = false;
+  std::shared_ptr<TerminalDispatcher> dock_dispatcher;
+
+  GroupPtr dock_window(guint32 id) const {
+    for (const auto &group : groups)
+      if (id && titlebar_dock_window_id(GTK_WIDGET(group->frame->GetHandle())) == id) return group;
+    return {};
+  }
+
+  static bool transferable(const TabPtr &tab) {
+    if (!tab || !tab->terminal || tab->editor || tab->stopping) return false;
+    const auto &host = *tab->terminal;
+    return host.connected && host.dock && !host.dock->paused && !host.sending_text &&
+        (!host.can_copy || !host.can_copy());
+  }
+
+  static cardio::promise<void> keep_converter(std::shared_ptr<cardio::promise<void>> job) {
+    WxDockLifetime keep;
+    co_await *job;
+  }
+
+  static cardio::promise<void> commit_dock(TabPtr tab) {
+    WxDockLifetime keep;
+    auto &host = *tab->terminal;
+    auto *connection = terminal_runtime_connection(host.dock->runtime);
+    if (!is_remote(*tab)) {
+      auto *reaper = terminal_connection_commit_local_handoff(connection);
+      host.stop();
+      if (reaper) {
+        co_await terminal_local_child_reaper_wait(reaper);
+        destroy_terminal_local_child_reaper(reaper);
+      }
+    } else {
+      auto *origin = co_await terminal_connection_commit_transport_handoff(connection);
+      host.stop();
+      if (origin) {
+        co_await terminal_transport_origin_wait(origin);
+        destroy_terminal_transport_origin(origin);
+      }
+    }
+  }
+
+  static cardio::promise<DockPrepared> prepare_dock(std::vector<TabPtr> tabs, unsigned active) {
+    DockPrepared result;
+    if (tabs.empty() || !std::ranges::all_of(tabs, transferable)) co_return result;
+    const auto group = tabs.front()->group.lock();
+    if (!allows_docking(group) || group->busy) co_return result;
+    for (const auto &tab : tabs) if (tab->group.lock() != group) co_return result;
+    group->busy = true;
+    auto finish = [group, tabs](bool commit) {
+      group->busy = false;
+      for (const auto &tab : tabs) {
+        auto &dock = *tab->terminal->dock;
+        if (!dock.paused) continue;
+        if (commit) {
+          tab->stopping = true;
+          cardio::fire_and_forget(commit_dock(tab));
+        } else {
+          auto *connection = terminal_runtime_connection(dock.runtime);
+          if (is_remote(*tab)) terminal_connection_rollback_transport_handoff(connection);
+          else terminal_connection_rollback_local_handoff(connection);
+          dock.restore_links();
+          dock.paused = false;
+          terminal_runtime_request_input_enabled(dock.runtime, true);
+        }
+      }
+    };
+    result.batch.active = active;
+    try {
+      for (const auto &tab : tabs) {
+        const auto &host = *tab->terminal;
+        auto &dock = *host.dock;
+        dock.paused = true;
+        // The recognizer holds references into the view. Like the GTK host,
+        // release it before asking boxrig for a portable checkpoint.
+        terminal_runtime_set_hyperlink_rules(dock.runtime, false, {}, {});
+        const auto profile = terminal_connection_profile(host.settings);
+        DockPageImage page{tab->id, tab->profile_path.string(), {}, tab->title.utf8_string(), {},
+            snapshot_connection_settings(host.settings), {}, {}, {}, false, -1, -1, {}, 0, 0, 0, {}};
+        if (!profile || !co_await prepare_terminal_dock_page(result.batch, page, dock.runtime, dock.log,
+                *profile, [](auto job) { cardio::fire_and_forget(keep_converter(std::move(job))); })) {
+          finish(false);
+          co_return result;
+        }
+        result.batch.pages.push_back(std::move(page));
+      }
+      result.finish = finish;
+    } catch (...) {
+      finish(false);
+      throw;
+    }
+    co_return result;
+  }
+
+  static std::string offer_dock(const GroupPtr &group, const TabPtr &only) {
+    std::vector<std::weak_ptr<Tab>> pages;
+    unsigned active = 0;
+    for (const auto &tab : group->tabs) {
+      if (only && only != tab) continue;
+      if (tab == group->selected) active = pages.size();
+      pages.emplace_back(tab);
+    }
+    return terminal_dock_offer([pages, active] {
+      std::vector<TabPtr> tabs;
+      for (const auto &page : pages) tabs.push_back(page.lock());
+      return prepare_dock(std::move(tabs), active);
+    });
+  }
+
+  DockDecision stage_dock(const GroupPtr &group, const DockBatch &batch) {
+    if (!allows_docking(group) || group->busy) return {};
+    struct Page {
+      TabPtr tab;
+      std::shared_ptr<WxDockImport> incoming;
+    };
+    std::vector<Page> staged;
+    // The existing selection remains active until the source acknowledges
+    // the complete batch. No connection is started while creating the panels.
+    group->busy = true;
+    for (const auto &image : batch.pages) {
+      if (image.checkpoint.empty() || !image.capacity || image.capacity > 1024 * 1024 ||
+          !image.chunk || image.encoding.empty()) break;
+      SettingsLoadOptions options{.config_path = std::nullopt, .startup_config_path = std::nullopt,
+          .global_config_path = default_global_config_path()};
+      if (!image.config.empty()) options.config_path = image.config;
+      if (!image.startup.empty()) options.startup_config_path = image.startup;
+      auto resolved = restore_connection_settings(options, image.settings, 12.0);
+      if (!resolved.loaded || !settings_theme_is_resolved(resolved.store) ||
+          !terminal_docking_enabled(resolved.store)) break;
+      const auto profile = terminal_connection_profile(resolved.store);
+      if (!profile || (profile->kind == TerminalConnectionKind::local_shell) != (image.child != 0)) break;
+      auto incoming = std::make_shared<WxDockImport>();
+      if (!incoming->stage(batch, image)) break;
+      auto tab = make_tab(group, image.config);
+      tab->id = image.id;
+      tab->title = wxString::FromUTF8(image.title);
+      if (image.child) tab->source = std::move(resolved.store);
+      else tab->source = RemoteConnectionProfile{image.config, {}, default_global_config_path(),
+          std::make_shared<const SettingsStore>(std::move(resolved.store))};
+      tab->panel->Hide();
+      if (!connect(tab, image.checkpoint) || !tab->terminal->dock) {
+        tab->terminal.reset();
+        tab->panel->Destroy();
+        break;
+      }
+      staged.push_back({std::move(tab), std::move(incoming)});
+    }
+    auto finish = [this, group, staged, active = batch.active](bool commit) {
+      TabPtr selected;
+      for (std::size_t i = 0; i < staged.size(); ++i) {
+        auto &page = staged[i];
+        const auto &tab = page.tab;
+        if (commit && page.incoming->resume(*tab->terminal->dock)) {
+          attach(group, tab, group->tabs.size());
+          if (!selected || i == active) selected = tab;
+        } else {
+          tab->terminal.reset();
+          tab->panel->Destroy();
+        }
+      }
+      group->busy = false;
+      if (selected) {
+        select(group, selected);
+        group->frame->Raise();
+      }
+    };
+    if (staged.size() != batch.pages.size()) {
+      finish(false);
+      return {};
+    }
+    return finish;
+  }
+
+  cardio::promise<void> receive_dock(GroupPtr group, std::string token) {
+    if (!co_await terminal_dock_receive(std::move(token),
+            [this, group](const DockBatch &batch) { return stage_dock(group, batch); }))
+      std::fputs("Terminal window move was not accepted\n", stderr);
+  }
+
+  void enable_docking(const GroupPtr &group) {
+    if (!dock_dispatcher) {
+      dock_dispatcher = terminal_dispatcher();
+      initialize_terminal_dock_bus({
+          [this](bool available) { external_peers = available; },
+          [this](guint32 xid) { return allows_docking(dock_window(xid)); },
+          [this](guint32 xid, const std::string &offer) {
+            auto target = dock_window(xid);
+            if (!allows_docking(target)) return false;
+            cardio::fire_and_forget(receive_dock(target, offer));
+            return true;
+          }});
+    }
+    auto *bus = terminal_dock_connection();
+    publish_terminal_dock_window(true);
+    install_titlebar_dock(GTK_WIDGET(group->frame->GetHandle()),
+        bus ? g_dbus_connection_get_unique_name(bus) : nullptr,
+        [this, group] { return allows_docking(group) && (external_peers || groups.size() > 1); },
+        [this, group](const std::string &peer, guint32 xid, DockDecision ready) {
+          if (!allows_docking(group)) { ready(false); return; }
+          if (auto target = dock_window(xid)) ready(target != group && allows_docking(target));
+          else if (std::ranges::all_of(group->tabs, transferable))
+            probe_terminal_window_drop(peer, xid, std::move(ready));
+          else ready(false);
+        },
+        [this, group](const std::string &peer, guint32 xid) {
+          if (!allows_docking(group)) return;
+          if (auto target = dock_window(xid)) {
+            if (target == group || !allows_docking(target)) return;
+            const auto tabs = group->tabs;
+            const auto selected = group->selected;
+            for (const auto &tab : tabs) move(group, tab, target);
+            if (selected && selected->group.lock() == target) select(target, selected);
+          } else if (!peer.empty()) {
+            send_terminal_window_drop(peer, xid, offer_dock(group, {}));
+          }
+        });
+  }
+#endif
 
   void choose_destination(const GroupPtr &group, const TabPtr &tab) {
     if (!allows_docking(group)) return;
@@ -894,9 +1126,8 @@ class TerminalApp final : public wxApp {
     destination->frame->Raise();
   }
 
-  bool add_tab(const GroupPtr &group, const TerminalSource &source, const std::filesystem::path &path) {
+  TabPtr make_tab(const GroupPtr &group, const std::filesystem::path &path) {
     auto tab = std::make_shared<Tab>();
-    tab->source = source;
     tab->profile_path = path;
     tab->notifications.Bind(wxEVT_TIMER, [weak = std::weak_ptr<Tab>(tab)](wxTimerEvent &) {
       if (auto item = weak.lock()) {
@@ -906,6 +1137,12 @@ class TerminalApp final : public wxApp {
     });
     // Native terminal controls own Tab and Return, including IME commits.
     tab->panel = new wxPanel(group->frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0);
+    return tab;
+  }
+
+  bool add_tab(const GroupPtr &group, const TerminalSource &source, const std::filesystem::path &path) {
+    auto tab = make_tab(group, path);
+    tab->source = source;
     attach(group, tab, group->tabs.size());
     if (!connect(tab)) {
       remove_tab(tab);
@@ -938,6 +1175,12 @@ class TerminalApp final : public wxApp {
 
 public:
 #ifdef __WXGTK__
+  int OnExit() override {
+    if (dock_dispatcher) shutdown_terminal_dock_bus();
+    dock_dispatcher.reset();
+    return wxApp::OnExit();
+  }
+
   static inline auto launch_action = WxLauncherAction::show;
 #endif
 

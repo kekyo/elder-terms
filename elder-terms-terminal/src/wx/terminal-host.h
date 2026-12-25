@@ -15,10 +15,14 @@
 #include <memory>
 #include <string>
 #include <variant>
+#include <span>
+#include <cstdint>
 
 class wxWindow;
 
 namespace elder_terms {
+
+struct WxDockSession;
 
 /** A remote profile whose transport is resolved by the platform host. */
 struct RemoteConnectionProfile {
@@ -131,6 +135,8 @@ struct TerminalHost {
   std::function<void()> send_break;
   /** Reports the current renderer, window system and fallback diagnostics. */
   std::function<std::string()> renderer_status;
+  /** Optional platform support for handing off an active terminal. */
+  std::shared_ptr<WxDockSession> dock;
   /** Last successfully applied live settings. */
   SettingsStore settings;
   /** Applies a validated candidate to this terminal without closing the session. */
@@ -167,10 +173,11 @@ struct TerminalHost {
  * @param source Local shell settings or the remote connection to open.
  * @param closed Notifies the owner exactly once after the connection closes.
  * The owner must defer disposal until the callback returns.
+ * @param checkpoint Parser and screen image of an already running session, when importing.
  * @return The live host or an empty pointer if startup failed.
  */
 std::unique_ptr<TerminalHost> create_terminal_host(
     wxWindow &parent, const TerminalSource &source,
-    std::function<void()> closed);
+    std::function<void()> closed, std::span<const std::uint8_t> checkpoint = {});
 
 }

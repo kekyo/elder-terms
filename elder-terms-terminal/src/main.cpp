@@ -47,6 +47,7 @@
 #include "main-window.h"
 #include "terminal-tabs.h"
 #include "terminal-dock-bus.h"
+#include "terminal-dock-page.h"
 #include "terminal-dock-resume.h"
 #include "sftp-origin-bus.h"
 #include "../../elder-terms-file-transfer/src/file-transfer/file-hash.h"
@@ -2343,58 +2344,13 @@ static cardio::promise<elder_terms::DockPrepared> prepare_pages(std::vector<std:
   };
   try {
     for (auto *s : pages) {
-      auto *connection = elder_terms::terminal_runtime_connection(s->runtime);
       elder_terms::DockPageImage page{s->session_id, s->config_path.value_or(""), s->startup_path.value_or(""),
           s->terminal_title, s->launcher, elder_terms::snapshot_connection_settings(s->settings_store), {}, s->sftp_origin, {}, false, -1, -1, {}, 0, 0, 0, {}};
-      if (!elder_terms::terminal_runtime_pause_input_for_handoff(s->runtime)) { finish(false); co_return result; }
-      auto keep_fd = [&](int fd) {
-        const int index = g_unix_fd_list_append(result.batch.descriptors.get(), fd, nullptr);
-        close(fd);
-        return index;
-      };
-      elder_terms::TerminalCodecHandoff codecs;
-      if (s->active_profile.kind != elder_terms::TerminalConnectionKind::local_shell) {
-        auto image = co_await elder_terms::terminal_connection_prepare_transport_handoff(connection);
-        if (!image) { finish(false); co_return result; }
-        page.descriptor = keep_fd(image->data_fd);
-        if (image->control_fd >= 0) {
-          page.control_descriptor = keep_fd(image->control_fd);
-          if (page.control_descriptor < 0) { finish(false); co_return result; }
-        } else {
-          const auto &serial = std::get<elder_terms::SerialConnectionSettings>(s->active_profile.settings);
-          page.serial = {serial.device, elder_terms::serial_device_match_mode_to_string(serial.device_match_mode),
-              serial.device_usb_serial.value_or(""), image->serial_carrier_observed};
-        }
-        page.encoding = std::move(image->encoding);
-        codecs = std::move(image->codecs);
-        page.checkpoint = std::move(image->checkpoint);
-        page.eof = image->input_finished;
-        page.capacity = image->queue_capacity;
-        page.chunk = image->io_chunk_size;
-      } else {
-        auto image = co_await elder_terms::terminal_connection_prepare_local_handoff(connection);
-        if (!image) { finish(false); co_return result; }
-        page.descriptor = keep_fd(image->master_fd);
-        page.encoding = std::move(image->encoding);
-        codecs = std::move(image->codecs);
-        page.checkpoint = std::move(image->checkpoint);
-        page.eof = image->input_finished;
-        page.capacity = image->queue_capacity;
-        page.chunk = image->io_chunk_size;
-        page.child = image->child;
+      if (!co_await elder_terms::prepare_terminal_dock_page(result.batch, page, s->runtime, s->log_state,
+              s->active_profile, [](auto job) { docking_jobs.emplace_back(retain_dock_converter(std::move(job))); })) {
+        finish(false);
+        co_return result;
       }
-      for (auto &job : codecs.origins) docking_jobs.emplace_back(retain_dock_converter(std::move(job)));
-      const auto keep_codec = [&](const auto &endpoint) {
-        return endpoint ? g_unix_fd_list_append(result.batch.descriptors.get(),
-            elder_terms::terminal_codec_descriptor(endpoint), nullptr) : -1;
-      };
-      page.decoder_descriptor = keep_codec(codecs.endpoints.decoder);
-      page.encoder_descriptor = keep_codec(codecs.endpoints.encoder);
-      if (page.descriptor < 0 || (codecs.endpoints.decoder && page.decoder_descriptor < 0) ||
-          (codecs.endpoints.encoder && page.encoder_descriptor < 0)) { finish(false); co_return result; }
-      page.host_state = elder_terms::terminal_runtime_save_host_state(s->runtime);
-      if (!page.host_state) { finish(false); co_return result; }
-      page.log = co_await elder_terms::terminal_log_handoff_path(s->log_state);
       result.batch.pages.push_back(std::move(page));
     }
     result.finish = finish;
@@ -2624,7 +2580,8 @@ int main(int argc, char **argv) {
   cardio::dispatcher_host_glib_auto dispatcher(dispatcher_group);
 
   process_dispatcher = &dispatcher_group;
-  elder_terms::initialize_terminal_dock_bus();
+  elder_terms::initialize_terminal_dock_bus({elder_terms::set_terminal_tab_external_peers,
+      elder_terms::can_receive_terminal_window_drop, elder_terms::receive_terminal_window_drop});
   if (!create_session(launch_options, std::move(settings_result), false, {})) return 1;
   dispatcher.park();
   elder_terms::shutdown_terminal_dock_bus();

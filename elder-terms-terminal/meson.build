@@ -910,7 +910,9 @@ if wxgtk_dep.found()
   ]
   wx_launcher_library = static_library('wx-launcher-ui', wx_launcher_sources,
     dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
-  wx_shell_sources = ['../elder-terms/src/wx-launcher-control.cpp',
+  wx_dock_deps = [dependency('x11'), dependency('xext'), dependency('xtst'), dependency('xfixes')]
+  wx_shell_sources = ['src/terminal-dock-bus.cpp', 'src/titlebar-dock.cpp', 'src/dock-feedback.c',
+                      'src/terminal-log.cpp', '../elder-terms/src/wx-launcher-control.cpp',
                       '../elder-terms/src/control-server.cpp', '../elder-terms/src/control-socket.cpp',
                       'src/wx/terminal-app.cpp', 'src/wx/terminal-caption-gtk.cpp',
                       'src/wx/wx-terminal-transfer-dialog.cpp']
@@ -919,7 +921,7 @@ if wxgtk_dep.found()
     cpp_args: ['-I' + libxyzm_include_dir],
     link_with: libxyzm_async_static_library, dependencies: [cardio_dep])
   wx_terminal = executable('wx-terminal',
-    wx_shell_sources + ['src/wx/terminal-gtk.cpp', 'src/terminal-log.cpp', 'src/terminal-renderer-status.cpp',
+    wx_shell_sources + ['src/wx/terminal-gtk.cpp', 'src/terminal-renderer-status.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-window.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-local-list.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-file-profile.cpp',
@@ -952,7 +954,7 @@ if wxgtk_dep.found()
     include_directories: include_directories('../shared'),
     cpp_args: ['-I' + libxyzm_include_dir], link_with: [wx_modem, wx_launcher_library],
     dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep,
-                   boxrig_background_dep, canberra_dep, file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep, libsmb2_dep, nfs_dep, elder_terms_launcher_x11_dep])
+                   boxrig_background_dep, canberra_dep, file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep, libsmb2_dep, nfs_dep, elder_terms_launcher_x11_dep] + wx_dock_deps)
   if get_option('build_tests') and find_program('xvfb-run', required: false).found()
     wx_modem_test = executable('wx-modem-test', 'tests/cpp/wx-modem-transfer-test.cpp',
       cpp_args: ['-I' + libxyzm_include_dir], link_with: wx_modem, dependencies: [cardio_dep])
@@ -1073,6 +1075,8 @@ if wxgtk_dep.found()
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-desktop', wx_desktop_test)
     if find_program('xmessage', required: false).found()
+      test('wx-terminal-dock', find_program('bash'),
+        args: [files('tests/wx-terminal-dock.sh'), wx_terminal], timeout: 50)
       test('wx-terminal-desktop', find_program('xvfb-run'),
         args: ['-a', files('tests/wx-terminal-desktop.sh'), wx_terminal], timeout: 35)
     endif
@@ -1140,7 +1144,7 @@ if wxgtk_dep.found()
     endif
     wx_refuse = executable('wx-terminal-refuse',
       wx_shell_sources + ['tests/wx-terminal-refuse.cpp'], include_directories: include_directories('../shared'), link_with: wx_launcher_library,
-      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep] + wx_dock_deps)
     test('wx-terminal-refuse', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-refuse.sh'), wx_refuse], timeout: 30)
     test('wx-terminal-zoom', find_program('xvfb-run'),

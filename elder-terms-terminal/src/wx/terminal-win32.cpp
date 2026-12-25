@@ -638,7 +638,7 @@ public:
 
 std::unique_ptr<TerminalHost> create_terminal_host(
     wxWindow &parent, const TerminalSource &source,
-    std::function<void()> closed) {
+    std::function<void()> closed, std::span<const std::uint8_t>) {
   auto host = std::make_unique<Win32TerminalHost>();
   if (!host->start(parent, source, std::move(closed))) return {};
   return host;

@@ -45,8 +45,20 @@ struct DockBatch {
 using DockDecision = std::function<void(bool)>;
 /** Retains the origin's paused sessions until a commit, rollback, or peer exit. */
 struct DockPrepared { DockBatch batch; DockDecision finish; };
-/** Starts process-local drag negotiation on the desktop session bus. */
-void initialize_terminal_dock_bus();
+/** Window operations supplied by the active desktop front end. */
+struct TerminalDockWindows {
+  /** Updates the availability of window drag gestures. */
+  std::function<void(bool)> peers;
+  /** Checks a particular native destination before transferring any data. */
+  std::function<bool(guint32)> accepts;
+  /** Delivers a single-use offer to a particular native destination. */
+  std::function<bool(guint32, const std::string &)> receive;
+};
+/**
+ * Starts process-local drag negotiation on the desktop session bus.
+ * @param windows Callbacks for the lifetime of this session.
+ */
+void initialize_terminal_dock_bus(TerminalDockWindows windows);
 /** Releases the process registration after all pending operations finish. */
 void shutdown_terminal_dock_bus();
 /** Advertises a visible product window for peer-aware native pointer gestures. */

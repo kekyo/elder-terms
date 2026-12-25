@@ -47,7 +47,8 @@ public:
 };
 
 std::unique_ptr<TerminalHost> create_terminal_host(
-    wxWindow &parent, const TerminalSource &, std::function<void()> closed) {
+    wxWindow &parent, const TerminalSource &, std::function<void()> closed,
+    std::span<const std::uint8_t>) {
   return std::make_unique<RefusingHost>(parent, std::move(closed));
 }
 

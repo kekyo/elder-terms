@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "terminal-host.h"
+#include "wx-terminal-dock.h"
 #include "terminal-dispatcher.h"
 #include "terminal-shortcut.h"
 #include "wx-terminal-transfer-dialog.h"
@@ -481,13 +482,7 @@ class GtkTerminalHost final : public TerminalHost {
     });
   }
 
-  void configure_actions(const SettingsStore &store) {
-    terminal_runtime_set_macro_rules(runtime, store.macro_rules,
-        transfer_text_send_follow_return_code(store),
-        [this](std::string command, std::vector<std::string> arguments) {
-          show_error(_("Macro command failed"), spawn_terminal_command(std::move(command), std::move(arguments)));
-        },
-        [this](std::string error) { show_error(_("Macro command failed"), error); });
+  void configure_links(const SettingsStore &store) {
     terminal_runtime_set_link_decorations(runtime, terminal_link_decorations(store));
     terminal_runtime_set_hyperlink_rules(runtime, store.hyperlink_actions_enabled,
         effective_hyperlink_action_rules(store), [this](TerminalHyperlinkResolution result) {
@@ -495,6 +490,16 @@ class GtkTerminalHost final : public TerminalHost {
                                                                    std::move(result.action->arguments));
           show_error(_("Hyperlink command failed"), result.error);
         });
+  }
+
+  void configure_actions(const SettingsStore &store) {
+    terminal_runtime_set_macro_rules(runtime, store.macro_rules,
+        transfer_text_send_follow_return_code(store),
+        [this](std::string command, std::vector<std::string> arguments) {
+          show_error(_("Macro command failed"), spawn_terminal_command(std::move(command), std::move(arguments)));
+        },
+        [this](std::string error) { show_error(_("Macro command failed"), error); });
+    configure_links(store);
     toggle_log = [this](bool enabled) {
       if (stopping) return;
       set_explicit_setting_value(&settings, terminal_log_enabled_setting_key(), enabled);
@@ -628,7 +633,7 @@ public:
   }
 
   bool start(wxWindow &parent, const TerminalSource &source,
-             std::function<void()> on_close) {
+             std::function<void()> on_close, std::span<const std::uint8_t> checkpoint) {
     panel = &parent;
     lifetime = alive;
     std::optional<TerminalConnectionProfile> remote;
@@ -735,7 +740,7 @@ public:
     }
     gtk_widget_show_all(box);
     runtime = create_terminal_runtime(window(), content(), GTK_BOX(attachment),
-                                      terminal_ambiguous_width(store));
+                                      terminal_ambiguous_width(store), checkpoint);
     if (!runtime) return false;
     renderer_status = [this] { return terminal_renderer_status(terminal_runtime_widget(runtime)).tooltip; };
     if (!configure_display(store)) {
@@ -751,6 +756,14 @@ public:
     });
     apply_terminal_bell_settings(bell, terminal_bell_settings(store));
     configure_actions(store);
+    dock = std::make_shared<WxDockSession>();
+    dock->runtime = runtime;
+    dock->log = log;
+    dock->restore_links = [this] { configure_links(settings); };
+    if (!checkpoint.empty()) {
+      initial_grid.reset();
+      starting_shell = false;
+    }
     terminal_runtime_set_host_callbacks(runtime, {
         .attached = [this](BoxrigGtk3TerminalWidget *widget) {
           auto *view = boxrig_gtk3_terminal_widget_view(widget);
@@ -909,6 +922,7 @@ public:
           return;
         }
       }
+      if (host->dock->paused) return;
       const auto state = terminal_runtime_connection_state(host->runtime);
       host->set_connected(state.phase == TerminalConnectionPhase::connected && state.carrier_connected);
       host->finish_shell_startup();
@@ -952,12 +966,13 @@ public:
               : make_serial_transport_request(
                     std::get<SerialConnectionSettings>(remote->settings),
                     remote->text_settings.encoding, callbacks);
+      if (serial_session) dock->serial = request;
       reconnect = [this, request = std::move(request)] {
         if (stopping || !terminal_runtime_connect_transport(runtime, request)) return false;
         report_connection({});
         return true;
       };
-      open_when_ready = reconnect;
+      if (checkpoint.empty()) open_when_ready = reconnect;
       terminal_runtime_refresh(runtime);
       return true;
     }
@@ -980,7 +995,7 @@ public:
       report_connection({});
       return true;
     };
-    open_when_ready = reconnect;
+    if (checkpoint.empty()) open_when_ready = reconnect;
     terminal_runtime_refresh(runtime);
     return true;
   }
@@ -1014,9 +1029,9 @@ public:
 
 std::unique_ptr<TerminalHost> create_terminal_host(
     wxWindow &parent, const TerminalSource &source,
-    std::function<void()> closed) {
+    std::function<void()> closed, std::span<const std::uint8_t> checkpoint) {
   auto host = std::make_unique<GtkTerminalHost>();
-  if (!host->start(parent, source, std::move(closed))) return {};
+  if (!host->start(parent, source, std::move(closed), checkpoint)) return {};
   return host;
 }
 
