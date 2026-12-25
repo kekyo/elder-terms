@@ -17,6 +17,7 @@
 #include "../../../shared/src/connection-runtime/widget-background.h"
 #include "../../../shared/src/connection-runtime/launch-options.h"
 #include <elder-terms/settings.h>
+#include <elder-terms/settings/log-settings.h>
 #include <gtk/gtk.h>
 #endif
 #include <algorithm>
@@ -62,6 +63,7 @@ static constexpr int transfer_menu = wxID_HIGHEST + 8;
 static constexpr int context_menu = wxID_HIGHEST + 9;
 static constexpr int copy_link = wxID_HIGHEST + 10;
 static constexpr int send_break = wxID_HIGHEST + 11;
+static constexpr int toggle_logging = wxID_HIGHEST + 12;
 
 void request_terminal_menu(wxFrame &frame, TerminalMenu menu) {
   wxQueueEvent(&frame, new wxCommandEvent(wxEVT_MENU,
@@ -159,6 +161,7 @@ class TerminalApp final : public wxApp {
     wxPanel *status = nullptr;
     wxStaticText *message = nullptr;
     wxButton *reconnect = nullptr;
+    wxButton *cancel_text = nullptr;
     struct Lamp {
       wxStaticBitmap *icon = nullptr;
       wxBoxSizer *column = nullptr;
@@ -280,12 +283,16 @@ class TerminalApp final : public wxApp {
     }
     if (group->selected != tab) return;
     if (group->frame->GetTitle() != title) group->frame->SetTitle(title);
-    const auto message = paused ? wxString::FromUTF8(host->disconnect_reason) : _("F7  Compact mode");
-    if (group->message->GetLabel() != message || group->reconnect->IsShown() != paused) {
+    const bool sending = host && host->sending_text;
+    const auto message = paused ? wxString::FromUTF8(host->disconnect_reason) :
+        host && !host->send_status.empty() ? wxString::FromUTF8(host->send_status) : _("F7  Compact mode");
+    if (group->message->GetLabel() != message || group->reconnect->IsShown() != paused ||
+        group->cancel_text->IsShown() != sending) {
       group->message->SetLabelText(message);
       group->message->SetToolTip(message);
       group->reconnect->Show(paused);
-      group->status->Show(paused || !group->compact);
+      group->cancel_text->Show(sending);
+      group->status->Show(paused || sending || !group->compact);
       group->frame->Layout();
       group->status->Layout();
     }
@@ -340,7 +347,7 @@ class TerminalApp final : public wxApp {
   static void set_compact(const GroupPtr &group, bool compact) {
     group->compact = compact;
     if (group->selected) update_border(group, group->selected);
-    group->status->Show(!compact || group->reconnect->IsShown());
+    group->status->Show(!compact || group->reconnect->IsShown() || group->cancel_text->IsShown());
     if (group->caption.compact) group->caption.compact(compact);
     if (auto *menu = group->frame->GetMenuBar()) menu->Check(compact_mode, compact);
     group->frame->Layout();
@@ -617,6 +624,8 @@ class TerminalApp final : public wxApp {
             (!host || (host->reconnect && !host->disconnect_reason.empty())));
       menu.AppendSeparator();
 #ifdef __WXGTK__
+      if (live && host->toggle_log)
+        menu.AppendCheckItem(toggle_logging, _("&Logging"))->Check(terminal_log_settings(host->settings).enabled);
       menu.Append(wxID_PREFERENCES, _("Connection settings") + "\tCtrl+,")->Enable(live && host->apply_settings);
 #endif
       menu.Append(wxID_ABOUT, _("About elder-terms"));
@@ -655,6 +664,10 @@ class TerminalApp final : public wxApp {
     }
     if (tab->stopping) return;
 #ifdef __WXGTK__
+    if (id == toggle_logging && tab->terminal && tab->terminal->toggle_log) {
+      tab->terminal->toggle_log(!terminal_log_settings(tab->terminal->settings).enabled);
+      return;
+    }
     if (id == wxID_PREFERENCES) { edit_settings(group, tab); return; }
 #endif
     if (id == new_tab) { add_tab(group, tab->source, tab->profile_path); return; }
@@ -711,6 +724,15 @@ class TerminalApp final : public wxApp {
     });
     row->Add(group->reconnect, 0, wxALIGN_CENTER_VERTICAL);
     group->reconnect->Hide();
+    group->cancel_text = new wxButton(bar, wxID_CANCEL, _("Cancel"));
+    group->cancel_text->Bind(wxEVT_BUTTON, [weak = std::weak_ptr<Group>(group)](wxCommandEvent &) {
+      if (auto owner = weak.lock(); owner && owner->selected && owner->selected->terminal) {
+        auto &host = *owner->selected->terminal;
+        if (host.sending_text && host.cancel_modem) host.cancel_modem();
+      }
+    });
+    row->Add(group->cancel_text, 0, wxALIGN_CENTER_VERTICAL);
+    group->cancel_text->Hide();
     auto font = bar->GetFont();
     font.Scale(0.75f);
     for (const auto id : activity_indicator_ids) {

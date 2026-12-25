@@ -127,6 +127,12 @@ struct TerminalHost {
   SettingsStore settings;
   /** Applies a validated candidate to this terminal without closing the session. */
   std::function<bool(const SettingsStore &)> apply_settings;
+  /** Enables or suspends output logging for the current session. */
+  std::function<void(bool)> toggle_log;
+  /** Whether a text send is currently reserving terminal input. */
+  bool sending_text = false;
+  /** Latest status or percentage for text sent from a clipboard or file. */
+  std::string send_status;
   /** Starts another connection on the retained terminal. False while busy. */
   std::function<bool()> reconnect;
   /** Reason a retained terminal is currently disconnected, or a final transport error. */

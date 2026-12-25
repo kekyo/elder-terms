@@ -26,6 +26,7 @@
 #include <boxrig/gtk3/background_effect.h>
 #include <utility>
 #include <wx/frame.h>
+#include <wx/msgdlg.h>
 #include <wx/nativewin.h>
 #include <wx/sizer.h>
 
@@ -339,21 +340,34 @@ class GtkTerminalHost final : public TerminalHost {
     return true;
   }
 
-  static void run_action(std::string command, std::vector<std::string> arguments) {
-    const auto error = spawn_terminal_command(std::move(command), std::move(arguments));
-    if (!error.empty()) std::fprintf(stderr, "Terminal action failed: %s\n", error.c_str());
+  void show_error(const wxString &title, const std::string &message) {
+    if (stopping || message.empty()) return;
+    // Present errors outside the terminal parser and its I/O callbacks.
+    panel->CallAfter([this, owner = std::weak_ptr<bool>(alive), title, message] {
+      if (owner.expired() || stopping) return;
+      wxMessageBox(wxString::FromUTF8(message), title, wxOK | wxICON_ERROR, panel);
+    });
   }
 
   void configure_actions(const SettingsStore &store) {
     terminal_runtime_set_macro_rules(runtime, store.macro_rules,
-        transfer_text_send_follow_return_code(store), run_action,
-        [](std::string error) { std::fprintf(stderr, "Received macro: %s\n", error.c_str()); });
+        transfer_text_send_follow_return_code(store),
+        [this](std::string command, std::vector<std::string> arguments) {
+          show_error(_("Macro command failed"), spawn_terminal_command(std::move(command), std::move(arguments)));
+        },
+        [this](std::string error) { show_error(_("Macro command failed"), error); });
     terminal_runtime_set_link_decorations(runtime, terminal_link_decorations(store));
     terminal_runtime_set_hyperlink_rules(runtime, store.hyperlink_actions_enabled,
-        effective_hyperlink_action_rules(store), [](TerminalHyperlinkResolution result) {
-          if (result.action) run_action(std::move(result.action->command), std::move(result.action->arguments));
-          else std::fprintf(stderr, "Hyperlink: %s\n", result.error.c_str());
+        effective_hyperlink_action_rules(store), [this](TerminalHyperlinkResolution result) {
+          if (result.action) result.error = spawn_terminal_command(std::move(result.action->command),
+                                                                   std::move(result.action->arguments));
+          show_error(_("Hyperlink command failed"), result.error);
         });
+    toggle_log = [this](bool enabled) {
+      if (stopping) return;
+      set_explicit_setting_value(&settings, terminal_log_enabled_setting_key(), enabled);
+      apply_terminal_log_settings(log, terminal_log_settings(settings));
+    };
     const auto settings = terminal_log_settings(store);
     if (log) {
       apply_terminal_log_settings(log, settings);
@@ -404,6 +418,56 @@ class GtkTerminalHost final : public TerminalHost {
     if (!stopping) focus();
     co_return SshUserPromptResponse{
         response.accepted, std::move(response.text), response.alternative};
+  }
+
+  bool send_text(TerminalTextSendSource source) {
+    if (stopping || !connected || sending_text || prompting) return false;
+    return terminal_runtime_start_text_send(runtime, {
+        .source = std::move(source),
+        .text_settings = terminal_text_settings(settings, kind),
+        .follow_return_code = transfer_text_send_follow_return_code(settings),
+        .bytes_per_second = static_cast<std::uint64_t>(transfer_text_send_bytes_per_second(settings)),
+        .active = [this](bool active) {
+          sending_text = active;
+          send_status = active ? _("Sending text").utf8_string() : "";
+          if (signal) signal(TerminalSignal::connection);
+        },
+        .status = [this](const std::string &message) {
+          send_status = message;
+          if (signal) signal(TerminalSignal::connection);
+        },
+        .progress = [this](TerminalTransferProgress progress) {
+          if (!progress.fraction) return;
+          const auto label = wxString::Format(_("Sending text  %d%%"),
+              static_cast<int>(*progress.fraction * 100)).utf8_string();
+          if (label == send_status) return;
+          send_status = label;
+          if (signal) signal(TerminalSignal::connection);
+        },
+        .finished = [this](bool success) {
+          if (!success) send_status = _("Text send failed").utf8_string();
+          if (signal) signal(TerminalSignal::connection);
+          if (!stopping && gtk_widget_get_mapped(box)) focus();
+        },
+    });
+  }
+
+  void request_paste(GdkAtom selection) {
+    if (stopping || !connected || sending_text || prompting) return;
+    struct Pending {
+      GtkTerminalHost *host;
+      std::weak_ptr<bool> owner;
+      std::uint64_t generation;
+    };
+    auto *pending = new Pending{this, alive, terminal_runtime_connection_state(runtime).generation};
+    auto *clipboard = gtk_widget_get_clipboard(box, selection);
+    gtk_clipboard_request_text(clipboard, +[](GtkClipboard *, const gchar *text, gpointer data) {
+      std::unique_ptr<Pending> request(static_cast<Pending *>(data));
+      if (!text || !*text || request->owner.expired()) return;
+      auto &host = *request->host;
+      if (host.stopping || request->generation != terminal_runtime_connection_state(host.runtime).generation) return;
+      host.send_text(TerminalTextSendBufferSource{text});
+    }, pending);
   }
 
   void clipboard(boxrig_ui_view_action action) {
@@ -558,6 +622,10 @@ public:
           boxrig_gtk3_terminal_widget_set_key_router(widget,
               [](const boxrig_key_event *key, void *context) {
                 auto *host = static_cast<GtkTerminalHost *>(context);
+                if (key->key == BOXRIG_KEY_INSERT && key->modifiers == BOXRIG_MODIFIER_SHIFT) {
+                  if (key->action == BOXRIG_KEY_PRESS) host->request_paste(GDK_SELECTION_CLIPBOARD);
+                  return BOXRIG_INPUT_KEY_ROUTE_APPLICATION;
+                }
                 if (route_terminal_shortcut(*host->panel, *key, host->command_on_release))
                   return BOXRIG_INPUT_KEY_ROUTE_APPLICATION;
                 return terminal_runtime_route_selection_key(host->runtime, *key);
@@ -572,6 +640,10 @@ public:
           if (signal) signal(TerminalSignal::bell);
         },
         .mouse = [this](const boxrig_mouse_event *event, const boxrig_ui_hit_test_result *hit) {
+          if (event->button == BOXRIG_MOUSE_BUTTON_MIDDLE) {
+            if (event->action == BOXRIG_MOUSE_PRESS) request_paste(GDK_SELECTION_PRIMARY);
+            return BOXRIG_INPUT_MOUSE_ROUTE_APPLICATION;
+          }
           if (event->button == BOXRIG_MOUSE_BUTTON_RIGHT && event->action == BOXRIG_MOUSE_RELEASE) {
             copy_link = {};
             if (auto text = terminal_runtime_link_text(runtime, *hit)) {
@@ -743,7 +815,7 @@ public:
   }
 
   void paste() override {
-    clipboard({BOXRIG_UI_VIEW_ACTION_PASTE, BOXRIG_UI_CLIPBOARD_TARGET_CLIPBOARD});
+    request_paste(GDK_SELECTION_CLIPBOARD);
   }
 };
 
