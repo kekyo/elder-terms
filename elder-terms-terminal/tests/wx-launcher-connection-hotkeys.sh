@@ -32,7 +32,14 @@ if ! timeout 8 xdotool search --sync --onlyvisible --name '^connection-hotkey-op
   echo 'Saved connection global shortcut did not open its profile' >&2
   exit 1
 fi
-xdotool windowclose "$(xdotool search --onlyvisible --name '^connection-hotkey-opened$' | head -1)"
+close_session() {
+  local frame
+  frame=$(timeout 5 xdotool search --sync --onlyvisible --name '^connection-hotkey-opened$' | head -1)
+  # With no window manager, windowclose destroys the X surface directly.
+  xdotool windowfocus --sync "$frame" key ctrl+shift+w
+  timeout 5 bash -c 'while xdotool search --onlyvisible --name "^connection-hotkey-opened$" >/dev/null; do sleep .05; done'
+}
+close_session
 sed -i 's/open_connection=ctrl+alt+y/open_connection=ctrl+alt+u/' "$temp/connections/Shortcut.ini"
 xdotool windowfocus --sync "$launcher"
 xdotool key ctrl+r
@@ -53,7 +60,7 @@ if [[ $(wc -l < "$temp/launches") != 2 ]]; then
   echo 'Updated shortcut was not registered after reload' >&2
   exit 1
 fi
-xdotool windowclose "$(xdotool search --onlyvisible --name '^connection-hotkey-opened$' | head -1)"
+close_session
 cat > "$temp/peer-new" <<'PEER'
 #!/bin/bash
 printf 'opened\n' >> "${0%/*}/new-launches"
