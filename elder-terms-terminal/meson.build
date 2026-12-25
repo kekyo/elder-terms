@@ -1044,7 +1044,7 @@ if wxgtk_dep.found()
         args: ['-a', find_program('node').full_path(), files('tests/wx-terminal-web.mts'), wx_terminal] + scenario,
         timeout: 65)
     endforeach
-    foreach scenario : [['none', 'approve'], ['none', 'tree'], ['none', 'manage'], ['none', 'conflict'], ['none', 'cancel'], ['none', 'login'], ['none', 'anonymous'], ['explicit', 'approve'],
+    foreach scenario : [['none', 'approve'], ['none', 'tree'], ['none', 'drag'], ['none', 'manage'], ['none', 'conflict'], ['none', 'cancel'], ['none', 'login'], ['none', 'anonymous'], ['explicit', 'approve'],
                         ['explicit', 'reject'], ['explicit', 'mismatch'], ['explicit', 'cancel'],
                         ['implicit', 'trusted']]
       test('wx-ftp-' + scenario[0] + '-' + scenario[1], find_program('xvfb-run'),

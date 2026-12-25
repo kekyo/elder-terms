@@ -101,6 +101,28 @@ if [[ $mode != none && $decision != trusted ]]; then
   xdotool key Tab Return
 fi
 focus_window "$service - elder-terms"
+if [[ $decision == drag ]]; then
+  window=$(xdotool search --sync --onlyvisible --name "^$service - elder-terms$" |head -1)
+  drag_item() {
+    xdotool mousemove --window "$window" "$1" 185 mousedown 1
+    for step in {1..12}; do
+      xdotool mousemove --window "$window" "$(($1+($2-$1)*step/12))" 185
+      sleep .025
+    done
+    xdotool mouseup 1
+  }
+  drag_item 75 600
+  focus_window "Uploaded - $service"
+  cmp "$temp/local/転送.bin" "$temp/remote/home/転送.bin"
+  mv "$temp/local/転送.bin" "$temp/reference"
+  drag_item 790 200
+  focus_window "Downloaded - $service"
+  cmp "$temp/local/転送.bin" "$temp/reference"
+  xdotool key ctrl+w
+  wait "$client"
+  client=
+  exit 0
+fi
 if [[ $decision == manage ]]; then
   xdotool key ctrl+1 Home shift+F10 h
   focus_window 'File hash values'

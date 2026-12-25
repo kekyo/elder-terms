@@ -24,6 +24,10 @@
 #include <ctime>
 #include <set>
 #include <wx/listctrl.h>
+#include <wx/dnd.h>
+#include <wx/dataobj.h>
+#include <wx/evtloop.h>
+#include <glib.h>
 #else
 #include "wx-transfer-job.h"
 #endif
@@ -67,6 +71,62 @@ static std::filesystem::path download_filename(const std::optional<std::string> 
 }
 
 #else
+// The remote pane accepts real filenames, including drops from other applications.
+class UploadTarget final : public wxFileDropTarget {
+  std::function<bool(wxPoint, const wxArrayString &)> accept;
+public:
+  explicit UploadTarget(std::function<bool(wxPoint, const wxArrayString &)> callback)
+      : accept(std::move(callback)) {}
+  bool OnDropFiles(wxCoord x, wxCoord y, const wxArrayString &paths) override {
+    return accept({x, y}, paths);
+  }
+};
+
+static wxDataFormat pane_format() {
+  return wxDataFormat("application/x-elder-terms-remote-files");
+}
+
+// Only the originating window knows the service identities. Never accept
+// arbitrary paths from another process as remote operation identifiers.
+class DownloadTarget final : public wxDropTarget {
+  std::function<bool(wxPoint)> accept;
+public:
+  explicit DownloadTarget(std::function<bool(wxPoint)> callback)
+      : wxDropTarget(new wxCustomDataObject(pane_format())), accept(std::move(callback)) {}
+  wxDragResult OnData(wxCoord x, wxCoord y, wxDragResult) override {
+    return GetData() && accept({x, y}) ? wxDragCopy : wxDragNone;
+  }
+};
+
+// A file manager requests URIs synchronously. Defer the download until the
+// filename format is requested so an internal drag never needs a second copy.
+class ExportedFiles final : public wxDataObjectSimple {
+  std::function<void(wxFileDataObject &)> prepare;
+  mutable wxFileDataObject files;
+  mutable bool requested = false;
+public:
+  explicit ExportedFiles(std::function<void(wxFileDataObject &)> callback)
+      : wxDataObjectSimple(wxDF_FILENAME), prepare(std::move(callback)) {}
+  size_t GetDataSize() const override {
+    if (!requested) {
+      requested = true;
+      prepare(files);
+    }
+    return files.GetDataSize();
+  }
+  bool GetDataHere(void *buffer) const override {
+    return GetDataSize() != 0 && files.GetDataHere(buffer);
+  }
+};
+
+static cardio::promise<void> remove_failed_export(std::vector<std::string> paths) {
+  try {
+    co_await delete_file_transfer_items_async({}, FileTransferEndpoint::local, std::move(paths), {});
+  } catch (const std::exception &error) {
+    std::fprintf(stderr, "Cannot retire drag export: %s\n", error.what());
+  }
+}
+
 static void append_item(wxListCtrl &list, const wxString &name, std::optional<std::uint64_t> size,
                         std::optional<std::int64_t> modified) {
   const auto row = list.InsertItem(list.GetItemCount(), name);
@@ -273,6 +333,127 @@ class WxTransferWindow final : public wxFrame {
   }
 
 #ifdef __WXGTK__
+  bool dragging = false;
+  bool close_after_drag = false;
+  std::vector<std::string> dragged;
+
+  bool drop(Pane &target, wxPoint point, std::vector<std::string> paths) {
+    if (paths.empty() || !client || stopping || busy) return false;
+    const bool send = &target == &remote;
+    int flags = 0;
+    const auto row = target.list->HitTest(point, flags);
+    FileTransferRequest request;
+    request.direction = send ? FileTransferDirection::send : FileTransferDirection::receive;
+    request.source_paths = std::move(paths);
+    if (send) {
+      request.destination_directory = row >= 0 && snapshot.entries.at(row).type == RemoteFileType::directory
+          ? snapshot.entries.at(row).path : snapshot.canonical_path;
+      if (!client->path_capabilities(request.destination_directory).create_children) return false;
+    } else {
+      request.destination_directory = path_text(row >= 0 && files.at(row).directory
+          ? files.at(row).path : local_directory);
+    }
+    // Let the native drag unwind before showing decisions or updating rows.
+    CallAfter([this, request = std::move(request), expected = std::weak_ptr(client)] {
+      if (busy || stopping || !client || client != expected.lock()) return;
+      try {
+        enqueue(request);
+      } catch (const std::exception &error) {
+        SetStatusText(wxString::FromUTF8(error.what()));
+      }
+    });
+    return true;
+  }
+
+  cardio::promise<void> export_files(wxFileDataObject &output, const std::string &directory,
+                                     wxEventLoop &loop, bool &done) {
+    try {
+      FileTransferRequest request;
+      request.direction = FileTransferDirection::receive;
+      request.source_paths = dragged;
+      request.destination_directory = directory;
+      queue.add(request);
+      const auto stop = cancellation.get_cancellation();
+      auto task = queue.run({}, stop);
+      const auto result = co_await task;
+      if (!result.result || result.result->outcome != FileTransferOutcome::completed ||
+          result.result->skipped_items || result.result->failed_items)
+        throw std::runtime_error("Cannot export all selected files");
+      auto entries = co_await list_wx_local_directory(local_path(directory), stop);
+      if (entries.size() != dragged.size()) throw std::runtime_error("Incomplete file export");
+      for (const auto &entry : entries) output.AddFile(wxString::FromUTF8(path_text(entry.path)));
+    } catch (const std::exception &error) {
+      SetStatusText(wxString::FromUTF8(error.what()));
+    }
+    done = true;
+    if (loop.IsRunning()) loop.ScheduleExit();
+  }
+
+  void drag(Pane &pane) {
+    if (busy || stopping || !client || dragging) return;
+    const bool send = &pane == &local;
+    if (pane.selected().empty()) return;
+    dragging = true;
+    wxDataObjectComposite data;
+    std::string directory;
+    if (send) {
+      auto *items = new wxFileDataObject();
+      for (const auto index : pane.selected()) items->AddFile(wxString::FromUTF8(path_text(files.at(index).path)));
+      data.Add(items);
+    } else {
+      for (const auto index : pane.selected()) dragged.push_back(snapshot.entries.at(index).path);
+      auto *marker = new wxCustomDataObject(pane_format());
+      marker->SetData(1, "1");
+      data.Add(marker, true);
+      data.Add(new ExportedFiles([this, &directory](wxFileDataObject &output) {
+        directory = (std::filesystem::path(g_get_user_runtime_dir()) / "elder-terms-drop-XXXXXX").string();
+        if (!g_mkdtemp(directory.data())) {
+          directory.clear();
+          SetStatusText(_("Could not create the temporary download folder"));
+          return;
+        }
+        cancellation = cardio::cancellation_source();
+        set_busy(true);
+        wxEventLoop loop;
+        bool done = false;
+        auto task = export_files(output, directory, loop, done);
+        if (!done) loop.Run();
+        set_busy(false);
+      }));
+    }
+    wxDropSource source(data, pane.list);
+    const auto result = source.DoDragDrop(wxDrag_CopyOnly);
+    // A file manager may read URIs after acknowledging a drop. Keep those
+    // exports in the user's session directory, as the original file UI does.
+    if (!directory.empty() && result != wxDragCopy)
+      cardio::fire_and_forget(remove_failed_export({directory}));
+    dragged.clear();
+    dragging = false;
+    if (close_after_drag) CallAfter([this] { Close(); });
+  }
+
+  void install_drops() {
+    local.list->SetDropTarget(new DownloadTarget([this](wxPoint point) {
+      return drop(local, point, dragged);
+    }));
+    remote.list->SetDropTarget(new UploadTarget([this](wxPoint point, const wxArrayString &names) {
+      std::vector<std::string> paths;
+      for (const auto &name : names) paths.push_back(name.utf8_string());
+      return drop(remote, point, std::move(paths));
+    }));
+    for (auto *pane : {&local, &remote})
+      pane->list->Bind(wxEVT_LIST_BEGIN_DRAG, [this, pane](wxListEvent &) { drag(*pane); });
+  }
+
+  void enqueue(const FileTransferRequest &request) {
+    queue.add(request);
+    const bool send = request.direction == FileTransferDirection::send;
+    uploading = send || (busy && uploading);
+    if (busy) return;
+    accepting_jobs = true;
+    launch(send ? Action::upload : Action::download, {}, Mode::normal);
+  }
+
   enum class ItemAction { folder, rename, remove, hash };
 
   cardio::promise<void> manage(ItemAction action, bool server, std::vector<std::string> paths, std::string target) {
@@ -559,16 +740,18 @@ class WxTransferWindow final : public wxFrame {
 #ifdef __WXGTK__
     if (action != Action::refresh) {
       try {
-        queue.add(selected_request(action == Action::upload, mode));
+        enqueue(selected_request(action == Action::upload, mode));
       } catch (const std::exception &error) {
         SetStatusText(wxString::FromUTF8(error.what()));
         return;
       }
-      uploading = action == Action::upload || (busy && uploading);
-      if (busy) return;
-      accepting_jobs = true;
+      return;
     }
 #endif
+    launch(action, std::move(identity), mode);
+  }
+
+  void launch(Action action, std::optional<std::string> identity, Mode mode) {
     cancellation = cardio::cancellation_source();
     set_busy(true);
     progress->SetValue(0);
@@ -648,6 +831,9 @@ public:
     auto *columns = new wxBoxSizer(wxHORIZONTAL);
     add_pane(*panel, *columns, local, _("Local"));
     add_pane(*panel, *columns, remote, _("Remote"));
+#ifdef __WXGTK__
+    install_drops();
+#endif
     if (!options.local_directory.empty())
       local.address->ChangeValue(wxString::FromUTF8(options.local_directory));
     if (!options.remote_directory.empty())
@@ -703,6 +889,13 @@ public:
 #endif
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &) {
       if (stopping) return;
+#ifdef __WXGTK__
+      if (dragging) {
+        close_after_drag = true;
+        if (busy) (void)cancellation.cancel();
+        return;
+      }
+#endif
       if (options.closed) {
         closing.emplace(shutdown());
         return;
