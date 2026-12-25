@@ -734,7 +734,8 @@ class TerminalApp final : public wxApp {
     if (profile) {
       const auto defaults = profile->global_path.empty()
           ? default_connection_directory().parent_path() / "global.ini" : profile->global_path;
-      if (open_wx_file_profile(profile->path, defaults, [this] { update_top_window(); })) return true;
+      if (open_wx_file_profile(profile->path, defaults, profile->draft.get(),
+                               [this] { update_top_window(); })) return true;
     }
     auto group = create_frame(profile != nullptr);
     group->frame->SetClientSize(group->frame->FromDIP(wxSize(800, 500)));

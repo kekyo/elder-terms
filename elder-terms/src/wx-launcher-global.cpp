@@ -29,22 +29,22 @@ struct GlobalField {
   bool edited = false;
 };
 
-std::vector<SettingDefinition> launcher_connection_definitions(const std::string &kind) {
+std::vector<SettingDefinition> launcher_connection_definitions() {
   std::vector<SettingDefinition> definitions;
   const auto append = [&definitions](std::vector<SettingDefinition> values) {
     definitions.insert(definitions.end(),
                        std::make_move_iterator(values.begin()),
                        std::make_move_iterator(values.end()));
   };
-  if (kind.empty() || kind == "ssh") append(ssh_connection_setting_definitions());
-  if (kind.empty() || kind == "telnet") append(telnet_connection_setting_definitions());
-  if (kind.empty() || kind == "serial") append(serial_connection_setting_definitions());
-  if (kind.empty() || kind == "ftp") append(ftp_connection_setting_definitions());
-  if (kind.empty() || kind == "http") append(http_connection_setting_definitions());
-  if (kind.empty() || kind == "webdav") append(webdav_connection_setting_definitions());
-  if (kind.empty() || kind == "smb") append(smb_connection_setting_definitions());
-  if (kind.empty() || kind == "nfs") append(nfs_connection_setting_definitions());
-  if (kind.empty() || kind == "local") append(local_shell_connection_setting_definitions());
+  append(ssh_connection_setting_definitions());
+  append(telnet_connection_setting_definitions());
+  append(serial_connection_setting_definitions());
+  append(ftp_connection_setting_definitions());
+  append(http_connection_setting_definitions());
+  append(webdav_connection_setting_definitions());
+  append(smb_connection_setting_definitions());
+  append(nfs_connection_setting_definitions());
+  append(local_shell_connection_setting_definitions());
   append(general_setting_definitions("elder-terms"));
   definitions.push_back({.key = general_theme_setting_key(), .default_value = std::string(),
                          .retain_invalid = true});
@@ -58,9 +58,8 @@ std::vector<SettingDefinition> launcher_connection_definitions(const std::string
 
 static std::vector<SettingDefinition> global_definitions() {
   auto definitions = application_setting_definitions();
-  for (auto &entry : launcher_connection_definitions({})) {
-    if (setting_is_inheritable(entry.key) &&
-        !(entry.key.section == "general" && entry.key.name == "type"))
+  for (auto &entry : launcher_connection_definitions()) {
+    if (setting_is_inheritable(entry.key))
       definitions.push_back(std::move(entry));
   }
   return definitions;

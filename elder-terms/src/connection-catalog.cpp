@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "connection-catalog.h"
+#include <elder-terms/settings/general-settings.h>
 #include <elder-terms/settings/http-settings.h>
 #include <elder-terms/settings/smb-settings.h>
 #include <elder-terms/settings/nfs-settings.h>
@@ -312,7 +313,7 @@ static ConnectionSaveResult save_connection_profile(
   ConnectionSaveResult result;
   if (kind != "local" && kind != "ssh" && kind != "telnet" &&
       kind != "serial" && kind != "ftp" && kind != "http" &&
-      kind != "webdav" && kind != "smb" && kind != "nfs") {
+      kind != "webdav" && kind != "smb" && kind != "nfs" && kind != "sftp") {
     add_error(&result, "unsupported connection type");
     return result;
   }
@@ -377,12 +378,16 @@ static ConnectionSaveResult save_connection_profile(
     }
     auto type = std::unique_ptr<gchar, decltype(&g_free)>(
         g_key_file_get_string(file.get(), "general", "type", nullptr), g_free);
-    if ((type ? std::string(type.get()) : "local") != kind) {
+    // Only a draft carrying its own matching type may change an existing
+    // transport. A section-only editor cannot overwrite an unrelated profile.
+    if ((type ? std::string(type.get()) : "local") != kind &&
+        setting_string_value_or_default(store, general_type_setting_key(), "") != kind) {
       add_error(&result, "existing profile has a different connection type");
       return result;
     }
   }
 
+  const auto destination_section = kind == "sftp" ? "ssh" : kind;
   bool has_kind_setting = false;
   bool has_destination = kind == "local";
   for (const auto &entry : store.entries) {
@@ -390,7 +395,7 @@ static ConnectionSaveResult save_connection_profile(
     const auto &key = entry.definition.key.name;
     if (section == "general" &&
         (key == "name" || key == "type" || key == "connection_id")) continue;
-    if (section == kind) {
+    if (section == destination_section) {
       has_kind_setting = true;
       const auto destination_key = kind == "serial" ? "device" :
                                    kind == "http" ? "base_url" : "address";
@@ -399,7 +404,7 @@ static ConnectionSaveResult save_connection_profile(
         has_destination = value && !trim_ascii_whitespace(*value).empty();
       }
     }
-    if ((section == kind || !original_path || entry.dirty) &&
+    if ((section == destination_section || section == kind || !original_path || entry.dirty) &&
         (!entry.validation_error.empty() || entry.invalid_raw_value)) {
       add_error(&result, "invalid connection setting: [" + section + "] " + key);
       return result;
@@ -448,8 +453,9 @@ static ConnectionSaveResult save_connection_profile(
     g_key_file_set_string(file.get(), kind.c_str(), placeholder, "");
     (void)g_key_file_remove_key(file.get(), kind.c_str(), placeholder, nullptr);
   }
-  if (!original_path) {
+  if (!original_path || setting_has_explicit_value(store, general_type_setting_key()))
     g_key_file_set_string(file.get(), "general", "type", kind.c_str());
+  if (!original_path) {
     g_key_file_set_string(file.get(), "general", "name", validation.name.c_str());
     auto id = std::unique_ptr<gchar, decltype(&g_free)>(g_uuid_string_random(), g_free);
     g_key_file_set_string(file.get(), "general", "connection_id", id.get());

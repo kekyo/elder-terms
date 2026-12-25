@@ -11,6 +11,7 @@
 #include "../nfs/nfs-options.h"
 #include "../webdav/webdav-client.h"
 
+#include <elder-terms/settings/general-settings.h>
 #include <elder-terms/settings/http-settings.h>
 #include <elder-terms/settings/settings-store-io.h>
 #include <elder-terms/settings/ssh-proxy-settings.h>
@@ -115,28 +116,36 @@ static cardio::promise<std::shared_ptr<RemoteFileClient>> invalid_profile(const 
 }
 
 bool open_wx_file_profile(const std::filesystem::path &path, const std::filesystem::path &defaults,
-                          std::function<void()> closed) {
-  const auto utf8 = path.u8string();
-  const std::string filename(utf8.begin(), utf8.end());
-  std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> file(g_key_file_new(), g_key_file_unref);
-  if (!g_key_file_load_from_file(file.get(), filename.c_str(), G_KEY_FILE_NONE, nullptr)) return false;
-  std::unique_ptr<gchar, decltype(&g_free)> kind(
-      g_key_file_get_string(file.get(), "general", "type", nullptr), g_free);
-  const std::string_view type = kind ? kind.get() : "";
-  if (type != "ftp" && type != "http" && type != "webdav" && type != "smb" && type != "nfs") return false;
-
+                          const SettingsStore *draft, std::function<void()> closed) {
   std::vector<std::string> errors;
-  auto gateway_store = create_inherited_settings_store(ssh_proxy_setting_definitions(), defaults);
-  load_settings_store_from_key_file(&gateway_store, file.get(), &errors);
-  const auto gateway = ssh_proxy_settings(gateway_store);
+  SettingsStore saved;
+  std::string type;
+  if (draft) {
+    type = setting_string_value_or_default(*draft, general_type_setting_key(), "");
+  } else {
+    const auto utf8 = path.u8string();
+    const std::string filename(utf8.begin(), utf8.end());
+    std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> file(g_key_file_new(), g_key_file_unref);
+    if (!g_key_file_load_from_file(file.get(), filename.c_str(), G_KEY_FILE_NONE, nullptr)) return false;
+    std::unique_ptr<gchar, decltype(&g_free)> kind(
+        g_key_file_get_string(file.get(), "general", "type", nullptr), g_free);
+    if (kind) type = kind.get();
+    if (type != "ftp" && type != "http" && type != "webdav" && type != "smb" && type != "nfs") return false;
+    auto definitions = type == "http" ? http_connection_setting_definitions() :
+        type == "nfs" ? nfs_connection_setting_definitions() :
+        type == "smb" ? smb_connection_setting_definitions() :
+        type == "webdav" ? webdav_connection_setting_definitions() : ftp_connection_setting_definitions();
+    const auto proxy = ssh_proxy_setting_definitions();
+    definitions.insert(definitions.end(), proxy.begin(), proxy.end());
+    saved = create_inherited_settings_store(definitions, defaults);
+    load_settings_store_from_key_file(&saved, file.get(), &errors);
+  }
+  if (type != "ftp" && type != "http" && type != "webdav" && type != "smb" && type != "nfs") return false;
+  const auto &store = draft ? *draft : saved;
+  const auto gateway = ssh_proxy_settings(store);
   if (gateway.enabled || !gateway.validation_errors.empty())
     errors.emplace_back("This file service requires a direct connection. SSH proxy is configured.");
 
-  auto store = create_inherited_settings_store(type == "http" ? http_connection_setting_definitions() :
-      type == "nfs" ? nfs_connection_setting_definitions() :
-      type == "smb" ? smb_connection_setting_definitions() :
-      type == "webdav" ? webdav_connection_setting_definitions() : ftp_connection_setting_definitions(), defaults);
-  load_settings_store_from_key_file(&store, file.get(), &errors);
   TransferWindowOptions options;
   std::string service;
   OpenFileService open;

@@ -183,14 +183,20 @@ public:
     std::optional<TerminalConnectionProfile> remote;
     SettingsStore remote_store;
     if (const auto *profile = std::get_if<RemoteConnectionProfile>(&source)) {
-      auto loaded = load_settings(
-          SettingsLoadOptions{
-              .config_path = profile->path,
-              .startup_config_path = std::nullopt,
-              .global_config_path = profile->global_path.empty()
-                  ? default_global_config_path() : profile->global_path,
-          }, 12.0);
-      remote = terminal_connection_profile(loaded.store);
+      if (profile->draft) {
+        remote_store = *profile->draft;
+      } else {
+        auto loaded = load_settings(
+            SettingsLoadOptions{
+                .config_path = profile->path,
+                .startup_config_path = std::nullopt,
+                .global_config_path = profile->global_path.empty()
+                    ? default_global_config_path() : profile->global_path,
+            }, 12.0);
+        if (!loaded.loaded) return false;
+        remote_store = std::move(loaded.store);
+      }
+      remote = terminal_connection_profile(remote_store);
       bool destination_valid = false;
       if (remote) {
         switch (remote->kind) {
@@ -209,12 +215,11 @@ public:
         case TerminalConnectionKind::local_shell: break;
         }
       }
-      if (!loaded.loaded || !destination_valid) {
+      if (!destination_valid) {
         std::fputs("Cannot open remote connection profile\n", stderr);
         return false;
       }
       serial_session = remote->kind == TerminalConnectionKind::serial;
-      remote_store = std::move(loaded.store);
       configure_indicators(remote_store);
     }
     const auto &store = remote ? remote_store : std::get<SettingsStore>(source);

@@ -20,7 +20,7 @@ struct RemoteConnectionProfile;
  * @param root Configuration directory containing global.ini and connections/.
  * An empty path selects the user's configuration directory.
  * @param connect_local Opens a shell and returns whether startup succeeded.
- * @param connect_remote Opens a saved SSH, Telnet, or serial profile.
+ * @param connect_remote Opens a saved profile or an unsaved remote draft.
  * @return A wx-owned frame shown unless a configured desktop action can reveal it.
  */
 wxFrame *create_local_launcher(const std::filesystem::path &root,

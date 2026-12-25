@@ -21,12 +21,14 @@ namespace elder_terms {
 
 /** A remote profile whose transport is resolved by the platform host. */
 struct RemoteConnectionProfile {
-  /** The requested connection INI file. */
+  /** The requested connection INI file, empty for a new draft. */
   std::filesystem::path path;
   /** Optional known_hosts file for an isolated SSH test server. */
   std::string known_hosts_file;
   /** Launcher defaults to re-read on each connection or retry. */
   std::filesystem::path global_path = {};
+  /** A frozen copy of edited settings for a trial connection, including inherited values. */
+  std::shared_ptr<const SettingsStore> draft = {};
 };
 
 /** A local command or a saved connection requiring a transport. */

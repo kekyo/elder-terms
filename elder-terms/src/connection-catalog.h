@@ -77,7 +77,7 @@ ConnectionNameValidationResult validate_connection_name(
  * @param store Local setting draft, including inherited fallback values.
  * @returns Save status, final path and diagnostics.
  * @remarks Other INI groups and unedited keys of an existing local profile
- * remain intact. A non-local profile cannot be overwritten.
+ * remain intact. Changing transport requires a matching general type.
  */
 ConnectionSaveResult save_local_connection_profile(
     const std::filesystem::path &directory,
@@ -85,15 +85,15 @@ ConnectionSaveResult save_local_connection_profile(
     const std::string &name, const SettingsStore &store);
 
 /**
- * Saves one SSH, Telnet, or serial connection while retaining unedited keys.
+ * Saves a remote connection while retaining unedited keys.
  * @param directory Directory containing connection INI files.
  * @param original_path Existing profile path, or nullopt for a new profile.
  * @param name User-visible name used for the INI filename.
- * @param kind One of `ssh`, `telnet`, or `serial`.
+ * @param kind Selected remote transport, including standalone SFTP.
  * @param store Draft settings for the selected connection kind.
  * @returns Save status, final path and diagnostics.
- * @remarks Existing profiles may be edited only under their original name and
- * kind. Unedited keys and unrelated INI groups remain intact.
+ * @remarks Changing transport requires a matching general type in the draft.
+ * Unedited keys and unrelated INI groups remain intact.
  */
 ConnectionSaveResult save_remote_connection_profile(
     const std::filesystem::path &directory,
