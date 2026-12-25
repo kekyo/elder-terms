@@ -62,7 +62,8 @@ xdotool windowactivate --sync "$alpha" type continued
 xdotool key Return ctrl+Tab
 [[ $(window alpha) == "$alpha" ]]
 if [[ ${3:-} == --tab ]]; then
-  xdotool mousemove --window "$alpha" 42 68 mousedown 1
+  # Cross the drag threshold while still over the source row.
+  xdotool mousemove --sync --window "$alpha" 42 68 mousedown 1 mousemove_relative --sync 12 0
   for step in {1..22}; do
     xdotool mousemove "$((82+48*step))" "$((168+4*step))"
     sleep .025
