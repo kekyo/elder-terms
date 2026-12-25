@@ -117,8 +117,11 @@ public:
         std::abs(kind_label->GetScreenPosition().y - kind->GetScreenPosition().y) < 12 &&
         name->GetScreenPosition().x == kind->GetScreenPosition().x;
     const bool connection_pages = has_page(notebook, "Local") &&
-        has_page(notebook, "SSH") && has_page(notebook, "FTP/FTPS") &&
-        has_page(notebook, "SFTP") && has_page(notebook, "SSH proxy");
+        !has_page(notebook, "SSH") && !has_page(notebook, "Telnet") &&
+        !has_page(notebook, "Serial") && !has_page(notebook, "FTP/FTPS") &&
+        !has_page(notebook, "SFTP") && !has_page(notebook, "HTTP/HTTPS") &&
+        !has_page(notebook, "WebDAV") && !has_page(notebook, "NFS") &&
+        !has_page(notebook, "SMB 2/3") && !has_page(notebook, "SSH proxy");
     const bool common_pages = has_page(notebook, "Terminal") &&
         has_page(notebook, "Appearance") && has_page(notebook, "Transfer") &&
         has_page(notebook, "Logging") && has_page(notebook, "Macros") &&
