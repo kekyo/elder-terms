@@ -142,13 +142,23 @@ public:
     const bool inherited = width && width->GetValue() == "132";
     auto *launch = launcher->FindWindow(wxID_OPEN);
     auto *save_connection = launcher->FindWindow(wxID_SAVE);
+    const auto terminal_page = notebook->FindPage(width->GetParent());
+    if (save_connection->IsEnabled() || !launch->IsEnabled()) {
+      std::fputs("An unchanged profile should only offer launch\n", stderr);
+      std::exit(1);
+    }
     width->SetValue("no number");
+    if (terminal_page == wxNOT_FOUND || notebook->GetPageImage(terminal_page) == wxNOT_FOUND) {
+      std::fputs("An invalid width should identify the Terminal tab\n", stderr);
+      std::exit(1);
+    }
     if (launch->IsEnabled() || save_connection->IsEnabled()) {
       std::fputs("An invalid terminal width must prevent launch and save while editing\n", stderr);
       std::exit(1);
     }
     width->SetValue("120");
-    if (!launch->IsEnabled() || !save_connection->IsEnabled()) {
+    if (!launch->IsEnabled() || !save_connection->IsEnabled() ||
+        notebook->GetPageImage(terminal_page) != wxNOT_FOUND) {
       std::fputs("Correcting the width must restore both actions\n", stderr);
       std::exit(1);
     }

@@ -27,6 +27,7 @@
 #include <glib.h>
 #include <wx/button.h>
 #include <wx/accel.h>
+#include <wx/artprov.h>
 #include <wx/choice.h>
 #include <wx/frame.h>
 #include <wx/listbox.h>
@@ -379,8 +380,8 @@ class LocalLauncher final : public wxFrame {
     wxString reason;
     const auto valid = update_candidate(&draft, reason);
     open->Enable(valid);
-    save->Enable(valid && (!apply_runtime || runtime_save));
-    SetStatusText(valid ? wx_ui_text("Unsaved changes") : reason);
+    save->Enable(valid && (apply_runtime ? runtime_save : dirty || !current));
+    SetStatusText(!valid ? reason : dirty ? wx_ui_text("Unsaved changes") : wxString());
   }
 
   void changed() {
@@ -638,7 +639,6 @@ class LocalLauncher final : public wxFrame {
     // Refresh even inactive controls. Only transport changes within this
     // same draft may retain pending edits.
     for (auto *field : fields) show_field(*field);
-    update_protocol_controls(store);
     show_themes();
     macro_editor->load(store);
     link_editor->load(store);
@@ -646,13 +646,16 @@ class LocalLauncher final : public wxFrame {
     const bool repairable = std::any_of(store.entries.begin(), store.entries.end(),
         [](const SettingEntry &entry) { return !entry.validation_error.empty(); });
     pages->Enable(valid || repairable);
-    save->Enable(valid || repairable);
-    open->Enable(valid);
-    if (valid) {
+    auto draft = store;
+    wxString validation;
+    const bool accepted = update_candidate(&draft, validation) && valid;
+    save->Enable(accepted && !current);
+    open->Enable(accepted);
+    if (accepted) {
       title();
       SetStatusText(wx_ui_text("F5 opens the connection without saving. Inherit restores the default value."));
     } else {
-      error(wxString::FromUTF8(reason));
+      error(reason.empty() ? validation : wxString::FromUTF8(reason));
     }
   }
 
@@ -716,7 +719,16 @@ class LocalLauncher final : public wxFrame {
       // do not validate or persist it as part of a different connection.
       if (pages->FindPage(field->text->GetParent()) == wxNOT_FOUND ||
           (selected_kind == "sftp" && field == &ssh_fields.back())) continue;
-      if (!field->edited) continue;
+      if (!field->edited) {
+        const auto stored = std::find_if(candidate->entries.begin(), candidate->entries.end(),
+            [&](const auto &entry) {
+              return entry.definition.key.section == field->key.section &&
+                  entry.definition.key.name == field->key.name;
+            });
+        if (stored != candidate->entries.end() && !stored->validation_error.empty())
+          issues.push_back({{field->key}, stored->validation_error});
+        continue;
+      }
       const auto text = field->text->GetValue().utf8_string();
       if (!wx_setting_input_complete(*field->text) || !set_wx_setting_text(candidate, field->key, text)) {
         std::string detail;
@@ -726,6 +738,11 @@ class LocalLauncher final : public wxFrame {
     }
     update_protocol_controls(*candidate);
     if (issues.empty()) issues = wx_setting_issues(*candidate, selected_kind);
+    std::vector<bool> marked(pages->GetPageCount());
+    const auto mark = [&](wxWindow *page) {
+      const int index = pages->FindPage(page);
+      if (index != wxNOT_FOUND) marked.at(index) = true;
+    };
     for (auto *field : fields) {
       const auto problem = std::find_if(issues.begin(), issues.end(), [&](const auto &issue) {
         return std::any_of(issue.fields.begin(), issue.fields.end(), [&](const auto &key) {
@@ -733,12 +750,25 @@ class LocalLauncher final : public wxFrame {
         });
       });
       const bool invalid = problem != issues.end();
+      if (invalid) mark(field->text->GetParent());
+      field->text->SetForegroundColour(invalid ? wxColour(84, 12, 12) : wxNullColour);
       field->text->SetBackgroundColour(invalid ? wxColour(255, 213, 213) : wxNullColour);
       if (invalid && reason.empty())
         reason = wx_setting_label(field->key) + " — " + wx_ui_text(problem->message.c_str());
     }
-    if (!issues.empty()) return false;
-    return macro_editor->apply(candidate, &reason) && link_editor->apply(candidate, &reason);
+    wxString rule_error;
+    bool valid = issues.empty();
+    for (auto *editor : {macro_editor, link_editor}) {
+      if (pages->FindPage(editor->GetParent()) == wxNOT_FOUND || editor->apply(candidate, &rule_error)) continue;
+      mark(editor->GetParent());
+      if (reason.empty()) reason = rule_error;
+      valid = false;
+    }
+    for (std::size_t index = 0; index < marked.size(); ++index) {
+      const auto icon = marked[index] ? 0 : wxNOT_FOUND;
+      if (pages->GetPageImage(index) != icon) pages->SetPageImage(index, icon);
+    }
+    return valid;
   }
 
   bool apply(bool persist) {
@@ -935,6 +965,9 @@ public:
 #endif
     list->SetName("connection-list");
     pages = new wxNotebook(split, wxID_ANY);
+    wxVector<wxBitmapBundle> tab_icons;
+    tab_icons.push_back(wxArtProvider::GetBitmapBundle(wxART_ERROR, wxART_MENU));
+    pages->SetImages(tab_icons);
 #ifdef __WXGTK__
     // Keep long connection tab lists inside the available notebook width.
     gtk_notebook_set_scrollable(GTK_NOTEBOOK(pages->GetHandle()), TRUE);
@@ -1293,6 +1326,7 @@ public:
               for (auto *field : fields)
                 if (!field->edited) show_field(*field);
               show_themes();
+              update_actions();
               title();
               if (load_application_ui_language_preference(directory.parent_path() / "global.ini") != before)
                 restart_for_language();

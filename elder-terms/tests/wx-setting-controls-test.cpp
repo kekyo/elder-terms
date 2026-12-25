@@ -127,7 +127,12 @@ public:
     }
     auto *zoom_out = dynamic_cast<wxTextCtrl *>(find("terminal-zoom_out_key"));
     if (!zoom_out) std::exit(1);
+    const auto before = find("terminal-send_break_key")->GetBackgroundColour();
     zoom_out->SetValue("ctrl+equal");
+    check(find("terminal-send_break_key")->GetBackgroundColour() == before &&
+          find("terminal-zoom_in_key")->GetBackgroundColour() != before &&
+          zoom_out->GetBackgroundColour() != before,
+          "Only the two conflicting shortcuts should be marked");
     check(!launcher->FindWindow(wxID_OPEN)->IsEnabled() &&
           !launcher->FindWindow(wxID_SAVE)->IsEnabled(), "Duplicate shortcuts were accepted");
     action(wxID_OPEN);

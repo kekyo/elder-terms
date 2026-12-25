@@ -5,6 +5,7 @@
 
 #include "wx-setting-controls.h"
 #include "../../shared/src/settings-widget/settings-presentation.h"
+#include "../../shared/src/settings/terminal-shortcuts.h"
 #include <elder-terms/settings/terminal-settings.h>
 #include <elder-terms/settings.h>
 #include <algorithm>
@@ -146,14 +147,20 @@ std::vector<SettingValidationIssue> wx_setting_issues(const SettingsStore &store
   if (kind.empty() || kind == "nfs") include(nfs_connection_settings(store));
   if (kind.empty()) include(ssh_proxy_settings(store));
   else if (kind != "local" && kind != "serial") include(ssh_proxy_connection_settings(store));
-  if (terminal_key_bindings_conflict(store)) {
+  if (kind.empty() || kind == "local" || kind == "serial" || kind == "telnet" || kind == "ssh") {
+    const auto bindings = terminal_key_bindings(store);
     SettingValidationIssue conflict{{}, "Invalid or conflicting terminal key bindings"};
-    for (const auto &entry : store.entries) {
-      const auto &key = entry.definition.key;
-      if (key.section == "terminal" && key.name.ends_with("_key"))
-        conflict.fields.push_back(key);
+    for (const auto &action : terminal_shortcuts) {
+      const auto &key = bindings.*action.binding;
+      if (!key) continue;
+      const auto duplicate = std::any_of(terminal_shortcuts.begin(), terminal_shortcuts.end(),
+          [&](const auto &other) {
+            const auto &assigned = bindings.*other.binding;
+            return &action != &other && assigned && key_bindings_equal(*key, *assigned);
+          });
+      if (duplicate) conflict.fields.push_back(action.key());
     }
-    issues.push_back(std::move(conflict));
+    if (!conflict.fields.empty()) issues.push_back(std::move(conflict));
   }
   return issues;
 }

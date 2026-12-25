@@ -38,7 +38,7 @@ public:
       std::fputs("Launcher connection controls are missing\n", stderr);
       std::exit(1);
     }
-    choice->SetSelection(1);
+    if (!choice->SetStringSelection("SSH")) std::exit(1);
     wxCommandEvent changed(wxEVT_CHOICE, choice->GetId());
     changed.SetEventObject(choice);
     choice->GetEventHandler()->ProcessEvent(changed);
