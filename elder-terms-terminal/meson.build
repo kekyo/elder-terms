@@ -954,6 +954,12 @@ if wxgtk_dep.found()
       test('wx-terminal-remote-close', find_program('xvfb-run'),
         args: ['-a', 'bash', files('tests/wx-terminal-remote-close.sh'), wx_terminal], timeout: 35)
     endif
+    test('wx-terminal-color-bell', find_program('xvfb-run'),
+      args: ['-a', 'bash', files('tests/wx-terminal-color-bell.sh'), wx_terminal], timeout: 40)
+    if find_program('kwin_x11', required: false).found() and find_program('dbus-run-session', required: false).found()
+      test('wx-terminal-blur', find_program('bash'),
+        args: [files('tests/wx-terminal-blur.sh'), wx_terminal], timeout: 60)
+    endif
     test('wx-terminal-appearance', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-terminal-appearance.sh'), wx_terminal], timeout: 40)
     test('wx-terminal-exterior', find_program('xvfb-run'),

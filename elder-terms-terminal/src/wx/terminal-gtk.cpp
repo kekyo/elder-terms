@@ -23,12 +23,40 @@
 #include <cstdlib>
 #include <elder-terms/settings/terminal-settings.h>
 #include <elder-terms/terminal-color-filter.h>
+#include <boxrig/gtk3/background_effect.h>
 #include <utility>
 #include <wx/frame.h>
 #include <wx/nativewin.h>
 #include <wx/sizer.h>
 
 namespace elder_terms {
+
+struct WxWindowBlur {
+  void *active = nullptr;
+  boxrig_gtk3_background_effect *adapter = nullptr;
+};
+
+static constexpr char wx_window_blur_key[] = "elder-terms-wx-window-blur";
+
+static WxWindowBlur *window_blur(GtkWindow *window) {
+  auto *state = static_cast<WxWindowBlur *>(g_object_get_data(G_OBJECT(window), wx_window_blur_key));
+  if (state) return state;
+  state = new WxWindowBlur{};
+  if (boxrig_gtk3_background_effect_create(window, nullptr, nullptr, &state->adapter) != BOXRIG_UI_OK) {
+    delete state;
+    return nullptr;
+  }
+  g_object_set_data_full(G_OBJECT(window), wx_window_blur_key, state, +[](gpointer data) {
+    auto *owned = static_cast<WxWindowBlur *>(data);
+    boxrig_gtk3_background_effect_destroy(owned->adapter);
+    delete owned;
+  });
+  // The adapter retains the toplevel, so release it while GTK destroys the window.
+  g_signal_connect(window, "destroy", G_CALLBACK(+[](GtkWidget *widget, gpointer) {
+    g_object_set_data(G_OBJECT(widget), wx_window_blur_key, nullptr);
+  }), nullptr);
+  return state;
+}
 
 class GtkTerminalHost final : public TerminalHost {
   std::shared_ptr<TerminalDispatcher> loop = terminal_dispatcher();
@@ -46,6 +74,7 @@ class GtkTerminalHost final : public TerminalHost {
   TerminalBackgroundImagePtr background_image;
   GCancellable *image_cancel = nullptr;
   std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+  GtkWindow *blur_window = nullptr;
   WxTransferWindow *files = nullptr;
   wxWindow *panel = nullptr;
   int command_on_release = 0;
@@ -113,6 +142,48 @@ class GtkTerminalHost final : public TerminalHost {
 
   GtkWindow *window() const {
     return GTK_WINDOW(gtk_widget_get_toplevel(box));
+  }
+
+  void clear_blur() {
+    if (!blur_window) return;
+    auto *state = static_cast<WxWindowBlur *>(g_object_get_data(G_OBJECT(blur_window), wx_window_blur_key));
+    if (state && state->active == this) {
+      boxrig_gtk3_background_effect_set(state->adapter, BOXRIG_UI_BACKGROUND_EFFECT_NONE, nullptr, 0);
+      state->active = nullptr;
+    }
+    g_object_remove_weak_pointer(G_OBJECT(blur_window), reinterpret_cast<gpointer *>(&blur_window));
+    blur_window = nullptr;
+  }
+
+  void sync_blur() {
+    if (background_settings.mode != TerminalBackgroundMode::blur || !box ||
+        !gtk_widget_get_mapped(box)) {
+      clear_blur();
+      return;
+    }
+    auto *top = gtk_widget_get_toplevel(box);
+    if (!GTK_IS_WINDOW(top)) { clear_blur(); return; }
+    if (blur_window != GTK_WINDOW(top)) {
+      clear_blur();
+      blur_window = GTK_WINDOW(top);
+      g_object_add_weak_pointer(G_OBJECT(blur_window), reinterpret_cast<gpointer *>(&blur_window));
+    }
+    auto *state = window_blur(blur_window);
+    if (!state) { g_warning("Cannot create terminal blur adapter"); return; }
+    auto *widget = runtime ? GTK_WIDGET(terminal_runtime_widget(runtime)) : nullptr;
+    boxrig_ui_background_effect_rectangle area{};
+    if (widget && gtk_widget_get_mapped(widget) &&
+        gtk_widget_translate_coordinates(widget, top, 0, 0, &area.x, &area.y)) {
+      area.width = gtk_widget_get_allocated_width(widget);
+      area.height = gtk_widget_get_allocated_height(widget);
+    }
+    const bool has_area = area.width > 0 && area.height > 0;
+    if (boxrig_gtk3_background_effect_set(state->adapter, BOXRIG_UI_BACKGROUND_EFFECT_PREFER,
+            has_area ? &area : nullptr, has_area ? 1 : 0) != BOXRIG_UI_OK) {
+      g_warning("Cannot set terminal blur region");
+      return;
+    }
+    state->active = this;
   }
 
   void finish_shell_startup() {
@@ -274,6 +345,8 @@ class GtkTerminalHost final : public TerminalHost {
 
 public:
   ~GtkTerminalHost() override {
+    clear_blur();
+    if (box) g_signal_handlers_disconnect_by_data(box, this);
     *alive = false;
     if (image_cancel) {
       g_cancellable_cancel(image_cancel);
@@ -340,6 +413,15 @@ public:
     preserve_window = terminal_font_zoom_mode(store) == TerminalFontZoomMode::preserve_window;
     closed = std::move(on_close);
     box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    g_signal_connect_after(box, "map", G_CALLBACK(+[](GtkWidget *, gpointer data) {
+      static_cast<GtkTerminalHost *>(data)->sync_blur();
+    }), this);
+    g_signal_connect(box, "unmap", G_CALLBACK(+[](GtkWidget *, gpointer data) {
+      static_cast<GtkTerminalHost *>(data)->clear_blur();
+    }), this);
+    g_signal_connect_after(box, "size-allocate", G_CALLBACK(+[](GtkWidget *, GtkAllocation *, gpointer data) {
+      static_cast<GtkTerminalHost *>(data)->sync_blur();
+    }), this);
     auto *native = new wxNativeWindow(&parent, wxID_ANY, box);
     if (!native->GetHandle()) return false;
     auto *sizer = new wxBoxSizer(wxVERTICAL);
@@ -375,6 +457,7 @@ public:
         .attached = [this](BoxrigGtk3TerminalWidget *widget) {
           auto *view = boxrig_gtk3_terminal_widget_view(widget);
           if (!configure_appearance(widget)) g_warning("Cannot set terminal appearance");
+          sync_blur();
           if (apply_terminal_selection_style(view) != BOXRIG_UI_OK ||
               boxrig_ui_view_set_rectangular_copy_policy(view, trim_block_copy
                   ? BOXRIG_UI_RECTANGULAR_COPY_TRIM_TRAILING_SPACES
@@ -592,6 +675,7 @@ public:
 
   bool moved() override {
     terminal_runtime_set_window(runtime, window(), content(), true);
+    sync_blur();
     terminal_runtime_prepare_resize(runtime);
     terminal_runtime_refresh(runtime);
     return true;
