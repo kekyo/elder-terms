@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "wx-launcher-global.h"
+#include "wx-local-launcher.h"
 #include "connection-catalog.h"
 #include "wx-setting-controls.h"
 #include "../../shared/src/settings/settings-path.h"
@@ -41,6 +42,8 @@ struct ThemeEditorState {
   std::string current_draft_theme_id;
   wxListBox *list = nullptr;
   wxTextCtrl *name = nullptr;
+  wxStaticText *preview_header = nullptr;
+  wxStaticText *preview_body = nullptr;
   wxStaticText *references = nullptr;
   wxStaticText *status = nullptr;
   wxButton *duplicate = nullptr;
@@ -51,6 +54,8 @@ struct ThemeEditorState {
   std::vector<GlobalField> fields;
   int selected = wxNOT_FOUND;
   bool synchronizing = false;
+  bool edited = false;
+  std::function<void()> changed;
 };
 
 std::vector<SettingDefinition> launcher_connection_definitions() {
@@ -114,6 +119,21 @@ static bool apply_theme_fields(ThemeEditorState *state) {
   return true;
 }
 
+static void preview_theme_colors(ThemeEditorState &state) {
+  for (const auto &field : state.fields) {
+    if (field.key.section != "general") continue;
+    const auto header = field.key.name == "exterior_background";
+    if (!header && field.key.name != "background") continue;
+    const auto fallback = header ? RgbColor{64, 64, 64} : RgbColor{0, 0, 0};
+    const auto rgb = parse_rgb_color(field.text->GetValue().utf8_string()).value_or(fallback);
+    auto *swatch = header ? state.preview_header : state.preview_body;
+    swatch->SetBackgroundColour(wxColour(rgb.red, rgb.green, rgb.blue));
+    swatch->SetForegroundColour(299 * rgb.red + 587 * rgb.green + 114 * rgb.blue > 150000
+        ? *wxBLACK : *wxWHITE);
+    swatch->Refresh();
+  }
+}
+
 static void show_theme(ThemeEditorState *state, int index) {
   state->synchronizing = true;
   state->selected = index;
@@ -142,6 +162,10 @@ static void show_theme(ThemeEditorState *state, int index) {
     label += "\n" + wxString::FromUTF8(name);
   state->references->SetLabel(label);
   state->remove->Enable(selected && references.empty());
+  preview_theme_colors(*state);
+  state->preview_header->Show(selected);
+  state->preview_body->Show(selected);
+  state->name->GetParent()->Layout();
   state->synchronizing = false;
 }
 
@@ -185,6 +209,7 @@ static void add_theme(ThemeEditorState *state, bool duplicate) {
   const auto index = state->list->Append(
       wxString::FromUTF8(state->catalog.themes.back().name));
   show_theme(state, index);
+  state->changed();
   if (state->name->IsShownOnScreen()) {
     state->name->SetFocus();
     state->name->SelectAll();
@@ -226,6 +251,15 @@ static wxWindow *create_themes_page(wxNotebook *pages,
   state->name = new wxTextCtrl(page, wxID_ANY);
   state->name->SetName("themes-name");
   right->Add(state->name, 0, wxEXPAND | wxBOTTOM, gap);
+  const auto swatch = [&](const char *id, const wxString &label, int height) {
+    auto *sample = new wxStaticText(page, wxID_ANY, label, wxDefaultPosition,
+        wxSize(-1, page->FromDIP(height)), wxALIGN_CENTER | wxST_NO_AUTORESIZE);
+    sample->SetName(wxString::FromUTF8(id));
+    right->Add(sample, 0, wxEXPAND);
+    return sample;
+  };
+  state->preview_header = swatch("theme-preview-header", wx_ui_text("Theme preview"), 28);
+  state->preview_body = swatch("theme-preview-body", "AaBb 0123456789", 48);
   state->references = new wxStaticText(page, wxID_ANY, "");
   state->references->Wrap(page->FromDIP(480));
   right->Add(state->references, 0, wxEXPAND | wxBOTTOM, gap);
@@ -279,7 +313,11 @@ static wxWindow *create_themes_page(wxNotebook *pages,
     state->fields.push_back({key, text, false});
     const auto index = state->fields.size() - 1;
     text->Bind(wxEVT_TEXT, [state, index](wxCommandEvent &event) {
-      if (!state->synchronizing) state->fields[index].edited = true;
+      if (!state->synchronizing) {
+        state->fields[index].edited = true;
+        preview_theme_colors(*state);
+        state->changed();
+      }
       event.Skip();
     });
     clear->Bind(wxEVT_BUTTON, [state, index](wxCommandEvent &) {
@@ -291,6 +329,8 @@ static wxWindow *create_themes_page(wxNotebook *pages,
           setting_value_or_default(store, field.key, std::string()))));
       field.edited = false;
       sync_wx_setting_controls(*field.text);
+      preview_theme_colors(*state);
+      state->changed();
     });
   }
   state->category->SetSelection(0);
@@ -309,6 +349,7 @@ static wxWindow *create_themes_page(wxNotebook *pages,
     if (state->synchronizing || state->selected == wxNOT_FOUND) return;
     auto &theme = state->catalog.themes.at(state->selected);
     theme.name = state->name->GetValue().utf8_string();
+    state->changed();
     state->list->SetString(state->selected, state->name->GetValue());
     const auto errors = validate_settings_themes(state->catalog);
     state->status->SetLabel(errors.empty() ? wxString() :
@@ -325,6 +366,7 @@ static wxWindow *create_themes_page(wxNotebook *pages,
     state->catalog.themes.erase(state->catalog.themes.begin() + state->selected);
     state->list->Delete(state->selected);
     show_theme(state.get(), state->catalog.themes.empty() ? wxNOT_FOUND : 0);
+    state->changed();
   });
   for (const auto &theme : state->catalog.themes)
     state->list->Append(wxString::FromUTF8(theme.name));
@@ -383,6 +425,13 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
     defaults->SetSelection(event.GetSelection());
   });
   pages->AddPage(create_themes_page(pages, themes, gap), wx_ui_text("Themes"));
+  auto *about = new wxPanel(pages);
+  auto *about_layout = new wxBoxSizer(wxVERTICAL);
+  auto *information = new wxStaticText(about, wxID_ANY, wx_launcher_information(parent));
+  information->SetName("application-information");
+  about_layout->Add(information, 0, wxALL, 2 * gap);
+  about->SetSizer(about_layout);
+  pages->AddPage(about, wx_ui_text("About"));
   pages->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED,
       [pages, defaults_scroll, themes](wxBookCtrlEvent &event) {
         defaults_scroll->Hide();
@@ -403,7 +452,8 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
   auto *status = new wxStaticText(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
                                   wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
   auto *save = new wxButton(this, wxID_SAVE);
-  const auto validate = [session, fields, status, save](SettingsStore &candidate) {
+  auto *cancel = new wxButton(this, wxID_CANCEL);
+  const auto validate = [this, session, fields, status, pages, save, cancel, theme = themes.get()](SettingsStore &candidate) {
     if (!session->loaded) { save->Disable(); return false; }
     wxString message;
     std::vector<SettingValidationIssue> issues;
@@ -424,14 +474,31 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
       if (invalid && message.empty())
         message = wx_setting_label(field.key) + " — " + wx_ui_text(problem->message.c_str());
     }
+    const auto theme_errors = validate_settings_themes(theme->catalog);
+    if (!theme_errors.empty() && message.empty()) message = wx_ui_text(theme_errors.front().c_str());
+    const bool valid = issues.empty() && theme_errors.empty();
+    const bool dirty = theme->edited || settings_store_is_dirty(candidate) ||
+        std::any_of(fields->begin(), fields->end(), [](const auto &field) { return field.edited; });
+    const bool close_only = pages->GetSelection() == 3 && !dirty;
+    save->Show(!close_only);
+    cancel->SetLabelText(wx_ui_text(close_only ? "Close" : "Cancel"));
     status->SetLabelText(message);
-    save->Enable(issues.empty());
-    return issues.empty();
+    save->Enable(valid && dirty);
+    Layout();
+    return valid;
   };
   const auto refresh = [draft, validate] {
     auto candidate = *draft;
     validate(candidate);
   };
+  themes->changed = [theme = themes.get(), refresh] {
+    theme->edited = true;
+    refresh();
+  };
+  pages->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, [refresh](wxBookCtrlEvent &event) {
+    refresh();
+    event.Skip();
+  });
   fields->reserve(draft->entries.size());
   for (const auto *item : wx_editor_entries(*draft)) {
     const auto &entry = *item;
@@ -513,7 +580,6 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
   }
   main->Add(status, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
   auto *buttons = new wxStdDialogButtonSizer();
-  auto *cancel = new wxButton(this, wxID_CANCEL);
   buttons->AddButton(save);
   buttons->AddButton(cancel);
   buttons->Realize();

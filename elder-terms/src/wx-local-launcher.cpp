@@ -221,6 +221,7 @@ class LocalLauncher final : public wxFrame {
   std::deque<Field> shared_fields;
   WxLauncherRules *macro_editor = nullptr;
   WxLauncherRules *link_editor = nullptr;
+  bool control_available = false;
   bool dirty = false;
   std::string selected_kind = "local";
   std::unique_ptr<WxLauncherDesktop> desktop;
@@ -897,6 +898,14 @@ class LocalLauncher final : public wxFrame {
   }
 
 public:
+  void control_started() { control_available = true; }
+
+  wxString integration_status() const {
+    const auto status = desktop ? wxString::FromUTF8(desktop->hotkey_status_text()) :
+        wx_ui_text("Hotkey detection: Unavailable");
+    return status + "\n" + wx_ui_text(control_available ? "etctl: Available" : "etctl: Unavailable");
+  }
+
   bool open_saved(const std::string &key, bool by_id) {
     for (const auto &profile : list_connection_profiles(directory)) {
       if (!by_id && profile.name == key) return open_saved_profile(profile.path);
@@ -1292,11 +1301,7 @@ public:
           break;
         }
         case wxID_ABOUT:
-          wxMessageBox(_("A terminal application inspired by personal computing in the 1990s.") +
-                       "\n" + wxString::Format(_("Version %s"), application_version()) +
-                       "\n" + wxString::FromUTF8(desktop ? desktop->hotkey_status_text() :
-                           "Global shortcuts: unavailable"),
-                       wx_ui_text("About elder-terms"), wxOK | wxICON_INFORMATION, this);
+          wxMessageBox(wx_launcher_information(this), wx_ui_text("About elder-terms"), wxOK | wxICON_INFORMATION, this);
           break;
         case wxID_EXIT:
           if (confirm_discard()) Close(true);
@@ -1369,6 +1374,20 @@ wxFrame *create_profile_launcher(const std::filesystem::path &root, WxLocalProfi
   auto *launcher = new LocalLauncher(root, std::move(connect_local), std::move(connect_remote), nullptr);
   launcher->show_on_startup();
   return launcher;
+}
+
+void wx_launcher_control_started(wxFrame &launcher) {
+  if (auto *window = dynamic_cast<LocalLauncher *>(&launcher)) window->control_started();
+}
+
+wxString wx_launcher_information(wxWindow *parent) {
+  auto *window = dynamic_cast<LocalLauncher *>(parent);
+  wxString text = wx_ui_text("A terminal application inspired by personal computing in the 1990s.");
+#ifdef __WXGTK__
+  text += "\n" + wxString::Format(wx_ui_text("Version %s"), application_version());
+#endif
+  return text + "\n" + (window ? window->integration_status() :
+      wxString("Global shortcuts: unavailable\n") + wx_ui_text("etctl: Unavailable"));
 }
 
 bool open_wx_launcher_saved_connection(wxFrame &launcher, const std::string &key, bool by_id) {

@@ -10,6 +10,8 @@
 #include <string>
 
 class wxFrame;
+class wxWindow;
+class wxString;
 
 namespace elder_terms {
 
@@ -43,6 +45,19 @@ wxFrame *create_profile_launcher(const std::filesystem::path &root, WxLocalProfi
  * @return True when the saved profile was found and its window opened.
  */
 bool open_wx_launcher_saved_connection(wxFrame &launcher, const std::string &key, bool by_id);
+
+/**
+ * Records the successful start of the local control socket.
+ * @param launcher Resident launcher owning the control server.
+ */
+void wx_launcher_control_started(wxFrame &launcher);
+
+/**
+ * Formats the version and availability of desktop integration.
+ * @param parent Launcher window, or null for a standalone preferences dialog.
+ * @returns Localized information for the About page and menu.
+ */
+wxString wx_launcher_information(wxWindow *parent);
 
 /** Binds the connection editor to one running session. */
 struct WxRuntimeEditor {

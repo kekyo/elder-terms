@@ -5,10 +5,13 @@
 
 #include "wx-launcher-desktop.h"
 #include "connection-catalog.h"
+#include <wx/defs.h>
+#ifdef __WXGTK__
 #include "connection-repository.h"
 #include "hotkey-backend.h"
 #include "tray-backend.h"
 #include "hotkey-setup.h"
+#endif
 #include "control-server.h"
 #include "../../shared/src/settings/settings-path.h"
 #include "../../elder-terms-terminal/src/wx/terminal-dispatcher.h"

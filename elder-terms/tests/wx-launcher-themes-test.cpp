@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "../src/wx-launcher-global.h"
+#include <elder-terms/application-version.h>
 
 #include <chrono>
 #include <cstdio>
@@ -56,6 +57,17 @@ public:
       profile << "[general]\ntype=local\ntheme=red\n";
     }
     elder_terms::WxLauncherGlobalDialog dialog(nullptr, root / "global.ini");
+    auto *pages = find_notebook(&dialog);
+    if (!pages || pages->GetPageCount() != 4 || pages->GetPageText(3) != "About")
+      fail("Application settings do not expose the About page\n");
+    pages->SetSelection(3);
+    auto *info = find_named(&dialog, "application-information");
+    if (!info || !info->GetLabel().Contains(wxString::FromUTF8(elder_terms::application_version())) ||
+        !info->GetLabel().Contains("etctl: Unavailable") || !info->GetLabel().Contains("Global shortcuts"))
+      fail("Missing version or desktop integration status\n");
+    if (dialog.FindWindow(wxID_SAVE)->IsShown() || dialog.FindWindow(wxID_CANCEL)->GetLabel() != "Close")
+      fail("Unedited About page should contain only the Close button\n");
+    pages->SetSelection(2);
     auto *list = dynamic_cast<wxListBox *>(find_named(&dialog, "themes-list"));
     auto *name = dynamic_cast<wxTextCtrl *>(find_named(&dialog, "themes-name"));
     auto *add = find_named(&dialog, "themes-new");
@@ -67,6 +79,19 @@ public:
         list->GetCount() != 1 || list->GetString(0) != "Red" ||
         width->GetValue() != "91")
       fail("Theme editor controls or saved values are missing\n");
+    auto *exterior = dynamic_cast<wxTextCtrl *>(find_named(&dialog, "theme-general-exterior_background"));
+    auto *background = dynamic_cast<wxTextCtrl *>(find_named(&dialog, "theme-general-background"));
+    auto *header = find_named(&dialog, "theme-preview-header");
+    auto *body = find_named(&dialog, "theme-preview-body");
+    if (!header || !body || !background || !exterior) fail("No theme color preview\n");
+    exterior->SetValue("#645321");
+    background->SetValue("#010203");
+    if (header->GetBackgroundColour() != wxColour(100, 83, 33) ||
+        body->GetBackgroundColour() != wxColour(1, 2, 3)) fail("Preview does not follow theme edits\n");
+    pages->SetSelection(3);
+    if (!dialog.FindWindow(wxID_SAVE)->IsShown() || !dialog.FindWindow(wxID_SAVE)->IsEnabled())
+      fail("Pending theme changes cannot be saved from About\n");
+    pages->SetSelection(2);
     // A referenced theme is protected, while the new theme can be edited.
     if (remove->IsEnabled()) {
       fail("A referenced theme must not be deletable\n");
@@ -93,7 +118,6 @@ public:
     click(remove);
     if (list->GetCount() != 2)
       fail("Unused theme could not be deleted\n");
-    auto *pages = find_notebook(&dialog);
     if (!pages || pages->GetPageText(0) != "Application" ||
         pages->GetPageText(1) != "Connection defaults" ||
         pages->GetPageText(2) != "Themes")

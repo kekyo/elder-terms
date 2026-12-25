@@ -137,7 +137,9 @@ std::unique_ptr<WxLauncherControl> create_wx_launcher_control(
     wxFrame &launcher, const std::filesystem::path &root) {
   (void)root;
   if (!std::getenv("XDG_RUNTIME_DIR")) return {};
-  return std::make_unique<ResidentLauncherControl>(launcher);
+  auto resident = std::make_unique<ResidentLauncherControl>(launcher);
+  wx_launcher_control_started(launcher);
+  return resident;
 }
 
 }
