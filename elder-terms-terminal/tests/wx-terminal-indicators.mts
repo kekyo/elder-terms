@@ -58,4 +58,4 @@ for (let frame = 0; frame + size <= frames.length; frame += size) {
 }
 assert.ok(counts.includes(1), 'CONN must remain lit at rest');
 assert.ok(counts.includes(3), 'SD and RD must light on the round-trip');
-assert.equal(counts.at(-1), 1, 'traffic lights must extinguish');
+assert.equal(counts[counts.length - 1], 1, 'traffic lights must extinguish');
