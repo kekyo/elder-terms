@@ -15,7 +15,7 @@ WxTransferPrimaryMenu append_wx_transfer_primary_menu(
     return item->GetId();
   };
   WxTransferPrimaryMenu actions;
-  actions.transfer = add(!remote ? _("&Send") : http ? _("Receive as &directory") : _("&Receive"),
+  actions.transfer = add(!remote ? _("&Send") : http ? _("Receive as &directory") : _("Re&ceive"),
       selected);
   if (remote && http) {
     actions.receive_file = add(_("Receive as &file"), selected);
