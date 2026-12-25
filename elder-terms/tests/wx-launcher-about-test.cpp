@@ -19,6 +19,7 @@
 #include <wx/frame.h>
 #include <wx/menu.h>
 #include <wx/timer.h>
+#include <wx/scrolwin.h>
 
 static std::string labels(GtkWidget *widget) {
   if (GTK_IS_LABEL(widget)) return gtk_label_get_text(GTK_LABEL(widget));
@@ -46,6 +47,11 @@ class AboutTest final : public wxApp {
 
   void inspect() {
     if (!requested) {
+      auto *name = wxWindow::FindWindowByName("connection-name", launcher);
+      auto *page = name ? name->GetParent() : nullptr;
+      while (page && !dynamic_cast<wxScrolledWindow *>(page)) page = page->GetParent();
+      if (!page || !name->HasFocus() || static_cast<wxScrolledWindow *>(page)->GetViewStart().x != 0)
+        return finish("Connection name focus must not scroll the labels off the page");
       requested = true;
       wxQueueEvent(launcher, new wxCommandEvent(wxEVT_MENU, wxID_ABOUT));
       return;

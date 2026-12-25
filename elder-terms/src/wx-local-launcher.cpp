@@ -228,9 +228,10 @@ class LocalLauncher final : public wxFrame {
   std::unique_ptr<WxLauncherDesktop> desktop;
 
   struct Page {
-    wxPanel *panel;
+    wxPanel *content;
     wxString title;
     std::string group;
+    wxWindow *panel() const { return content->GetParent(); }
   };
   std::vector<Page> tabs;
   std::vector<Field *> fields;
@@ -252,18 +253,18 @@ class LocalLauncher final : public wxFrame {
     // Staying on General also lets the user continue choosing with the keyboard.
     pages->ChangeSelection(0);
     for (const auto &tab : tabs) {
-      const int position = pages->FindPage(tab.panel);
+      const int position = pages->FindPage(tab.panel());
       if (position != wxNOT_FOUND && !visible_group(tab.group)) {
         pages->RemovePage(position);
-        tab.panel->Hide();
+        tab.panel()->Hide();
       }
     }
     std::size_t next = 1;
     for (const auto &tab : tabs) {
       if (!visible_group(tab.group)) continue;
-      if (pages->FindPage(tab.panel) == wxNOT_FOUND) {
-        tab.panel->Show();
-        pages->InsertPage(next, tab.panel, tab.title);
+      if (pages->FindPage(tab.panel()) == wxNOT_FOUND) {
+        tab.panel()->Show();
+        pages->InsertPage(next, tab.panel(), tab.title);
       }
       ++next;
     }
@@ -691,13 +692,15 @@ class LocalLauncher final : public wxFrame {
     select(index == wxNOT_FOUND && !profiles.empty() ? 0 : index);
   }
 
+  int page_index(wxWindow *control) const {
+    while (control && control->GetParent() != pages) control = control->GetParent();
+    return control ? pages->FindPage(control) : wxNOT_FOUND;
+  }
+
   void focus_field(wxTextCtrl *input) {
     if (!pages->IsEnabled()) return;
-    for (std::size_t index = 0; index < pages->GetPageCount(); ++index)
-      if (pages->GetPage(index) == input->GetParent()) {
-        pages->SetSelection(index);
-        break;
-      }
+    const int index = page_index(input);
+    if (index != wxNOT_FOUND) pages->SetSelection(index);
     input->SetFocus();
     input->SelectAll();
   }
@@ -717,7 +720,7 @@ class LocalLauncher final : public wxFrame {
     for (auto *field : fields) {
       // Keep a hidden transport's unfinished draft for switching back, but
       // do not validate or persist it as part of a different connection.
-      if (pages->FindPage(field->text->GetParent()) == wxNOT_FOUND ||
+      if (page_index(field->text) == wxNOT_FOUND ||
           (selected_kind == "sftp" && field == &ssh_fields.back())) continue;
       if (!field->edited) {
         const auto stored = std::find_if(candidate->entries.begin(), candidate->entries.end(),
@@ -740,7 +743,7 @@ class LocalLauncher final : public wxFrame {
     if (issues.empty()) issues = wx_setting_issues(*candidate, selected_kind);
     std::vector<bool> marked(pages->GetPageCount());
     const auto mark = [&](wxWindow *page) {
-      const int index = pages->FindPage(page);
+      const int index = page_index(page);
       if (index != wxNOT_FOUND) marked.at(index) = true;
     };
     for (auto *field : fields) {
@@ -750,7 +753,7 @@ class LocalLauncher final : public wxFrame {
         });
       });
       const bool invalid = problem != issues.end();
-      if (invalid) mark(field->text->GetParent());
+      if (invalid) mark(field->text);
       field->text->SetForegroundColour(invalid ? wxColour(84, 12, 12) : wxNullColour);
       field->text->SetBackgroundColour(invalid ? wxColour(255, 213, 213) : wxNullColour);
       if (invalid && reason.empty())
@@ -759,8 +762,8 @@ class LocalLauncher final : public wxFrame {
     wxString rule_error;
     bool valid = issues.empty();
     for (auto *editor : {macro_editor, link_editor}) {
-      if (pages->FindPage(editor->GetParent()) == wxNOT_FOUND || editor->apply(candidate, &rule_error)) continue;
-      mark(editor->GetParent());
+      if (page_index(editor) == wxNOT_FOUND || editor->apply(candidate, &rule_error)) continue;
+      mark(editor);
       if (reason.empty()) reason = rule_error;
       valid = false;
     }
@@ -972,24 +975,36 @@ public:
     // Keep long connection tab lists inside the available notebook width.
     gtk_notebook_set_scrollable(GTK_NOTEBOOK(pages->GetHandle()), TRUE);
 #endif
-    auto *general = new wxScrolledWindow(pages);
-    auto *local = new wxPanel(pages);
-    auto *ssh = new wxScrolledWindow(pages);
-    auto *telnet = new wxScrolledWindow(pages);
-    auto *serial = new wxScrolledWindow(pages);
-    auto *ftp = new wxScrolledWindow(pages);
-    auto *http = new wxScrolledWindow(pages);
-    auto *webdav = new wxScrolledWindow(pages);
-    auto *smb = new wxScrolledWindow(pages);
-    auto *nfs = new wxScrolledWindow(pages);
-    auto *sftp = new wxScrolledWindow(pages);
-    auto *proxy = new wxScrolledWindow(pages);
-    auto *terminal_settings = new wxScrolledWindow(pages);
-    auto *appearance = new wxScrolledWindow(pages);
-    auto *transfer = new wxScrolledWindow(pages);
-    auto *logging = new wxScrolledWindow(pages);
-    auto *macros = new wxScrolledWindow(pages);
-    auto *links = new wxScrolledWindow(pages);
+    // Scroll one visible panel. Individual fields may be hidden when a
+    // selector replaces the text entry or the connection type changes.
+    const auto create_panel = [this] {
+      auto *viewport = new wxScrolledWindow(pages);
+      auto *panel = new wxPanel(viewport);
+      panel->SetName("settings-form");
+      auto *layout = new wxBoxSizer(wxVERTICAL);
+      layout->Add(panel, 1, wxEXPAND);
+      viewport->SetSizer(layout);
+      viewport->SetScrollRate(FromDIP(12), FromDIP(12));
+      return panel;
+    };
+    auto *general = create_panel();
+    auto *local = create_panel();
+    auto *ssh = create_panel();
+    auto *telnet = create_panel();
+    auto *serial = create_panel();
+    auto *ftp = create_panel();
+    auto *http = create_panel();
+    auto *webdav = create_panel();
+    auto *smb = create_panel();
+    auto *nfs = create_panel();
+    auto *sftp = create_panel();
+    auto *proxy = create_panel();
+    auto *terminal_settings = create_panel();
+    auto *appearance = create_panel();
+    auto *transfer = create_panel();
+    auto *logging = create_panel();
+    auto *macros = create_panel();
+    auto *links = create_panel();
     auto *form = new wxFlexGridSizer(2, FromDIP(8), FromDIP(8));
     form->AddGrowableCol(1);
     const auto gap = FromDIP(8);
@@ -1028,7 +1043,6 @@ public:
     form->Add(kind_line, 1, wxEXPAND | wxRIGHT, gap);
     shared_fields.emplace_back(Field{general_open_connection_hotkey_setting_key()});
     add_field(*general, shared_fields.back());
-    general->SetScrollRate(FromDIP(12), FromDIP(12));
     auto *local_form = new wxFlexGridSizer(2, gap, gap);
     local_form->AddGrowableCol(1);
     local->SetSizer(local_form);
@@ -1038,7 +1052,6 @@ public:
       auto *page_form = new wxFlexGridSizer(2, gap, gap);
       page_form->AddGrowableCol(1);
       page->SetSizer(page_form);
-      page->SetScrollRate(FromDIP(12), FromDIP(12));
     }
     add_field(*local, command);
     add_field(*local, type);
@@ -1118,8 +1131,7 @@ public:
     proxy_notice = new wxStaticText(proxy, wxID_ANY, wx_ui_text("SMB over SSH proxy is experimental."));
     add_ordered(*smb, smb_fields);
     add_ordered(*nfs, nfs_fields);
-    const auto add_shared = [this](wxScrolledWindow &page,
-                                   const SettingKey &key) {
+    const auto add_shared = [this](wxPanel &page, const SettingKey &key) {
       shared_fields.emplace_back(Field{key});
       add_field(page, shared_fields.back());
     };
@@ -1146,7 +1158,6 @@ public:
     for (const auto &definition : sftp_connection_setting_definitions())
       add_shared(*sftp, definition.key);
     macros->SetSizer(new wxBoxSizer(wxVERTICAL));
-    macros->SetScrollRate(0, FromDIP(12));
     macro_editor = new WxLauncherRules(macros, true, [this] { changed(); });
     macros->GetSizer()->Add(macro_editor, 1, wxEXPAND | wxLEFT | wxRIGHT, gap);
     // Link decorations use the label/value grid. The rule list and its
@@ -1156,24 +1167,8 @@ public:
     links->GetSizer()->Add(decorations, 0, wxEXPAND | wxBOTTOM, gap);
     link_editor = new WxLauncherRules(links, false, [this] { changed(); });
     links->GetSizer()->Add(link_editor, 1, wxEXPAND | wxLEFT | wxRIGHT, gap);
-    general->FitInside();
-    ssh->FitInside();
-    telnet->FitInside();
-    serial->FitInside();
-    ftp->FitInside();
-    http->FitInside();
-    webdav->FitInside();
-    smb->FitInside();
-    nfs->FitInside();
-    sftp->FitInside();
-    proxy->FitInside();
-    terminal_settings->FitInside();
-    appearance->FitInside();
-    transfer->FitInside();
-    logging->FitInside();
-    macros->FitInside();
-    links->FitInside();
-    pages->AddPage(general, wx_ui_text("General"));
+    general->GetParent()->FitInside();
+    pages->AddPage(general->GetParent(), wx_ui_text("General"));
     tabs = {
         {local, wx_ui_text("Local"), "local"}, {ssh, wx_ui_text("SSH"), "ssh"},
         {telnet, wx_ui_text("TELNET"), "telnet"}, {serial, wx_ui_text("Serial"), "serial"},
@@ -1185,7 +1180,10 @@ public:
         {appearance, wx_ui_text("Terminal appearance"), "terminal"}, {transfer, wx_ui_text("Transfer"), "terminal"},
         {logging, wx_ui_text("Logging"), "terminal"}, {macros, wx_ui_text("Macro"), "terminal"},
         {links, wx_ui_text("Links"), "terminal"}};
-    for (const auto &tab : tabs) tab.panel->Hide();
+    for (const auto &tab : tabs) {
+      tab.panel()->FitInside();
+      tab.panel()->Hide();
+    }
     split->SetMinimumPaneSize(FromDIP(100));
     if (session) {
       list->Hide();
@@ -1274,7 +1272,7 @@ public:
     const auto add_page_action = [this, menu](wxWindow *page, const wxString &label) {
       const auto id = menu->Append(wxID_ANY, label)->GetId();
       Bind(wxEVT_MENU, [this, page](wxCommandEvent &) {
-        const auto index = pages->FindPage(page);
+        const auto index = page_index(page);
         if (pages->IsEnabled() && index != wxNOT_FOUND) pages->SetSelection(index);
       }, id);
     };

@@ -1067,7 +1067,8 @@ if wxgtk_dep.found()
     test('wx-launcher-session', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-launcher-session.sh'), wx_terminal], timeout: 30)
     test('wx-local-launcher', find_program('xvfb-run'),
-      args: ['-a', files('tests/wx-local-launcher.sh'), wx_terminal], timeout: 30)
+      args: ['-a', files('tests/wx-local-launcher.sh'), wx_terminal], timeout: 30,
+      env: ['G_DEBUG=fatal-criticals'])
     test('wx-remote-launcher', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-remote-launcher.sh'), wx_terminal], timeout: 30)
     test('wx-ftp-launcher', find_program('xvfb-run'),

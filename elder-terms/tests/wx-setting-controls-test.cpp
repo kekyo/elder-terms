@@ -55,7 +55,9 @@ public:
               japanese ? "SSH proxyを使用" : "Use SSH proxy"), launcher),
           "The SSH proxy switch needs its own label");
     if (japanese) {
-      auto *pages = dynamic_cast<wxNotebook *>(find("general-icon")->GetParent()->GetParent());
+      auto *parent = find("general-icon")->GetParent();
+      while (parent && !dynamic_cast<wxNotebook *>(parent)) parent = parent->GetParent();
+      auto *pages = dynamic_cast<wxNotebook *>(parent);
       auto *kind = dynamic_cast<wxChoice *>(wxWindow::FindWindowByName("connection-kind", launcher));
       if (!pages || !kind || !wxWindow::FindWindowByLabel(wxString::FromUTF8("接続名"), launcher))
         std::exit(1);
@@ -72,7 +74,8 @@ public:
         for (std::size_t index = 0; index < pages->GetPageCount(); ++index) {
           if (type != 0 && index != 1) continue;
           pages->SetSelection(index);
-          auto *page = pages->GetPage(index);
+          auto *page = wxWindow::FindWindowByName("settings-form", pages->GetPage(index));
+          if (!page) std::exit(1);
           launcher->Layout();
           wxYield();
           for (auto *field : page->GetChildren()) {

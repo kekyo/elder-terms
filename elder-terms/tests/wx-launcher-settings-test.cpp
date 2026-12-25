@@ -142,7 +142,9 @@ public:
     const bool inherited = width && width->GetValue() == "132";
     auto *launch = launcher->FindWindow(wxID_OPEN);
     auto *save_connection = launcher->FindWindow(wxID_SAVE);
-    const auto terminal_page = notebook->FindPage(width->GetParent());
+    int terminal_page = wxNOT_FOUND;
+    for (std::size_t i = 0; i < notebook->GetPageCount(); ++i)
+      if (notebook->GetPageText(i) == "Terminal") terminal_page = static_cast<int>(i);
     if (save_connection->IsEnabled() || !launch->IsEnabled()) {
       std::fputs("An unchanged profile should only offer launch\n", stderr);
       std::exit(1);
