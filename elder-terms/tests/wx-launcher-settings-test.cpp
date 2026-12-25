@@ -133,12 +133,27 @@ public:
     auto *inherit = dynamic_cast<wxButton *>(
         find_named(notebook, "inherit-terminal-width"));
     const bool inherited = width && width->GetValue() == "132";
-    if (width) width->SetValue("120");
+    auto *launch = launcher->FindWindow(wxID_OPEN);
+    auto *save_connection = launcher->FindWindow(wxID_SAVE);
+    width->SetValue("no number");
+    if (launch->IsEnabled() || save_connection->IsEnabled()) {
+      std::fputs("An invalid terminal width must prevent launch and save while editing\n", stderr);
+      std::exit(1);
+    }
+    width->SetValue("120");
+    if (!launch->IsEnabled() || !save_connection->IsEnabled()) {
+      std::fputs("Correcting the width must restore both actions\n", stderr);
+      std::exit(1);
+    }
     wxCommandEvent save(wxEVT_BUTTON, wxID_SAVE);
     save.SetEventObject(launcher);
     launcher->GetEventHandler()->ProcessEvent(save);
     std::ifstream saved(root / "connections" / "Local.ini");
     const std::string contents(std::istreambuf_iterator<char>(saved), {});
+    if (!width->GetToolTipText().Contains("132") || width->GetToolTipText().Contains("120")) {
+      std::fputs("An overridden value must still describe its inherited width\n", stderr);
+      std::exit(1);
+    }
     const bool persisted = contents.find("width=120") != std::string::npos;
     if (inherit) {
       wxCommandEvent reset(wxEVT_BUTTON, inherit->GetId());
@@ -174,6 +189,11 @@ public:
       wxCommandEvent selected(wxEVT_LISTBOX, macro_list->GetId());
       selected.SetEventObject(macro_list);
       macro_list->GetEventHandler()->ProcessEvent(selected);
+      macro_id->SetValue("later");
+      if (launch->IsEnabled() || save_connection->IsEnabled()) {
+        std::fputs("Duplicate macro IDs must prevent launch and save\n", stderr);
+        std::exit(1);
+      }
       macro_id->SetValue("renamed");
       launcher->GetEventHandler()->ProcessEvent(save);
     }
@@ -216,6 +236,37 @@ public:
     elder_terms::WxLauncherGlobalDialog global_dialog(launcher, root / "global.ini");
     auto *global_width = dynamic_cast<wxTextCtrl *>(
         find_named(&global_dialog, "global-terminal-width"));
+    auto *apply = global_dialog.FindWindow(wxID_SAVE);
+    global_width->SetValue("abc");
+    if (apply->IsEnabled()) {
+      std::fputs("An invalid default width must disable Save\n", stderr);
+      std::exit(1);
+    }
+    auto *reset_width = find_named(&global_dialog, "default-terminal-width");
+    if (!reset_width) {
+      std::fputs("The default width must have a reset action\n", stderr);
+      std::exit(1);
+    }
+    wxCommandEvent reset_default(wxEVT_BUTTON, reset_width->GetId());
+    reset_default.SetEventObject(reset_width);
+    reset_width->GetEventHandler()->ProcessEvent(reset_default);
+    if (!apply->IsEnabled() || global_width->GetValue() == "abc") {
+      std::fputs("Reset must immediately clear the default's validation error\n", stderr);
+      std::exit(1);
+    }
+    auto *min_tls = dynamic_cast<wxTextCtrl *>(find_named(&global_dialog, "global-ftp-tls_min_version"));
+    auto *max_tls = dynamic_cast<wxTextCtrl *>(find_named(&global_dialog, "global-ftp-tls_max_version"));
+    min_tls->SetValue("1.3");
+    max_tls->SetValue("1.2");
+    if (apply->IsEnabled()) {
+      std::fputs("Contradictory FTP TLS bounds must disable Save\n", stderr);
+      std::exit(1);
+    }
+    max_tls->SetValue("default");
+    if (!apply->IsEnabled()) {
+      std::fputs("Corrected FTP TLS bounds should enable Save\n", stderr);
+      std::exit(1);
+    }
     bool complete = true;
     const auto defaults = elder_terms::create_default_settings(
         elder_terms::default_terminal_display_settings(14), "Local");

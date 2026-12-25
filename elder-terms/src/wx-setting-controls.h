@@ -13,6 +13,26 @@ class wxTextCtrl;
 
 namespace elder_terms {
 
+/** @param value Effective or inherited value. @returns Text for the corresponding editor. */
+std::string wx_setting_text(const SettingValue &value);
+
+/**
+ * Parses and validates one draft field without accepting partial numbers.
+ * @param store Destination draft.
+ * @param key Setting with an existing typed definition.
+ * @param text Current contents of the editor.
+ * @returns Whether the setting accepted the complete value.
+ */
+bool set_wx_setting_text(SettingsStore *store, const SettingKey &key, const std::string &text);
+
+/**
+ * Checks related fields using the same service settings as the GTK editor.
+ * @param store Draft including all pending edits.
+ * @param kind Selected connection type, empty for the global defaults.
+ * @returns Problems associated with their editable settings.
+ */
+std::vector<SettingValidationIssue> wx_setting_issues(const SettingsStore &store, const std::string &kind);
+
 /** @param message English UI label. @returns Its entry in the application catalog. */
 wxString wx_ui_text(const char *message);
 

@@ -6,7 +6,9 @@
 #include "wx-setting-controls.h"
 #include "../../shared/src/settings-widget/settings-presentation.h"
 #include <elder-terms/settings/terminal-settings.h>
+#include <elder-terms/settings.h>
 #include <algorithm>
+#include <charconv>
 #include <wx/button.h>
 #include <wx/choice.h>
 #include <wx/clrpicker.h>
@@ -16,6 +18,81 @@
 #include <wx/textctrl.h>
 
 namespace elder_terms {
+
+std::string wx_setting_text(const SettingValue &value) {
+  if (const auto *text = std::get_if<std::string>(&value)) return *text;
+  if (const auto *number = std::get_if<gint64>(&value)) return std::to_string(*number);
+  if (const auto *number = std::get_if<gdouble>(&value)) {
+    char buffer[48];
+    const auto result = std::to_chars(std::begin(buffer), std::end(buffer), *number);
+    return std::string(buffer, result.ptr);
+  }
+  if (const auto *flag = std::get_if<bool>(&value)) return *flag ? "true" : "false";
+  std::string lines;
+  for (const auto &entry : std::get<std::vector<std::string>>(value)) {
+    if (!lines.empty()) lines += '\n';
+    lines += entry;
+  }
+  return lines;
+}
+
+bool set_wx_setting_text(SettingsStore *store, const SettingKey &key,
+                           const std::string &text) {
+  const auto value = setting_value_or_default(*store, key, std::string());
+  if (std::holds_alternative<gint64>(value)) {
+    gint64 number = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+    return error == std::errc{} && end == text.data() + text.size() &&
+           set_explicit_setting_value(store, key, number);
+  }
+  if (std::holds_alternative<gdouble>(value)) {
+    gdouble number = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+    return error == std::errc{} && end == text.data() + text.size() &&
+           set_explicit_setting_value(store, key, number);
+  }
+  if (std::holds_alternative<bool>(value))
+    return (text == "true" || text == "false") &&
+           set_explicit_setting_value(store, key, text == "true");
+  if (std::holds_alternative<std::vector<std::string>>(value)) {
+    std::vector<std::string> values;
+    for (std::size_t start = 0; start < text.size();) {
+      const auto end = text.find('\n', start);
+      auto item = text.substr(start, end == std::string::npos ? end : end - start);
+      if (!item.empty() && item.back() == '\r') item.pop_back();
+      if (!item.empty()) values.push_back(std::move(item));
+      if (end == std::string::npos) break;
+      start = end + 1;
+    }
+    return set_explicit_setting_value(store, key, values);
+  }
+  return set_explicit_setting_value(store, key, text);
+}
+
+std::vector<SettingValidationIssue> wx_setting_issues(const SettingsStore &store,
+                                                      const std::string &kind) {
+  std::vector<SettingValidationIssue> issues;
+  const auto include = [&](const auto &profile) {
+    issues.insert(issues.end(), profile.validation_issues.begin(), profile.validation_issues.end());
+  };
+  if (kind.empty() || kind == "ftp") include(ftp_connection_settings(store));
+  if (kind.empty() || kind == "http") include(http_connection_settings(store));
+  if (kind.empty() || kind == "webdav") include(webdav_connection_settings(store));
+  if (kind.empty() || kind == "smb") include(smb_connection_settings(store));
+  if (kind.empty() || kind == "nfs") include(nfs_connection_settings(store));
+  if (kind.empty()) include(ssh_proxy_settings(store));
+  else if (kind != "local" && kind != "serial") include(ssh_proxy_connection_settings(store));
+  if (terminal_key_bindings_conflict(store)) {
+    SettingValidationIssue conflict{{}, "Invalid or conflicting terminal key bindings"};
+    for (const auto &entry : store.entries) {
+      const auto &key = entry.definition.key;
+      if (key.section == "terminal" && key.name.ends_with("_key"))
+        conflict.fields.push_back(key);
+    }
+    issues.push_back(std::move(conflict));
+  }
+  return issues;
+}
 
 wxString wx_ui_text(const char *message) {
   return wxString::FromUTF8(g_dgettext("elder-terms", message));

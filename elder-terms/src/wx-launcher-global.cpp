@@ -10,7 +10,6 @@
 
 #include <elder-terms/settings.h>
 
-#include <charconv>
 #include <algorithm>
 #include <iterator>
 #include <map>
@@ -81,52 +80,6 @@ std::vector<SettingDefinition> launcher_connection_definitions() {
   return definitions;
 }
 
-static std::string field_text(const SettingValue &value) {
-  if (const auto *text = std::get_if<std::string>(&value)) return *text;
-  if (const auto *number = std::get_if<gint64>(&value)) return std::to_string(*number);
-  if (const auto *number = std::get_if<gdouble>(&value)) return std::to_string(*number);
-  if (const auto *flag = std::get_if<bool>(&value)) return *flag ? "true" : "false";
-  std::string lines;
-  for (const auto &entry : std::get<std::vector<std::string>>(value)) {
-    if (!lines.empty()) lines += '\n';
-    lines += entry;
-  }
-  return lines;
-}
-
-static bool set_text_value(SettingsStore *store, const SettingKey &key,
-                           const std::string &text) {
-  const auto value = setting_value_or_default(*store, key, std::string());
-  if (std::holds_alternative<gint64>(value)) {
-    gint64 number = 0;
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-    return error == std::errc{} && end == text.data() + text.size() &&
-           set_explicit_setting_value(store, key, number);
-  }
-  if (std::holds_alternative<gdouble>(value)) {
-    gdouble number = 0;
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-    return error == std::errc{} && end == text.data() + text.size() &&
-           set_explicit_setting_value(store, key, number);
-  }
-  if (std::holds_alternative<bool>(value))
-    return (text == "true" || text == "false") &&
-           set_explicit_setting_value(store, key, text == "true");
-  if (std::holds_alternative<std::vector<std::string>>(value)) {
-    std::vector<std::string> values;
-    for (std::size_t start = 0; start < text.size();) {
-      const auto end = text.find('\n', start);
-      auto item = text.substr(start, end == std::string::npos ? end : end - start);
-      if (!item.empty() && item.back() == '\r') item.pop_back();
-      if (!item.empty()) values.push_back(std::move(item));
-      if (end == std::string::npos) break;
-      start = end + 1;
-    }
-    return set_explicit_setting_value(store, key, values);
-  }
-  return set_explicit_setting_value(store, key, text);
-}
-
 static std::vector<std::string> theme_references(
     const ThemeEditorState &state, const std::string &id) {
   std::vector<std::string> names;
@@ -149,7 +102,7 @@ static bool apply_theme_fields(ThemeEditorState *state) {
   auto &theme = state->catalog.themes.at(state->selected);
   for (auto &field : state->fields) {
     if (!field.edited) continue;
-    if (!set_text_value(&theme.store, field.key,
+    if (!set_wx_setting_text(&theme.store, field.key,
                         field.text->GetValue().utf8_string())) {
       state->status->SetLabel(wxString::FromUTF8(
           "Invalid [" + field.key.section + "] " + field.key.name));
@@ -177,7 +130,7 @@ static void show_theme(ThemeEditorState *state, int index) {
     const auto value = theme
         ? setting_value_or_default(theme->store, field.key, std::string())
         : SettingValue(std::string());
-    field.text->ChangeValue(wxString::FromUTF8(field_text(value)));
+    field.text->ChangeValue(wxString::FromUTF8(wx_setting_text(value)));
     field.edited = false;
     sync_wx_setting_controls(*field.text);
   }
@@ -333,7 +286,7 @@ static wxWindow *create_themes_page(wxNotebook *pages,
       auto &field = state->fields[index];
       auto &store = state->catalog.themes.at(state->selected).store;
       clear_explicit_setting_value(&store, field.key);
-      field.text->ChangeValue(wxString::FromUTF8(field_text(
+      field.text->ChangeValue(wxString::FromUTF8(wx_setting_text(
           setting_value_or_default(store, field.key, std::string()))));
       field.edited = false;
       sync_wx_setting_controls(*field.text);
@@ -458,6 +411,37 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
         });
         event.Skip();
       });
+  auto *status = new wxStaticText(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+                                  wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
+  auto *save = new wxButton(this, wxID_SAVE);
+  const auto validate = [session, fields, status, save](SettingsStore &candidate) {
+    if (!session->loaded) { save->Disable(); return false; }
+    wxString message;
+    std::vector<SettingValidationIssue> issues;
+    for (const auto &field : *fields) {
+      if (field.edited && !set_wx_setting_text(&candidate, field.key, field.text->GetValue().utf8_string()))
+        issues.push_back({{field.key}, "Invalid value"});
+    }
+    if (issues.empty()) issues = wx_setting_issues(candidate, {});
+    for (const auto &field : *fields) {
+      const auto problem = std::find_if(issues.begin(), issues.end(), [&](const auto &issue) {
+        return std::any_of(issue.fields.begin(), issue.fields.end(), [&](const auto &key) {
+          return key.section == field.key.section && key.name == field.key.name;
+        });
+      });
+      const bool invalid = problem != issues.end();
+      field.text->SetBackgroundColour(invalid ? wxColour(255, 213, 213) : wxNullColour);
+      if (invalid && message.empty())
+        message = wx_setting_label(field.key) + " — " + wx_ui_text(problem->message.c_str());
+    }
+    status->SetLabelText(message);
+    save->Enable(issues.empty());
+    return issues.empty();
+  };
+  const auto refresh = [draft, validate] {
+    auto candidate = *draft;
+    validate(candidate);
+  };
   fields->reserve(draft->entries.size());
   for (const auto &entry : draft->entries) {
     const auto &key = entry.definition.key;
@@ -473,8 +457,9 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
     if (multiple) text->SetMinSize(page->FromDIP(wxSize(120, 70)));
     text->SetName(wxString::FromUTF8("global-" + key.section + "-" + key.name));
     text->ChangeValue(wxString::FromUTF8(entry.invalid_raw_value
-        ? *entry.invalid_raw_value : field_text(entry.value)));
+        ? *entry.invalid_raw_value : wx_setting_text(entry.value)));
     auto *clear = new wxButton(page, wxID_ANY, wx_ui_text("Default"));
+    clear->SetName(wxString::FromUTF8("default-" + key.section + "-" + key.name));
     line->Add(text, 1, wxALIGN_CENTER_VERTICAL);
     if (key.section == "general" && key.name == "new_window") {
       // Keep the validated setting in the text control while presenting saved
@@ -513,47 +498,41 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
     form->Add(line, 1, wxEXPAND | wxRIGHT, gap);
     fields->push_back({key, text, false});
     const auto index = fields->size() - 1;
-    text->Bind(wxEVT_TEXT, [fields, index](wxCommandEvent &event) {
+    text->Bind(wxEVT_TEXT, [fields, index, refresh](wxCommandEvent &event) {
       (*fields)[index].edited = true;
+      refresh();
       event.Skip();
     });
-    clear->Bind(wxEVT_BUTTON, [draft, fields, index](wxCommandEvent &) {
+    clear->Bind(wxEVT_BUTTON, [draft, fields, index, refresh](wxCommandEvent &) {
       auto &field = (*fields)[index];
       clear_explicit_setting_value(draft.get(), field.key);
-      field.text->ChangeValue(wxString::FromUTF8(field_text(
+      field.text->ChangeValue(wxString::FromUTF8(wx_setting_text(
           setting_value_or_default(*draft, field.key, std::string()))));
       field.edited = false;
       sync_wx_setting_controls(*field.text);
+      refresh();
     });
   }
   main->Add(pages, 1, wxEXPAND | wxALL, gap);
-  auto *status = new wxStaticText(this, wxID_ANY, "");
   status->SetName("settings-save-status");
   if (!session->loaded) {
     status->SetLabel(session->warnings.empty() ? wx_ui_text("Could not load settings") :
                      wxString::FromUTF8(session->warnings.front()));
     pages->Disable();
   }
-  main->Add(status, 0, wxLEFT | wxRIGHT, gap);
+  main->Add(status, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
   auto *buttons = new wxStdDialogButtonSizer();
-  auto *save = new wxButton(this, wxID_SAVE);
   auto *cancel = new wxButton(this, wxID_CANCEL);
   buttons->AddButton(save);
   buttons->AddButton(cancel);
   buttons->Realize();
   main->Add(buttons, 0, wxALIGN_RIGHT | wxALL, gap);
   SetSizer(main);
-  save->Bind(wxEVT_BUTTON, [this, session, draft, fields, themes, status](wxCommandEvent &) {
-    if (!session->loaded) return;
-    for (const auto &field : *fields) {
-      if (!field.edited) continue;
-      if (!set_text_value(draft.get(), field.key, field.text->GetValue().utf8_string())) {
-        status->SetLabel(wxString::FromUTF8("Invalid [" + field.key.section +
-            "] " + field.key.name));
-        field.text->SetFocus();
-        return;
-      }
-    }
+  refresh();
+  save->Bind(wxEVT_BUTTON, [this, session, draft, validate, themes, status](wxCommandEvent &) {
+    auto candidate = *draft;
+    if (!validate(candidate)) return;
+    *draft = std::move(candidate);
     if (!apply_theme_fields(themes.get())) return;
     for (const auto &original : session->catalog.themes) {
       const auto retained = std::any_of(themes->catalog.themes.begin(), themes->catalog.themes.end(),

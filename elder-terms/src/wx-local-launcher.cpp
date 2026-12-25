@@ -17,7 +17,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <deque>
 #include <memory>
 #include <glib.h>
@@ -318,24 +317,19 @@ class LocalLauncher final : public wxFrame {
     SetTitle((dirty ? "* " : "") + label + " - elder-terms");
   }
 
-  bool shortcuts_valid() {
+  void update_actions() {
     auto draft = store;
-    for (auto *field : fields) {
-      if (field->key.section != "terminal" || !field->key.name.ends_with("_key") || !field->edited)
-        continue;
-      if (!set_explicit_setting_value(&draft, field->key, std::string(field->text->GetValue().utf8_string())))
-        return false;
-    }
-    return !terminal_key_bindings_conflict(draft);
+    wxString reason;
+    const auto valid = update_candidate(&draft, reason);
+    open->Enable(valid);
+    save->Enable(valid && (!apply_runtime || runtime_save));
+    SetStatusText(valid ? wx_ui_text("Unsaved changes") : reason);
   }
 
   void changed() {
     dirty = true;
     title();
-    const bool valid = shortcuts_valid();
-    open->Enable(valid);
-    save->Enable(valid && (!apply_runtime || runtime_save));
-    SetStatusText(valid ? wx_ui_text("Unsaved changes") : wx_ui_text("Invalid or conflicting terminal key bindings"));
+    update_actions();
   }
 
   void error(const wxString &message) {
@@ -344,33 +338,16 @@ class LocalLauncher final : public wxFrame {
   }
 
   void show_field(Field &field) {
-    auto value = setting_value_or_default(store, field.key, std::string());
-    for (const auto &entry : store.entries) {
-      if (entry.definition.key.section == field.key.section &&
-          entry.definition.key.name == field.key.name && entry.invalid_raw_value)
-        value = *entry.invalid_raw_value;
-    }
-    if (const auto *number = std::get_if<gint64>(&value))
-      field.text->ChangeValue(wxString::Format("%lld", static_cast<long long>(*number)));
-    else if (const auto *decimal = std::get_if<gdouble>(&value))
-      field.text->ChangeValue(wxString::Format("%g", *decimal));
-    else if (const auto *flag = std::get_if<bool>(&value))
-      field.text->ChangeValue(*flag ? "true" : "false");
-    else if (const auto *values = std::get_if<std::vector<std::string>>(&value)) {
-      std::string lines;
-      for (const auto &item : *values) {
-        if (!lines.empty()) lines += '\n';
-        lines += item;
-      }
-      field.text->ChangeValue(wxString::FromUTF8(lines));
-    }
-    else
-      field.text->ChangeValue(wxString::FromUTF8(std::get<std::string>(value)));
+    const auto found = std::find_if(store.entries.begin(), store.entries.end(), [&](const auto &entry) {
+      return entry.definition.key.section == field.key.section && entry.definition.key.name == field.key.name;
+    });
+    if (found == store.entries.end()) return;
+    field.text->ChangeValue(wxString::FromUTF8(found->invalid_raw_value.value_or(wx_setting_text(found->value))));
     field.reset->Enable(setting_has_explicit_value(store, field.key));
-    const auto label = setting_fallback_label(store, field.key, "");
-    field.reset->SetToolTip(wxString::FromUTF8(label));
-    field.text->SetToolTip(wxString::FromUTF8(setting_fallback_label(
-        store, field.key, field.text->GetValue().utf8_string())));
+    const auto fallback = found->fallback_invalid_raw_value.value_or(wx_setting_text(found->fallback_value));
+    const auto label = wxString::FromUTF8(setting_fallback_label(store, field.key, fallback));
+    field.reset->SetToolTip(label);
+    field.text->SetToolTip(label);
     sync_wx_setting_controls(*field.text);
 #ifdef __WXGTK__
     if (field.text == icon_editor) show_icon();
@@ -648,63 +625,39 @@ class LocalLauncher final : public wxFrame {
     }
   }
 
-  bool update_candidate(SettingsStore *candidate) {
+  bool update_candidate(SettingsStore *candidate, wxString &reason) {
+    std::vector<SettingValidationIssue> issues;
     for (auto *field : fields) {
+      // Keep a hidden transport's unfinished draft for switching back, but
+      // do not validate or persist it as part of a different connection.
+      if (pages->FindPage(field->text->GetParent()) == wxNOT_FOUND ||
+          (selected_kind == "sftp" && field == &ssh_fields.back())) continue;
       if (!field->edited) continue;
-      const auto text = std::string(field->text->GetValue().utf8_string());
-      const auto previous = setting_value_or_default(*candidate, field->key, std::string());
-      bool accepted = false;
-      if (std::holds_alternative<gint64>(previous)) {
-        gint64 value = 0;
-        const auto [end, parse_error] = std::from_chars(text.data(), text.data() + text.size(), value);
-        accepted = parse_error == std::errc{} && end == text.data() + text.size() &&
-                   set_explicit_setting_value(candidate, field->key, value);
-      } else if (std::holds_alternative<gdouble>(previous)) {
-        gdouble value = 0;
-        const auto [end, parse_error] = std::from_chars(
-            text.data(), text.data() + text.size(), value);
-        accepted = parse_error == std::errc{} && end == text.data() + text.size() &&
-                   set_explicit_setting_value(candidate, field->key, value);
-      } else if (std::holds_alternative<bool>(previous)) {
-        if (text == "true" || text == "false")
-          accepted = set_explicit_setting_value(candidate, field->key,
-                                                text == "true");
-      } else if (std::holds_alternative<std::vector<std::string>>(previous)) {
-        std::vector<std::string> values;
-        for (std::size_t start = 0; start < text.size();) {
-          const auto end = text.find('\n', start);
-          auto value = text.substr(start, end == std::string::npos ? end : end - start);
-          if (!value.empty() && value.back() == '\r') value.pop_back();
-          if (!value.empty()) values.push_back(std::move(value));
-          if (end == std::string::npos) break;
-          start = end + 1;
-        }
-        accepted = set_explicit_setting_value(candidate, field->key, values);
-      } else {
-        accepted = set_explicit_setting_value(candidate, field->key, text);
-      }
-      if (!accepted) {
-        std::string reason;
-        if (field == &command) local_command_line_is_valid(text, &reason);
-        error(reason.empty()
-            ? wxString::FromUTF8("Invalid value for [" + field->key.section +
-                                 "] " + field->key.name)
-            : wxString::FromUTF8(reason));
-        focus_field(field->text);
-        return false;
+      const auto text = field->text->GetValue().utf8_string();
+      if (!set_wx_setting_text(candidate, field->key, text)) {
+        std::string detail;
+        if (field == &command) local_command_line_is_valid(text, &detail);
+        issues.push_back({{field->key}, detail.empty() ? "Invalid value" : detail});
       }
     }
-    wxString rule_reason;
-    if (!macro_editor->apply(candidate, &rule_reason) ||
-        !link_editor->apply(candidate, &rule_reason)) {
-      error(rule_reason);
-      return false;
+    if (issues.empty()) issues = wx_setting_issues(*candidate, selected_kind);
+    for (auto *field : fields) {
+      const auto problem = std::find_if(issues.begin(), issues.end(), [&](const auto &issue) {
+        return std::any_of(issue.fields.begin(), issue.fields.end(), [&](const auto &key) {
+          return field->key.section == key.section && field->key.name == key.name;
+        });
+      });
+      const bool invalid = problem != issues.end();
+      field->text->SetBackgroundColour(invalid ? wxColour(255, 213, 213) : wxNullColour);
+      if (invalid && reason.empty())
+        reason = wx_setting_label(field->key) + " — " + wx_ui_text(problem->message.c_str());
     }
-    return true;
+    if (!issues.empty()) return false;
+    return macro_editor->apply(candidate, &reason) && link_editor->apply(candidate, &reason);
   }
 
   bool apply(bool persist) {
-    if (!pages->IsEnabled() || !shortcuts_valid()) return false;
+    if (!pages->IsEnabled()) return false;
 #ifdef __WXGTK__
     if (!settings_theme_inputs_unchanged(store)) {
       error(wx_ui_text("Defaults or themes changed outside the launcher. Reload the connection before continuing."));
@@ -712,7 +665,11 @@ class LocalLauncher final : public wxFrame {
     }
 #endif
     auto candidate = store;
-    if (!update_candidate(&candidate)) return false;
+    wxString validation;
+    if (!update_candidate(&candidate, validation)) {
+      error(validation);
+      return false;
+    }
     if (apply_runtime) {
       if (persist && !runtime_save) return false;
       const auto reason = apply_runtime(candidate, persist);
@@ -797,7 +754,11 @@ class LocalLauncher final : public wxFrame {
         .save_profile = [this] { return apply(true); },
         .duplicate_profile = [this](const std::string &label) {
           auto candidate = store;
-          if (!update_candidate(&candidate)) return ConnectionSaveResult{};
+          wxString validation;
+          if (!update_candidate(&candidate, validation)) {
+            error(validation);
+            return ConnectionSaveResult{};
+          }
           return save_candidate(std::nullopt, label, candidate);
         },
         .replace_default_reference = [this](const auto &from, const auto &to) {

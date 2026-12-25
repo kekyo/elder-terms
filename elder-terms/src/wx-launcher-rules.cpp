@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "wx-launcher-rules.h"
+#include <set>
 
 #include <algorithm>
 #include <array>
@@ -321,6 +322,16 @@ bool WxLauncherRules::apply(SettingsStore *store, wxString *reason) {
   if (!impl->dirty) return true;
   impl->save_selected();
   std::string detail;
+  const auto duplicate = [](const auto &rules) {
+    std::set<std::string> ids;
+    for (const auto &rule : rules)
+      if (!ids.insert(rule.id).second) return true;
+    return false;
+  };
+  if (impl->macros ? duplicate(impl->macro_rules) : duplicate(impl->link_rules)) {
+    *reason = impl->macros ? _("Duplicate macro ID") : _("Duplicate hyperlink ID");
+    return false;
+  }
   if (impl->macros) {
     for (const auto &rule : impl->macro_rules)
       if (!macro_rule_is_valid(rule, &detail)) {
