@@ -922,6 +922,7 @@ if wxgtk_dep.found()
       '../elder-terms-file-transfer/src/file-transfer/wx-file-profile.cpp',
       '../elder-terms-file-transfer/src/ftp/ftp-client.cpp',
       '../elder-terms-file-transfer/src/ftp/ftp-metadata.cpp',
+      'src/terminal-background-image.cpp', 'src/terminal-bell.cpp', 'src/terminal-bell-player.cpp',
       '../elder-terms-file-transfer/src/ftp/curl-ftp-session.cpp',
       '../elder-terms-file-transfer/src/http/http-client.cpp',
       '../elder-terms-file-transfer/src/http/http-crawler.cpp',
@@ -942,11 +943,15 @@ if wxgtk_dep.found()
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-job.cpp'],
     cpp_args: ['-I' + libxyzm_include_dir], link_with: [wx_modem, wx_launcher_library],
     dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep,
-                   file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep, libsmb2_dep, nfs_dep, elder_terms_launcher_x11_dep])
+                   boxrig_background_dep, canberra_dep, file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep, libsmb2_dep, nfs_dep, elder_terms_launcher_x11_dep])
   if get_option('build_tests') and find_program('xvfb-run', required: false).found()
     wx_modem_test = executable('wx-modem-test', 'tests/cpp/wx-modem-transfer-test.cpp',
       cpp_args: ['-I' + libxyzm_include_dir], link_with: wx_modem, dependencies: [cardio_dep])
     test('wx-modem-stream', wx_modem_test)
+    test('wx-terminal-appearance', find_program('xvfb-run'),
+      args: ['-a', 'bash', files('tests/wx-terminal-appearance.sh'), wx_terminal], timeout: 40)
+    test('wx-terminal-exterior', find_program('xvfb-run'),
+      args: ['-a', 'bash', files('tests/wx-terminal-exterior.sh'), wx_terminal], timeout: 30)
     test('wx-terminal-actions', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-actions.sh'), wx_terminal], timeout: 30)
     test('wx-terminal-profile', find_program('xvfb-run'),

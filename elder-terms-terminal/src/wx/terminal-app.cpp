@@ -14,6 +14,8 @@
 #include <elder-terms/settings/local-session-settings.h>
 #ifdef __WXGTK__
 #include <elder-terms/localization.h>
+#include "../../../shared/src/connection-runtime/widget-background.h"
+#include "../../../elder-terms/src/connection-repository.h"
 #include <gtk/gtk.h>
 #endif
 #include <algorithm>
@@ -126,6 +128,7 @@ class TerminalApp final : public wxApp {
   struct Tab {
     std::weak_ptr<Group> group;
     TerminalSource source;
+    TerminalFrameSettings appearance;
     std::unique_ptr<TerminalHost> terminal;
     wxPanel *panel = nullptr;
     wxToggleButton *button = nullptr;
@@ -289,7 +292,9 @@ class TerminalApp final : public wxApp {
     if (signal == TerminalSignal::bell) {
       if (tab->bell) return;
       tab->bell = true;
+#ifndef __WXGTK__
       wxBell();
+#endif
       tab->pulse.StartOnce(450);
     } else if (signal != TerminalSignal::connection) {
       auto &led = signal == TerminalSignal::sent ? tab->sent : tab->received;
@@ -304,8 +309,15 @@ class TerminalApp final : public wxApp {
     show_activity(tab);
   }
 
+  static void update_border(const GroupPtr &group, const TabPtr &tab) {
+    auto *item = group->frame->GetSizer()->GetItem(tab->panel);
+    item->SetFlag(wxEXPAND | wxLEFT | wxRIGHT | (group->compact ? wxBOTTOM : 0));
+    item->SetBorder(group->frame->FromDIP(tab->appearance.border));
+  }
+
   static void set_compact(const GroupPtr &group, bool compact) {
     group->compact = compact;
+    if (group->selected) update_border(group, group->selected);
     group->status->Show(!compact);
     if (group->caption.compact) group->caption.compact(compact);
     if (auto *menu = group->frame->GetMenuBar()) menu->Check(compact_mode, compact);
@@ -321,6 +333,23 @@ class TerminalApp final : public wxApp {
       item->panel->Show(item == tab);
     }
     auto *window = group->frame;
+    const auto &appearance = tab->appearance;
+    if (group->caption.apply) group->caption.apply(appearance);
+    const auto color = [](const std::optional<RgbColor> &value) {
+      return value ? wxColour(value->red, value->green, value->blue) : wxNullColour;
+    };
+    const auto exterior = color(appearance.colors.exterior_background);
+    window->SetBackgroundColour(exterior);
+    group->status->SetBackgroundColour(exterior);
+#ifdef __WXGTK__
+    const auto foreground = appearance.colors.exterior_background ?
+        color(contrasting_foreground(*appearance.colors.exterior_background)) : wxNullColour;
+    for (auto *child : group->status->GetChildren())
+      if (dynamic_cast<wxStaticText *>(child)) child->SetForegroundColour(foreground);
+#endif
+    group->strip->SetBackgroundColour(exterior);
+    tab->panel->SetBackgroundColour(color(appearance.colors.background));
+    update_border(group, tab);
     const auto &host = tab->terminal;
     for (const auto id : activity_indicator_ids) {
       auto &lamp = group->lamps[activity_indicator_index(id)];
@@ -445,6 +474,7 @@ class TerminalApp final : public wxApp {
     if (!tab->terminal) return false;
     if (const auto *store = std::get_if<SettingsStore>(&tab->source))
       tab->terminal->configure_indicators(*store);
+    tab->appearance = tab->terminal->frame_settings;
     const auto tinted = [](const std::optional<RgbColor> &color) {
       // Both custom states use the brighter template, just as in the GTK view.
       return color ? lamp("green-on.png", color) : wxBitmapBundle{};
@@ -729,6 +759,7 @@ class TerminalApp final : public wxApp {
       remove_tab(tab);
       return false;
     }
+    if (group->tabs.size() == 1 && tab->appearance.compact) set_compact(group, true);
     select(group, tab);
     return true;
   }
@@ -781,7 +812,17 @@ public:
         std::fprintf(stderr, "Cannot open local connection: %s\n", loaded.error.c_str());
         return false;
       }
-      if (argc == 3) return open_terminal(std::move(loaded.store));
+      if (argc == 3) {
+#ifdef __WXGTK__
+        // The small local-shell reader validates command syntax only. Use the
+        // same layered store as the launcher for display and runtime actions.
+        auto profile = load_connection_profile(path);
+        for (const auto &warning : profile.warnings) std::fprintf(stderr, "%s\n", warning.c_str());
+        return profile.loaded && open_terminal(std::move(profile.store));
+#else
+        return open_terminal(std::move(loaded.store));
+#endif
+      }
     }
     std::fputs("Usage: wx-terminal [-c CONNECTION.ini | --launcher [CONFIG_DIR]]\n", stderr);
     return false;

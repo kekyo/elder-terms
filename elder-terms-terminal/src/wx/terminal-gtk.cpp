@@ -12,6 +12,9 @@
 #include "../terminal-view-settings.h"
 #include "../terminal-runtime.h"
 #include "../terminal-transports.h"
+#include "../terminal-background-image.h"
+#include "../terminal-bell.h"
+#include "../terminal-bell-player.h"
 #include "../../../shared/src/connection-runtime/inline-prompt.h"
 #include "../../../elder-terms-file-transfer/src/file-transfer/wx-transfer-window.h"
 #include "../../../elder-terms-file-transfer/src/sftp/sftp-client.h"
@@ -19,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <elder-terms/settings/terminal-settings.h>
+#include <elder-terms/terminal-color-filter.h>
 #include <utility>
 #include <wx/frame.h>
 #include <wx/nativewin.h>
@@ -32,6 +36,16 @@ class GtkTerminalHost final : public TerminalHost {
   GtkWidget *attachment = nullptr;
   TerminalRuntime *runtime = nullptr;
   TerminalLogState *log = nullptr;
+  TerminalBellState *bell = nullptr;
+  TerminalBellPlayer *bell_player = nullptr;
+  bool audible_bell = true;
+  TerminalColorFilterContext colors{};
+  TerminalBackgroundSettings background_settings{TerminalBackgroundMode::opaque, 80, {0, 0, 0}, 0,
+      TerminalCellBackgroundMode::transparent};
+  TerminalBackgroundImageSettings image_settings{"", 100, TerminalBackgroundImageFit::cover};
+  TerminalBackgroundImagePtr background_image;
+  GCancellable *image_cancel = nullptr;
+  std::shared_ptr<bool> alive = std::make_shared<bool>(true);
   WxTransferWindow *files = nullptr;
   wxWindow *panel = nullptr;
   int command_on_release = 0;
@@ -95,7 +109,47 @@ class GtkTerminalHost final : public TerminalHost {
     if (setting_value_source(store, terminal_width_setting_key()) != SettingValueSource::built_in ||
         setting_value_source(store, terminal_height_setting_key()) != SettingValueSource::built_in)
       initial_grid = display;
+    const auto vision = terminal_color_vision_settings(store);
+    const auto links = terminal_link_decorations(store);
+    colors = {general_color_settings(store).background, terminal_color_filter(store), vision.profile,
+        vision.strength / 100.0, {},
+        links.regex == TerminalLinkDecoration::validated || links.osc8 == TerminalLinkDecoration::validated};
+    background_settings = terminal_background_settings(store);
+    image_settings = terminal_background_image_settings(store);
     return apply_terminal_font_and_history(runtime, store, display, std::nullopt);
+  }
+
+  bool configure_appearance(BoxrigGtk3TerminalWidget *widget) {
+    auto *view = boxrig_gtk3_terminal_widget_view(widget);
+    auto *terminal = boxrig_ui_model_terminal(boxrig_ui_view_model(view));
+    if (!prepare_terminal_color_filter(&colors, terminal)) return false;
+    const bool filtered = colors.dim_links || colors.background || colors.filter != TerminalColorFilter::none ||
+        (colors.color_vision != TerminalColorVision::none && colors.color_vision_strength > 0);
+    if (boxrig_ui_view_set_color_filter(view, filtered ? filter_terminal_colors : nullptr,
+            filtered ? &colors : nullptr) != BOXRIG_UI_OK) return false;
+    auto transparency = boxrig_ui_transparency_config_default();
+    const bool alpha = background_settings.mode != TerminalBackgroundMode::opaque || background_image;
+    transparency.request = alpha ? BOXRIG_UI_TRANSPARENCY_PREFERRED : BOXRIG_UI_TRANSPARENCY_OPAQUE;
+    transparency.requested_scopes = BOXRIG_UI_TRANSPARENCY_VIEW_SURFACE;
+    transparency.background_opacity = alpha ?
+        static_cast<uint8_t>((background_settings.opacity * 255 + 50) / 100) : 255;
+    const boxrig_ui_rgba tint{background_settings.tint.red, background_settings.tint.green,
+        background_settings.tint.blue,
+        static_cast<uint8_t>((background_settings.tint_opacity * 255 + 50) / 100)};
+    if (boxrig_gtk3_terminal_widget_set_transparency(widget, &transparency) != BOXRIG_UI_OK ||
+        boxrig_ui_view_set_cell_background_mode(view, background_settings.cell_mode == TerminalCellBackgroundMode::opaque
+            ? BOXRIG_UI_CELL_BACKGROUND_OPAQUE_EXPLICIT : BOXRIG_UI_CELL_BACKGROUND_TRANSPARENT) != BOXRIG_UI_OK ||
+        boxrig_ui_view_set_background_color(view, tint) != BOXRIG_UI_OK) return false;
+    boxrig_ui_background_image native{};
+    if (background_image) {
+      native = {background_image->width, background_image->height, background_image->width * 4,
+          background_image->rgba.size(), background_image->rgba.data(),
+          static_cast<uint8_t>((image_settings.opacity * 255 + 50) / 100),
+          image_settings.fit == TerminalBackgroundImageFit::contain ? BOXRIG_UI_BACKGROUND_CONTAIN :
+          image_settings.fit == TerminalBackgroundImageFit::stretch ? BOXRIG_UI_BACKGROUND_STRETCH :
+          BOXRIG_UI_BACKGROUND_COVER};
+    }
+    return boxrig_ui_view_set_background_image(view, background_image ? &native : nullptr) == BOXRIG_UI_OK;
   }
 
   static void run_action(std::string command, std::vector<std::string> arguments) {
@@ -172,6 +226,13 @@ class GtkTerminalHost final : public TerminalHost {
 
 public:
   ~GtkTerminalHost() override {
+    *alive = false;
+    if (image_cancel) {
+      g_cancellable_cancel(image_cancel);
+      g_object_unref(image_cancel);
+    }
+    destroy_terminal_bell(bell);
+    destroy_terminal_bell_player(bell_player);
     if (prompt) cancel_inline_prompt(prompt);
     if (runtime) destroy_terminal_runtime(runtime);
     destroy_terminal_log(log);
@@ -251,10 +312,19 @@ public:
       std::fputs("Cannot apply terminal layout settings\n", stderr);
       return false;
     }
+    bell_player = create_terminal_bell_player();
+    bell = create_terminal_bell({
+        .set_audible = [this](bool audible) { audible_bell = audible; },
+        .cancel_playback = [this] { cancel_terminal_bell_playback(bell_player); },
+        .play_file = [this](const std::filesystem::path &file) { return play_terminal_bell_file(bell_player, file); },
+        .warning = [](std::string message) { std::fprintf(stderr, "%s\n", message.c_str()); },
+    });
+    apply_terminal_bell_settings(bell, terminal_bell_settings(store));
     configure_actions(store);
     terminal_runtime_set_host_callbacks(runtime, {
         .attached = [this](BoxrigGtk3TerminalWidget *widget) {
           auto *view = boxrig_gtk3_terminal_widget_view(widget);
+          if (!configure_appearance(widget)) g_warning("Cannot set terminal appearance");
           if (apply_terminal_selection_style(view) != BOXRIG_UI_OK ||
               boxrig_ui_view_set_rectangular_copy_policy(view, trim_block_copy
                   ? BOXRIG_UI_RECTANGULAR_COPY_TRIM_TRAILING_SPACES
@@ -302,7 +372,11 @@ public:
         .title = [this](std::string title) {
           if (title_changed) title_changed(title);
         },
-        .bell = [this] { if (signal) signal(TerminalSignal::bell); },
+        .bell = [this] {
+          if (audible_bell) gdk_display_beep(gtk_widget_get_display(GTK_WIDGET(terminal_runtime_widget(runtime))));
+          else ring_terminal_bell(bell);
+          if (signal) signal(TerminalSignal::bell);
+        },
         .mouse = [this](const boxrig_mouse_event *event, const boxrig_ui_hit_test_result *hit) {
           if (event->button == BOXRIG_MOUSE_BUTTON_RIGHT && event->action == BOXRIG_MOUSE_RELEASE) {
             copy_link = {};
@@ -317,6 +391,31 @@ public:
         },
         .transfer_runner = run_modem_session,
     });
+    terminal_runtime_set_prepare_frame_callback(runtime, [this] {
+      if (colors.filter != TerminalColorFilter::reverse_palette) return;
+      auto *view = boxrig_gtk3_terminal_widget_view(terminal_runtime_widget(runtime));
+      const auto previous = colors.reverse_palette;
+      if (!prepare_terminal_color_filter(&colors, boxrig_ui_model_terminal(boxrig_ui_view_model(view)))) {
+        g_warning("Cannot prepare terminal color palette");
+      } else if (previous != colors.reverse_palette && boxrig_ui_view_invalidate_colors(view) != BOXRIG_UI_OK) {
+        g_warning("Cannot update terminal color palette");
+      }
+    });
+    if (!image_settings.path.empty()) {
+      image_cancel = g_cancellable_new();
+      load_terminal_background_image(image_settings.path, image_cancel,
+          [this, owner = std::weak_ptr<bool>(alive)](TerminalBackgroundImagePtr image, std::string error) {
+            if (owner.expired()) return;
+            if (!error.empty()) {
+              std::fprintf(stderr, "Background image: %s\n", error.c_str());
+              return;
+            }
+            background_image = std::move(image);
+            if (!configure_appearance(terminal_runtime_widget(runtime)))
+              g_warning("Cannot set terminal background image");
+            terminal_runtime_refresh(runtime);
+          });
+    }
     can_copy = [this] {
       boxrig_ui_selection selection{};
       auto *view = boxrig_gtk3_terminal_widget_view(terminal_runtime_widget(runtime));

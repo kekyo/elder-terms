@@ -42,26 +42,6 @@ struct TerminalBackground {
   TerminalBackgroundImageLoader loader;
 };
 
-static void select_visual(GtkWidget *window, GdkScreen *, gpointer) {
-  if (gtk_widget_get_realized(window)) return;
-  if (auto *visual = gdk_screen_get_rgba_visual(gtk_widget_get_screen(window)))
-    gtk_widget_set_visual(window, visual);
-}
-
-void prepare_terminal_background_window(GtkWidget *window) {
-  select_visual(window, nullptr, nullptr);
-  g_signal_connect(window, "screen-changed", G_CALLBACK(select_visual), nullptr);
-  gtk_widget_set_app_paintable(window, TRUE);
-  g_signal_connect(window, "draw", G_CALLBACK(+[](GtkWidget *, cairo_t *cr, gpointer) {
-    // Replace the previous frame's alpha too when toggling back to transparency.
-    cairo_save(cr);
-    cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
-    cairo_paint(cr);
-    cairo_restore(cr);
-    return FALSE;
-  }), nullptr);
-}
-
 static void update_opaque_region(GtkWidget *window, gpointer) {
   if (auto *surface = gtk_widget_get_window(window)) gdk_window_set_opaque_region(surface, nullptr);
 }

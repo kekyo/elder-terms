@@ -8,6 +8,7 @@
 #include "../terminal-transfer.h"
 #include "../../../shared/src/connection-runtime/activity-indicator-id.h"
 #include <elder-terms/settings/general-settings.h>
+#include <elder-terms/settings/terminal-settings.h>
 #include <elder-terms/settings/local-session-settings.h>
 #include <filesystem>
 #include <functional>
@@ -46,6 +47,20 @@ enum class TerminalSignal {
   bell
 };
 
+/** Per-session appearance retained while switching tabs or reconnecting. */
+struct TerminalFrameSettings {
+  /** Preset identifier or image file. */
+  std::string icon = "default";
+  /** Exterior and content colors, or system defaults. */
+  GeneralColorSettings colors;
+  /** Width in logical pixels, zero when hidden. */
+  int border = 0;
+  /** Whether to start without the full status bar. */
+  bool compact = false;
+  /** Visual BEL and receive strengths. */
+  TerminalTitlebarEffectsSettings effects{TitlebarEffectStrength::medium, TitlebarEffectStrength::medium};
+};
+
 /** A live shell with a native display owned by the current UI thread. */
 struct TerminalHost {
   /** Whether the current transport accepts input. */
@@ -60,11 +75,21 @@ struct TerminalHost {
   std::optional<RgbColor> on_color;
   /** Optional replacement for the original unlit lamp. */
   std::optional<RgbColor> off_color;
+  /** Window preferences from the most recent connection. */
+  TerminalFrameSettings frame_settings;
   /**
-   * Reads lamp visibility and tints from the resolved profile.
+   * Reads window preferences and lamp tints from the resolved profile.
    * @param store Effective connection settings.
    */
   void configure_indicators(const SettingsStore &store) {
+#ifndef _WIN32
+    frame_settings = {
+        .icon = general_connection_icon(store),
+        .colors = general_color_settings(store),
+        .border = general_show_border(store) ? general_border_width(store) : 0,
+        .compact = general_compact_mode(store),
+        .effects = terminal_titlebar_effects_settings(store)};
+#endif
     show_indicators = general_show_indicators(store);
     on_color = general_indicator_color(store);
     off_color = general_indicator_off_color(store);

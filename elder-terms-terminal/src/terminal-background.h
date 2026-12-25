@@ -6,14 +6,13 @@
 #pragma once
 
 #include "main-window.h"
+#include "terminal-background-window.h"
 #include "terminal-background-image.h"
 #include <boxrig/ui/background_effect.h>
 
 namespace elder_terms {
 /** Application-owned background composition for one terminal window. */
 struct TerminalBackground;
-/** @param window Top-level GTK window, before realization. Selects an RGBA visual when available. */
-void prepare_terminal_background_window(GtkWidget *window);
 /** @param window Stable application window, borrowed through destruction.
  * @param loader Image decoder dependency. @returns Owned background state. */
 TerminalBackground *create_terminal_background(MainWindow *window,

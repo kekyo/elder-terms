@@ -11,6 +11,8 @@ class wxFrame;
 
 namespace elder_terms {
 
+struct TerminalFrameSettings;
+
 /** Requests a menu from a title bar button after native dispatch. */
 enum class TerminalMenu {
   /** Window, clipboard and tab operations. */
@@ -36,6 +38,8 @@ struct TerminalCaption {
   std::function<void()> receive;
   /** Announce the selected terminal's bell without changing the window focus. */
   std::function<void()> bell;
+  /** Applies the selected connection’s icon, color and notification preferences. */
+  std::function<void(const TerminalFrameSettings &)> apply = {};
 };
 
 /**

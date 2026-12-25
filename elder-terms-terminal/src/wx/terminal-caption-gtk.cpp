@@ -4,6 +4,10 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "terminal-caption.h"
+#include "terminal-host.h"
+#include "../terminal-background-window.h"
+#include "../../../shared/src/connection-runtime/widget-background.h"
+#include <elder-terms/connection-icon-image.h>
 #include "../../../shared/src/connection-runtime/compact-header.h"
 #include "../../../shared/src/connection-runtime/titlebar-effects.h"
 #include <wx/frame.h>
@@ -12,9 +16,39 @@ namespace elder_terms {
 
 static constexpr const char *header_style = "elder-terms-wx-header";
 
+static void restore_decoration_layout(GtkWidget *window, gpointer header) {
+  // The connection image and menu are supplied explicitly. Retain the
+  // desktop's placement of the remaining window controls on either side.
+  gchar *layout = nullptr;
+  g_object_get(gtk_widget_get_settings(GTK_WIDGET(window)), "gtk-decoration-layout", &layout, nullptr);
+  if (layout) {
+    std::string controls;
+    const std::string original(layout);
+    for (size_t offset = 0; offset < original.size();) {
+      const auto end = original.find_first_of(",:", offset);
+      const auto name = original.substr(offset, end - offset);
+      if (!name.empty() && name != "icon" && name != "menu") {
+        if (!controls.empty() && controls.back() != ':') controls += ',';
+        controls += name;
+      }
+      if (end == std::string::npos) break;
+      if (original[end] == ':') controls += ':';
+      offset = end + 1;
+    }
+    gtk_header_bar_set_decoration_layout(GTK_HEADER_BAR(header), controls.c_str());
+    g_free(layout);
+  }
+}
+
 TerminalCaption create_terminal_caption(wxFrame &frame) {
   auto *window = GTK_WINDOW(frame.GetHandle());
+  prepare_terminal_background_window(GTK_WIDGET(window));
   auto *header = gtk_header_bar_new();
+  auto *icon = gtk_image_new();
+  gtk_header_bar_pack_start(GTK_HEADER_BAR(header), icon);
+  gtk_widget_show(icon);
+  // wxGTK sets its own decoration layout during realization.
+  g_signal_connect_after(window, "map", G_CALLBACK(restore_decoration_layout), header);
   gtk_header_bar_set_has_subtitle(GTK_HEADER_BAR(header), FALSE);
   gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(header), TRUE);
   const auto button = [&](const char *icon, const wxString &tip, GCallback clicked) {
@@ -49,6 +83,19 @@ TerminalCaption create_terminal_caption(wxFrame &frame) {
     },
     .receive = [header] { notify_titlebar_receive(header); },
     .bell = [header] { notify_titlebar_bell(header); },
+    .apply = [window, header, icon, background = std::shared_ptr<GtkCssProvider>()](
+                 const TerminalFrameSettings &settings) mutable {
+      set_connection_window_icon(window, GTK_IMAGE(icon), settings.icon, 24);
+      set_titlebar_effect_strengths(header, settings.effects.bell, settings.effects.receive);
+      auto *style = gtk_widget_get_style_context(header);
+      if (background) gtk_style_context_remove_provider(style, GTK_STYLE_PROVIDER(background.get()));
+      background.reset();
+      if (const auto &color = settings.colors.exterior_background) {
+        background.reset(create_widget_background_provider(*color, "terminal title bar"), g_object_unref);
+        if (background) gtk_style_context_add_provider(style, GTK_STYLE_PROVIDER(background.get()),
+                                                       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 2);
+      }
+    },
   };
 }
 
