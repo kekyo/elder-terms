@@ -232,8 +232,10 @@ static void add_theme(ThemeEditorState *state, bool duplicate) {
   const auto index = state->list->Append(
       wxString::FromUTF8(state->catalog.themes.back().name));
   show_theme(state, index);
-  state->name->SetFocus();
-  state->name->SelectAll();
+  if (state->name->IsShownOnScreen()) {
+    state->name->SetFocus();
+    state->name->SelectAll();
+  }
 }
 
 static wxWindow *create_themes_page(wxNotebook *pages,
@@ -244,7 +246,8 @@ static wxWindow *create_themes_page(wxNotebook *pages,
   auto *left = new wxBoxSizer(wxVERTICAL);
   state->list = new wxListBox(page, wxID_ANY);
   state->list->SetName("themes-list");
-  state->list->SetMinSize(wxSize(page->FromDIP(180), -1));
+  state->list->Hide();
+  state->list->SetMinSize(page->FromDIP(wxSize(180, 180)));
   left->Add(state->list, 1, wxEXPAND);
   auto *actions = new wxBoxSizer(wxHORIZONTAL);
   auto *add = new wxButton(page, wxID_ANY, wx_ui_text("New"));
@@ -279,7 +282,7 @@ static wxWindow *create_themes_page(wxNotebook *pages,
   enable_scrolling_when_sized(*scroll, gap);
   scroll->Hide();
   right->Add(scroll, 1, wxEXPAND);
-  layout->Add(right, 1, wxEXPAND);
+  layout->Add(right, 1, wxEXPAND)->SetMinSize(page->FromDIP(wxSize(650, 350)));
   page->SetSizer(layout);
 
   std::map<std::string, wxPanel *> sections;
@@ -311,7 +314,7 @@ static wxWindow *create_themes_page(wxNotebook *pages,
     auto *line = new wxBoxSizer(wxHORIZONTAL);
     const bool multiple = std::holds_alternative<std::vector<std::string>>(entry.value);
     auto *text = new wxTextCtrl(tab, wxID_ANY, "", wxDefaultPosition,
-                                wxDefaultSize, multiple ? wxTE_MULTILINE | wxTE_NO_VSCROLL : 0);
+                                wxDefaultSize, multiple ? wxTE_MULTILINE : 0);
     if (multiple) text->SetMinSize(tab->FromDIP(wxSize(120, 70)));
     text->SetName(wxString::FromUTF8("theme-" + key.section + "-" + key.name));
     line->Add(text, 1, wxALIGN_CENTER_VERTICAL);
@@ -440,9 +443,19 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
   pages->AddPage(create_themes_page(pages, themes, gap), wx_ui_text("Themes"));
   pages->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED,
       [pages, defaults_scroll, themes](wxBookCtrlEvent &event) {
-        defaults_scroll->Show(event.GetSelection() == 1);
-        themes->scroll->Show(event.GetSelection() == 2);
-        pages->Layout();
+        defaults_scroll->Hide();
+        themes->scroll->Hide();
+        themes->list->Hide();
+        const auto selected = event.GetSelection();
+        pages->CallAfter([pages, defaults_scroll, themes, selected] {
+          if (pages->GetSelection() != selected) return;
+          defaults_scroll->Show(selected == 1);
+          themes->scroll->Show(selected == 2);
+          themes->list->Show(selected == 2);
+          pages->GetPage(selected)->Layout();
+          themes->list->GetParent()->Layout();
+          pages->Layout();
+        });
         event.Skip();
       });
   fields->reserve(draft->entries.size());
@@ -456,7 +469,7 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
     auto *line = new wxBoxSizer(wxHORIZONTAL);
     const bool multiple = std::holds_alternative<std::vector<std::string>>(entry.value);
     auto *text = new wxTextCtrl(page, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
-                                multiple ? wxTE_MULTILINE | wxTE_NO_VSCROLL : 0);
+                                multiple ? wxTE_MULTILINE : 0);
     if (multiple) text->SetMinSize(page->FromDIP(wxSize(120, 70)));
     text->SetName(wxString::FromUTF8("global-" + key.section + "-" + key.name));
     text->ChangeValue(wxString::FromUTF8(entry.invalid_raw_value

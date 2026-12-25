@@ -24,6 +24,13 @@ static wxWindow *find_named(wxWindow *root, const wxString &name) {
   return nullptr;
 }
 
+static wxNotebook *find_notebook(wxWindow *root) {
+  if (auto *notebook = dynamic_cast<wxNotebook *>(root)) return notebook;
+  for (auto *child : root->GetChildren())
+    if (auto *found = find_notebook(child)) return found;
+  return nullptr;
+}
+
 static void click(wxWindow *window) {
   wxCommandEvent event(wxEVT_BUTTON, window->GetId());
   event.SetEventObject(window);
@@ -86,11 +93,21 @@ public:
     click(remove);
     if (list->GetCount() != 2)
       fail("Unused theme could not be deleted\n");
-    wxTimer timer(&dialog);
+    auto *pages = find_notebook(&dialog);
+    if (!pages || pages->GetPageText(0) != "Application" ||
+        pages->GetPageText(1) != "Connection defaults" ||
+        pages->GetPageText(2) != "Themes")
+      fail("Application settings pages are out of order\n");
+    wxTimer show_timer(&dialog);
+    wxTimer save_timer(&dialog);
+    dialog.Bind(wxEVT_TIMER, [pages](wxTimerEvent &) {
+      pages->SetSelection(2);
+    }, show_timer.GetId());
     dialog.Bind(wxEVT_TIMER, [&dialog](wxTimerEvent &) {
       click(dialog.FindWindow(wxID_SAVE));
-    }, timer.GetId());
-    timer.StartOnce(100);
+    }, save_timer.GetId());
+    show_timer.StartOnce(100);
+    save_timer.StartOnce(200);
     const auto result = dialog.ShowModal();
     std::ifstream file(root / "theme.ini");
     const std::string saved(std::istreambuf_iterator<char>(file), {});
