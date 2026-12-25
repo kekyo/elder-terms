@@ -1087,6 +1087,7 @@ if wxgtk_dep.found()
       endif
     endif
     foreach scenario : [['http', 'download'], ['http', 'cancel'], ['https', 'approve'],
+                        ['http', 'context-file'], ['http', 'context-directory'], ['http', 'context-expand'],
                         ['https', 'cancel'], ['https', 'reject'], ['webdav', 'roundtrip'],
                         ['webdav', 'cancel'], ['webdav', 'collision'], ['http', 'readonly']]
       test('wx-' + scenario[0] + '-' + scenario[1], find_program('xvfb-run'),

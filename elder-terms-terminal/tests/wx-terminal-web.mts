@@ -66,13 +66,23 @@ const body = new Promise<void>((resolve) => {
 const listener: RequestListener = (request, response) => {
   const url = decodeURIComponent(request.url ?? '');
   requests.push(url);
+  const html = '<a href="inside.bin">inside</a>';
   if (url === '/pub/') {
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     response.end(
-      '<a href="../unrelated.bin">outside</a><a href="' +
+      (decision.startsWith('context-') ? '<a href="nested.html">nested</a>' : '') +
+        '<a href="../unrelated.bin">outside</a><a href="' +
         encodeURIComponent(name) +
         '">download</a>'
     );
+  } else if (url === '/pub/nested.html') {
+    response.writeHead(200, {
+      'Content-Type': decision === 'context-expand' ? 'text/plain' : 'text/html',
+    });
+    response.end(html);
+  } else if (url === '/pub/inside.bin') {
+    response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+    response.end(payload);
   } else if (url === '/pub/' + name) {
     response.writeHead(200, {
       'Content-Type': 'application/octet-stream',
@@ -175,7 +185,28 @@ try {
   }
   if (decision !== 'reject') {
     await windows(service + ' - elder-terms');
-    if (storage && (decision === 'cancel' || decision === 'collision')) {
+    if (decision === 'context-directory' || decision === 'context-file') {
+      const directory = decision === 'context-directory';
+      await keys('ctrl+2', 'Home', 'shift+F10', directory ? 'd' : 'f');
+      await windows('Downloaded - HTTP');
+      const target = join(local, 'nested.html');
+      if (directory) {
+        assert.deepEqual(await readFile(join(target, 'inside.bin')), payload);
+      } else {
+        assert.equal(await readFile(target, 'utf8'), '<a href="inside.bin">inside</a>');
+      }
+      assert.equal(requests.includes('/pub/inside.bin'), directory);
+      assert(!requests.includes('/unrelated.bin'));
+    } else if (decision === 'context-expand') {
+      await keys('ctrl+2', 'Home', 'shift+F10', 'e');
+      await windows('/pub/nested.html - HTTP');
+      assert(requests.includes('/pub/nested.html'));
+      await keys('ctrl+2', 'Home', 'ctrl+d');
+      await windows('Downloaded - HTTP');
+      assert.deepEqual(await readFile(join(local, 'inside.bin')), payload);
+      assert(requests.includes('/pub/inside.bin'));
+      assert(!requests.includes('/unrelated.bin'));
+    } else if (storage && (decision === 'cancel' || decision === 'collision')) {
       await keys('ctrl+1', 'Home', 'ctrl+u');
       if (decision === 'cancel') {
         await storage.uploadHeld;
