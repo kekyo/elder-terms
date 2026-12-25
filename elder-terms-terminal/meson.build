@@ -1147,6 +1147,11 @@ if wxgtk_dep.found()
     test('wx-launcher-about', find_program('xvfb-run'),
       args: ['-a', wx_launcher_about_test], timeout: 30,
       env: ['DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/elder-terms-wx-tray-no-bus', 'NO_AT_BRIDGE=1'])
+    wx_launcher_rules_test = executable('wx-launcher-rules-test',
+      ['../elder-terms/tests/wx-launcher-rules-test.cpp'], link_with: wx_launcher_library,
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+    test('wx-launcher-rules', find_program('xvfb-run'),
+      args: ['-a', wx_launcher_rules_test], timeout: 30)
     wx_launcher_settings_test = executable('wx-launcher-settings-test',
       ['../elder-terms/tests/wx-launcher-settings-test.cpp'], link_with: wx_launcher_library,
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
