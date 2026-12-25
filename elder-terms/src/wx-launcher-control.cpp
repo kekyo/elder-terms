@@ -5,6 +5,7 @@
 
 #include "wx-launcher-control.h"
 #include "wx-local-launcher.h"
+#include "wx-launcher-desktop.h"
 #include "control-server.h"
 #include "control-socket.h"
 #include "../../elder-terms-terminal/src/wx/terminal-dispatcher.h"
@@ -121,7 +122,7 @@ public:
               request.command == ControlCommand::open_settings ? wxID_PREFERENCES : wxID_ABOUT));
           co_return {true, false, ""};
         case ControlCommand::setup:
-          co_return {false, false, "Hotkey setup is unavailable"};
+          co_return setup_wx_launcher_hotkeys();
         case ControlCommand::autostart:
           co_return {true, false, ""};
       }

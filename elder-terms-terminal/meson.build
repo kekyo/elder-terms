@@ -905,11 +905,16 @@ if wxgtk_dep.found()
     '../elder-terms/src/wx-launcher-rules.cpp',
     '../elder-terms/src/wx-launcher-global.cpp',
     '../elder-terms/src/wx-launcher-desktop.cpp',
+    '../elder-terms/src/hotkey-backend.cpp',
+    '../elder-terms/src/hotkey-setup.cpp',
+    '../elder-terms/src/tray-backend.cpp',
     '../elder-terms/src/wx-serial-ports.cpp',
     '../elder-terms/src/connection-catalog.cpp',
   ]
   wx_launcher_library = static_library('wx-launcher-ui', wx_launcher_sources,
-    dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+    include_directories: [elder_terms_launcher_include_dir, include_directories('../shared')],
+    dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep,
+                   elder_terms_launcher_xml_dep])
   wx_dock_deps = [dependency('x11'), dependency('xext'), dependency('xtst'), dependency('xfixes')]
   wx_shell_sources = ['src/terminal-dock-bus.cpp', 'src/titlebar-dock.cpp', 'src/dock-feedback.c',
                       'src/terminal-log.cpp', '../elder-terms/src/wx-launcher-control.cpp',
@@ -1073,8 +1078,7 @@ if wxgtk_dep.found()
     test('wx-remote-editor', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-remote-editor.sh'), wx_terminal], timeout: 30)
     wx_desktop_test = executable('wx-desktop-test',
-      ['../elder-terms/tests/wx-launcher-desktop-test.cpp', '../elder-terms/src/wx-launcher-desktop.cpp',
-       '../elder-terms/src/connection-catalog.cpp'],
+      ['../elder-terms/tests/wx-launcher-desktop-test.cpp'], link_with: wx_launcher_library,
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-desktop', wx_desktop_test)
     if find_program('kwin_x11', required: false).found() and find_program('dbus-run-session', required: false).found() and find_program('xprop', required: false).found()
@@ -1125,6 +1129,18 @@ if wxgtk_dep.found()
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-launcher-new-window', find_program('xvfb-run'),
       args: ['-a', wx_launcher_new_window_test], timeout: 30)
+    wx_launcher_tray_test = executable('wx-launcher-tray-test',
+      ['../elder-terms/tests/wx-launcher-tray-test.cpp'], link_with: wx_launcher_library,
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+    test('wx-launcher-tray', find_program('xvfb-run'),
+      args: ['-a', wx_launcher_tray_test], timeout: 30,
+      env: ['DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/elder-terms-wx-tray-no-bus', 'NO_AT_BRIDGE=1'])
+    wx_launcher_about_test = executable('wx-launcher-about-test',
+      ['../elder-terms/tests/wx-launcher-about-test.cpp'], link_with: wx_launcher_library,
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+    test('wx-launcher-about', find_program('xvfb-run'),
+      args: ['-a', wx_launcher_about_test], timeout: 30,
+      env: ['DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/elder-terms-wx-tray-no-bus', 'NO_AT_BRIDGE=1'])
     wx_launcher_settings_test = executable('wx-launcher-settings-test',
       ['../elder-terms/tests/wx-launcher-settings-test.cpp'], link_with: wx_launcher_library,
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
@@ -1166,6 +1182,10 @@ if wxgtk_dep.found()
       test('wx-terminal-information', find_program('xvfb-run'),
         args: ['-a', 'dbus-run-session', '--', 'bash', files('tests/wx-terminal-information.sh'), wx_terminal, wx_labels], timeout: 30)
     endif
+    test('wx-launcher-hotkey-setup', find_program('xvfb-run'),
+      args: ['-a', 'bash', files('tests/wx-launcher-hotkey-setup.sh'), wx_terminal, etctl], timeout: 35)
+    test('wx-launcher-connection-hotkeys', find_program('xvfb-run'),
+      args: ['-a', 'bash', files('tests/wx-launcher-connection-hotkeys.sh'), wx_terminal], timeout: 45)
     test('wx-launcher-control', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-launcher-control.sh'), wx_terminal, etctl], timeout: 45)
     test('wx-terminal-join', find_program('xvfb-run'),

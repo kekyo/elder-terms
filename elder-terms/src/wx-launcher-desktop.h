@@ -16,6 +16,8 @@ class wxMenuBar;
 
 namespace elder_terms {
 
+struct ControlReply;
+
 /** A desktop-wide shortcut expressible by the active native backend. */
 struct WxLauncherHotkey {
   /** wxWidgets modifier mask. */
@@ -40,6 +42,10 @@ public:
   virtual bool start_hidden() const = 0;
   /** Returns whether closing the launcher should hide it in the tray. */
   virtual bool hide_on_close() const = 0;
+  /** Reloads saved global and connection shortcut settings. */
+  virtual void refresh() = 0;
+  /** Describes the active global shortcut registration transport and result. */
+  virtual std::string hotkey_status_text() const = 0;
 };
 
 /**
@@ -53,5 +59,11 @@ public:
 std::unique_ptr<WxLauncherDesktop> create_wx_launcher_desktop(
     wxFrame &frame, wxMenuBar &bar, const std::filesystem::path &global_path,
     std::function<void(const std::filesystem::path &)> open_profile);
+
+/** Refreshes the resident launcher's list of open terminal windows. */
+void refresh_wx_launcher_desktop_windows();
+
+/** Reports the active shortcut backend or configures a supported compositor fallback. */
+ControlReply setup_wx_launcher_hotkeys();
 
 } // namespace elder_terms

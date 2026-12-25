@@ -17,6 +17,7 @@
 #include <elder-terms/localization.h>
 #include "application-version-config.h"
 #include "../../../elder-terms/src/wx-launcher-control.h"
+#include "../../../elder-terms/src/wx-launcher-desktop.h"
 #include "../terminal-session-detail.h"
 #include "../terminal-new-window.h"
 #include "wx-terminal-dock.h"
@@ -226,7 +227,12 @@ class TerminalApp final : public wxApp {
         tab->button->SetLabelText(title.Left(24));
     }
     if (group->selected != tab) return;
-    if (group->frame->GetTitle() != title) group->frame->SetTitle(title);
+    if (group->frame->GetTitle() != title) {
+      group->frame->SetTitle(title);
+#ifdef __WXGTK__
+      refresh_wx_launcher_desktop_windows();
+#endif
+    }
     const bool sending = host && host->sending_text;
     const auto message = paused ? wxString::FromUTF8(host->disconnect_reason) :
         host && !host->send_status.empty() ? wxString::FromUTF8(host->send_status) : tab->identity;
@@ -349,7 +355,12 @@ class TerminalApp final : public wxApp {
       group->caption.transfer(live && (tab->terminal->send_text_file ||
           tab->terminal->show_files || tab->terminal->start_modem));
     window->Layout();
-    if (!window->IsShown()) window->Show();
+    if (!window->IsShown()) {
+      window->Show();
+#ifdef __WXGTK__
+      refresh_wx_launcher_desktop_windows();
+#endif
+    }
     if (live) tab->terminal->focus();
     else if (tab->retry) tab->retry->SetFocus();
   }
@@ -399,6 +410,9 @@ class TerminalApp final : public wxApp {
     if (groups.empty()) publish_terminal_dock_window(false);
 #endif
     group->frame->Destroy();
+#ifdef __WXGTK__
+    refresh_wx_launcher_desktop_windows();
+#endif
     if (!groups.empty()) SetTopWindow(groups.back()->frame);
     else update_top_window();
   }
@@ -783,6 +797,7 @@ class TerminalApp final : public wxApp {
     auto group = std::make_shared<Group>();
     auto *window = new wxFrame(nullptr, wxID_ANY, wxString());
     group->frame = window;
+    window->SetName("elder-terms-terminal");
     group->caption = create_terminal_caption(*window);
 #ifdef __WXGTK__
     enable_docking(group);

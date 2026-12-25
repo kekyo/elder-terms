@@ -26,7 +26,7 @@ INI
 app=$!
 xmessage -name elder-terms-desktop-probe other > "$temp/other.log" 2>&1 &
 other=$!
-launcher=$(timeout 15 xdotool search --sync --onlyvisible --name 'New connection - elder-terms' | head -1)
+launcher=$(timeout 15 xdotool search --sync --onlyvisible --all --pid "$app" --name ' - elder-terms$' | head -1)
 other_window=$(timeout 15 xdotool search --sync --onlyvisible --name elder-terms-desktop-probe | head -1)
 xdotool windowfocus --sync "$other_window"
 [[ $(xdotool getwindowfocus) == "$other_window" ]]
@@ -38,6 +38,7 @@ for attempt in {1..50}; do
 done
 if [[ $(xdotool getwindowfocus) != "$launcher" ]]; then
   cat "$temp/launcher.log" >&2
+  echo "Expected focus $launcher; actual $(xdotool getwindowfocus) ($(xdotool getwindowfocus getwindowname))" >&2
   echo 'X11 launcher hotkey did not focus the launcher' >&2
   exit 1
 fi
@@ -53,12 +54,12 @@ tray=$(timeout 5 xdotool search --sync --onlyvisible --name '^stalonetray$' | he
 "$binary" --launcher "$temp" >> "$temp/launcher.log" 2>&1 &
 app=$!
 timeout 5 xdotool search --sync --onlyvisible --all --pid "$app" --name '^wx-terminal$' >/dev/null
-if xdotool search --onlyvisible --name 'New connection - elder-terms'; then
+if xdotool search --onlyvisible --all --pid "$app" --name ' - elder-terms$'; then
   echo 'Tray startup unexpectedly showed the launcher' >&2
   exit 1
 fi
 xdotool mousemove --window "$tray" 16 16 click 1
-launcher=$(timeout 5 xdotool search --sync --onlyvisible --name 'New connection - elder-terms' | head -1)
+launcher=$(timeout 5 xdotool search --sync --onlyvisible --all --pid "$app" --name ' - elder-terms$' | head -1)
 # Build the tray list on demand, including profiles saved by another process.
 mkdir -p "$temp/connections"
 cat > "$temp/tray-shell" <<'PEER'

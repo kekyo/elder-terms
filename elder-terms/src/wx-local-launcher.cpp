@@ -14,6 +14,7 @@
 #include "../../elder-terms-terminal/src/wx/terminal-host.h"
 #include "../../shared/src/settings/settings-path.h"
 #include <elder-terms/settings.h>
+#include <elder-terms/application-version.h>
 
 #include <algorithm>
 #include <array>
@@ -600,6 +601,7 @@ class LocalLauncher final : public wxFrame {
   void reload() {
     dirty = false;
     refresh_list();
+    if (desktop) desktop->refresh();
     const int index = selected_index();
     select(index == wxNOT_FOUND && !profiles.empty() ? 0 : index);
   }
@@ -1167,6 +1169,7 @@ public:
           WxLauncherGlobalDialog dialog(this, directory.parent_path() / "global.ini",
                                         selected_settings_theme(store));
           if (dialog.ShowModal() == wxID_SAVE) {
+            if (desktop) desktop->refresh();
             SettingsStore defaults;
             std::string reason;
             if (!load_launcher_store(&defaults, directory.parent_path() / "global.ini",
@@ -1186,7 +1189,10 @@ public:
           break;
         }
         case wxID_ABOUT:
-          wxMessageBox(_("A terminal application inspired by personal computing in the 1990s."),
+          wxMessageBox(_("A terminal application inspired by personal computing in the 1990s.") +
+                       "\n" + wxString::Format(_("Version %s"), application_version()) +
+                       "\n" + wxString::FromUTF8(desktop ? desktop->hotkey_status_text() :
+                           "Global shortcuts: unavailable"),
                        wx_ui_text("About elder-terms"), wxOK | wxICON_INFORMATION, this);
           break;
         case wxID_EXIT:
