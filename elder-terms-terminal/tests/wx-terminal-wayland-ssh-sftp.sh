@@ -193,8 +193,9 @@ xdotool key ctrl+Tab
 send_line first-before
 
 before_surfaces=$(grep -c 'get_toplevel(' "$temp/terminal.err")
-# Weston places the first frame at the same output position throughout this test.
-xdotool mousemove 620 142 click 1
+# The left edge stays fixed in Weston. The tab list changes the frame width.
+width=$(sed -n 's/.*set_window_geometry([^,]*, [^,]*, \([0-9]*\), .*/\1/p' "$temp/terminal.err" |tail -1)
+xdotool mousemove "$((196+width-151))" 142 click 1
 xdotool key Down Down Down Return
 timeout 15 bash -c 'until [[ $(grep -c "get_toplevel(" "$1") -gt $2 ]]; do sleep .05; done' \
   _ "$temp/terminal.err" "$before_surfaces"
@@ -204,11 +205,11 @@ sleep .3
 xdotool mousemove 400 300 click 1
 send_line detached
 [[ $(cat "$temp/session-pid") == "$session_pid" ]]
-xdotool mousemove 720 300 click 1
+xdotool mousemove "$((196+width-40))" 300 click 1
 send_second_line second-detached
 [[ $(cat "$temp/second-session-pid") == "$second_pid" ]]
 xdotool mousemove 100 300 click 1
-xdotool mousemove 500 80 click 1
+xdotool mousemove "$((76+width-151))" 181 click 1
 xdotool key Down Down Return
 timeout 15 bash -c 'until [[ $(grep -Fc '\''set_title("ssh-detached")'\'' "$1") -gt 1 ]]; do sleep .05; done' \
   _ "$temp/terminal.err"
