@@ -17,6 +17,7 @@
 #ifdef __WXGTK__
 #include <elder-terms/localization.h>
 #include "application-version-config.h"
+#include "../../../elder-terms/src/wx-connection-icon.h"
 #include "../../../elder-terms/src/wx-launcher-control.h"
 #include "../../../elder-terms/src/wx-launcher-desktop.h"
 #include "../terminal-session-detail.h"
@@ -165,7 +166,12 @@ class TerminalApp final : public wxApp {
     TerminalFrameSettings appearance;
     std::unique_ptr<TerminalHost> terminal;
     wxPanel *panel = nullptr;
+    wxPanel *row = nullptr;
     wxToggleButton *button = nullptr;
+#ifdef __WXGTK__
+    cardio::cancellation_source icon_load;
+    ~Tab() { (void)icon_load.cancel(); }
+#endif
     wxButton *retry = nullptr;
     wxString title = "elder-terms";
     wxString identity;
@@ -367,11 +373,30 @@ class TerminalApp final : public wxApp {
     else if (tab->retry) tab->retry->SetFocus();
   }
 
+#ifdef __WXGTK__
+  static void update_tab_icon(const TabPtr &tab) {
+    if (!tab->button) return;
+    (void)tab->icon_load.cancel();
+    const auto edge = tab->button->FromDIP(18);
+    const auto &icon = tab->appearance.icon;
+    tab->button->SetBitmap(wx_connection_thumbnail(icon, edge));
+    if (!icon.starts_with("file:")) return;
+    tab->icon_load = cardio::cancellation_source{};
+    cardio::fire_and_forget(load_wx_connection_image(icon, tab->icon_load.get_cancellation(),
+        [button = wxWeakRef<wxToggleButton>(tab->button), edge](const wxBitmap &bitmap, const wxString &) {
+      if (button && bitmap.IsOk())
+        button->SetBitmap(wxBitmap(bitmap.ConvertToImage().Scale(edge, edge, wxIMAGE_QUALITY_HIGH)));
+    }));
+  }
+#endif
+
   void attach(const GroupPtr &group, const TabPtr &tab, std::size_t position) {
     position = std::min(position, group->tabs.size());
     group->tabs.insert(group->tabs.begin() + position, tab);
     tab->group = group;
-    auto *button = new wxToggleButton(group->strip, wxID_ANY, "");
+    auto *row = tab->row = new wxPanel(group->strip);
+    auto *line = new wxBoxSizer(wxHORIZONTAL);
+    auto *button = new wxToggleButton(row, wxID_ANY, "");
     button->SetLabelText(tab->title.Left(24));
     button->SetToolTip(tab->title);
     button->Bind(wxEVT_TOGGLEBUTTON, [this, weak = std::weak_ptr<Tab>(tab)](wxCommandEvent &) {
@@ -381,16 +406,44 @@ class TerminalApp final : public wxApp {
     });
     tab->button = button;
 #ifdef __WXGTK__
+    update_tab_icon(tab);
     drag_tab(*button, tab);
 #endif
-    group->strip->GetSizer()->Insert(position, button, 0, wxEXPAND);
+    auto *close = new wxButton(row, wxID_ANY, wxString::FromUTF8("×"),
+                               wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+    close->SetToolTip(_("Close tab"));
+    close->Hide();
+    close->Bind(wxEVT_BUTTON, [this, weak = std::weak_ptr<Tab>(tab)](wxCommandEvent &) {
+      const auto item = weak.lock();
+      const auto group = item ? item->group.lock() : nullptr;
+      if (group && !group->busy && !group->closing) close_tab(item);
+    });
+    // Child controls also receive leave events while moving within the row.
+    // Keep the close target in place throughout a drag or a hover transition.
+    const auto hover = [row, close](wxMouseEvent &event) {
+      const bool inside = row->GetScreenRect().Contains(wxGetMousePosition());
+      if (inside != close->IsShown()) {
+        close->Show(inside);
+        row->Layout();
+      }
+      event.Skip();
+    };
+    for (wxWindow *part : std::array<wxWindow *, 3>{row, button, close}) {
+      part->Bind(wxEVT_ENTER_WINDOW, hover);
+      part->Bind(wxEVT_LEAVE_WINDOW, hover);
+    }
+    line->Add(button, 1, wxEXPAND);
+    line->Add(close, 0, wxEXPAND | wxRESERVE_SPACE_EVEN_IF_HIDDEN);
+    row->SetSizer(line);
+    group->strip->GetSizer()->Insert(position, row, 0, wxEXPAND);
     group->panes->Insert(1, tab->panel, 1, wxEXPAND);
   }
 
   void detach(const GroupPtr &group, const TabPtr &tab) {
     group->panes->Detach(tab->panel);
-    group->strip->GetSizer()->Detach(tab->button);
-    tab->button->Destroy();
+    group->strip->GetSizer()->Detach(tab->row);
+    tab->row->Destroy();
+    tab->row = nullptr;
     tab->button = nullptr;
     tab->group.reset();
     std::erase(group->tabs, tab);
@@ -492,6 +545,7 @@ class TerminalApp final : public wxApp {
   static void update_appearance(const TabPtr &tab) {
     tab->appearance = tab->terminal->frame_settings;
 #ifdef __WXGTK__
+    update_tab_icon(tab);
     if (const auto profile = terminal_connection_profile(tab->terminal->settings)) {
       auto name = wxString::FromUTF8(profile->name);
       if ((name.empty() || name == "elder-terms") && !tab->profile_path.empty())
@@ -685,8 +739,8 @@ class TerminalApp final : public wxApp {
     } else if (target >= 0 && target < count) {
       std::swap(group->tabs[position], group->tabs[target]);
       auto *layout = group->strip->GetSizer();
-      layout->Detach(tab->button);
-      layout->Insert(target, tab->button, 0, wxEXPAND);
+      layout->Detach(tab->row);
+      layout->Insert(target, tab->row, 0, wxEXPAND);
       group->strip->Layout();
     }
   }

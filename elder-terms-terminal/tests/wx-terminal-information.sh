@@ -54,3 +54,20 @@ grep -F 'Workspace' "$temp/labels"
 grep -F 'local terminal' "$temp/labels"
 grep -E 'Version [0-9]+\.' "$temp/labels"
 grep -E '(Cairo|OpenGL( ES)?) / X11' "$temp/labels"
+xdotool key Return
+xdotool windowfocus --sync "$window" key ctrl+shift+t
+# Only the hovered row offers its close button. Closing it must leave
+# the second session alive and focused for the next keyboard command.
+xdotool mousemove --window "$window" 38 68
+for attempt in {1..30}; do
+  snapshot positions >"$temp/rows"
+  if grep -Eq '^[0-9]+ [0-9]+ ×$' "$temp/rows"; then break; fi
+  sleep .05
+done
+cat "$temp/rows"
+[[ $(grep -Ec '^[0-9]+ [0-9]+ ×$' "$temp/rows") == 1 ]]
+read -r x y _ < <(grep -E '^[0-9]+ [0-9]+ ×$' "$temp/rows")
+xdotool mousemove --sync "$x" "$y" click 1
+xdotool key ctrl+shift+w
+wait "$pid"
+pid=

@@ -91,7 +91,7 @@ void WxConnectionRows::SetString(size_t index, const wxString &name) {
   RefreshRow(index);
 }
 
-static cardio::promise<void> load_row_image(std::string specification,
+cardio::promise<void> load_wx_connection_image(std::string specification,
     cardio::cancellation cancellation,
     std::function<void(const wxBitmap &, const wxString &)> publish) {
   try {
@@ -129,7 +129,7 @@ void WxConnectionRows::set_icon(size_t index, const std::string &specification, 
   };
   if (specification.starts_with("file:")) {
     show({}, {});
-    cardio::fire_and_forget(load_row_image(specification, row->cancellation.get_cancellation(),
+    cardio::fire_and_forget(load_wx_connection_image(specification, row->cancellation.get_cancellation(),
                                           std::move(show)));
   } else {
     show(wx_connection_thumbnail(specification, FromDIP(40)), {});
