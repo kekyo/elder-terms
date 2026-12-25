@@ -841,12 +841,16 @@ static bool complete_size(TerminalRuntime *runtime, boxrig_ui_size_outcome outco
 
 static cardio::promise<void> resize_grid(TerminalRuntime *runtime, boxrig_ui_layout_action action) {
   const auto &grid = action.value.grid_resize;
-  const bool resized = co_await terminal_connection_resize(runtime->connection, grid.rows, grid.columns);
+  // A promise continuation can run after a native focus event. Complete the
+  // layout and synchronize the blink rows before returning to the dispatcher.
+  co_await terminal_connection_resize(runtime->connection, grid.rows, grid.columns,
+      [runtime, revision = action.revision](bool resized) {
+        if (!ui_result(boxrig_gtk3_terminal_widget_complete_grid_resize(
+                runtime->widget, revision, resized), "complete grid") || !resized ||
+            !ui_result(boxrig_ui_model_synchronize(runtime->model), "synchronize resized grid"))
+          fail_ui(runtime);
+      });
   runtime->grid_pending = false;
-  if (!ui_result(boxrig_gtk3_terminal_widget_complete_grid_resize(
-      runtime->widget, action.revision, resized), "complete grid") || !resized) {
-    fail_ui(runtime);
-  }
   request_frame(runtime);
 }
 

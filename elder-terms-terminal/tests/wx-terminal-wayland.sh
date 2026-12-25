@@ -3,10 +3,15 @@
 set -eu
 temp=$(mktemp -d)
 cleanup() {
+  local result=$?
   for pid in "${app:-}" "${weston:-}"; do
     if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || :; wait "$pid" || :; fi
   done
-  rm -rf -- "$temp"
+  if ((result)) && [[ ${KEEP_WAYLAND_TEST_LOGS:-0} == 1 ]]; then
+    echo "Wayland test logs: $temp" >&2
+  else
+    rm -rf -- "$temp"
+  fi
 }
 trap cleanup EXIT
 export XDG_RUNTIME_DIR="$temp" XDG_CONFIG_HOME="$temp/config" XDG_DATA_HOME="$temp/data"
@@ -56,10 +61,13 @@ await_event() {
 send_line() {
   xdotool type "$1"
   xdotool key Return
-  until [[ -f $OUTPUT ]] && grep -q " $1$" "$OUTPUT"; do
+  for _ in {1..100}; do
+    if [[ -f $OUTPUT ]] && grep -q " $1$" "$OUTPUT"; then return; fi
     kill -0 "$app"
-    sleep .05
+    sleep .1
   done
+  echo "Terminal input did not reach the Wayland frame: $1" >&2
+  return 1
 }
 
 drag() {
@@ -72,6 +80,7 @@ drag() {
 }
 
 await_event 'wl_keyboard@.*enter'
+await_event 'set_title\("wayland-ready"\)'
 surface=$(sed -nE 's/.*get_xdg_surface\(.*(wl_surface@[0-9]+)\).*/\1/p' "$temp/events" | head -1)
 [[ -n $surface ]]
 await_event "$surface.set_buffer_scale\(1\)"
@@ -83,7 +92,9 @@ await_event "$surface.set_buffer_scale\(2\)"
 drag 1610 410 2170
 await_event "$surface.leave\(wl_output"
 send_line scaled
-xdotool key F6
+# The frame was dragged to the second Weston output. Open its visible menu.
+xdotool mousemove 2280 285 click 1
+xdotool key Down Down Return
 until [[ $(grep -c 'get_toplevel(' "$temp/events") -ge 2 ]]; do
   kill -0 "$app"
   sleep .05

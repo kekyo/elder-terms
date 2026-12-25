@@ -356,9 +356,12 @@ void terminal_connection_set_receive_delivery_enabled(TerminalConnection *connec
  * @param connection Communication owner.
  * @param rows Nonzero rows.
  * @param columns Nonzero columns.
+ * @param completed Receives the result before yielding to native event dispatch.
+ *        Use this to update every view of the resized core in the same turn.
  * @return False on transport or core failure; the connection then stops.
  */
-cardio::promise<bool> terminal_connection_resize(TerminalConnection *connection, std::size_t rows, std::size_t columns);
+cardio::promise<bool> terminal_connection_resize(TerminalConnection *connection, std::size_t rows,
+                                          std::size_t columns, std::function<void(bool)> completed = {});
 
 /**
  * Exchanges the stream converters after draining already accepted output.

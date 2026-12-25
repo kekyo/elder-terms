@@ -1518,9 +1518,13 @@ void terminal_connection_set_receive_delivery_enabled(TerminalConnection *connec
   }
 }
 
-cardio::promise<bool> terminal_connection_resize(TerminalConnection *connection, std::size_t rows, std::size_t columns) {
-  if (!connection->operation || !connection->operation->session || connection->operation->finishing)
-    co_return boxrig_terminal_resize(connection->terminal, rows, columns) == BOXRIG_STATUS_OK;
+cardio::promise<bool> terminal_connection_resize(TerminalConnection *connection, std::size_t rows,
+                                          std::size_t columns, std::function<void(bool)> completed) {
+  if (!connection->operation || !connection->operation->session || connection->operation->finishing) {
+    const bool resized = boxrig_terminal_resize(connection->terminal, rows, columns) == BOXRIG_STATUS_OK;
+    if (completed) completed(resized);
+    co_return resized;
+  }
   auto &operation = *connection->operation;
   ++operation.pending_operations;
   bool resized = false;
@@ -1537,6 +1541,7 @@ cardio::promise<bool> terminal_connection_resize(TerminalConnection *connection,
     fail(connection, EIO);
   }
   --operation.pending_operations;
+  if (completed) completed(resized);
   operation.drained.trigger();
   co_return resized;
 }
