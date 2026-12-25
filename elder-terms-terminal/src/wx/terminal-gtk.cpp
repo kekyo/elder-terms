@@ -957,18 +957,21 @@ public:
       }
       terminal_runtime_request_input_settings(runtime, remote->text_settings);
       TerminalSessionCallbacks callbacks;
-      callbacks.activity = [this](ActivityIndicatorId id) {
-        if (!signal) return;
+      // A transport can keep forwarding data to another process long after
+      // the original tab and its signal handlers have been destroyed.
+      callbacks.activity = [this, owner = lifetime](ActivityIndicatorId id) {
+        if (owner.expired() || stopping || !signal) return;
         if (id == ActivityIndicatorId::sd) signal(TerminalSignal::sent);
         if (id == ActivityIndicatorId::rd) signal(TerminalSignal::received);
       };
-      callbacks.indicator_state = [this](ActivityIndicatorId id, bool active) {
-        if (!activity_indicator_is_serial_line(id)) return;
+      callbacks.indicator_state = [this, owner = lifetime](ActivityIndicatorId id, bool active) {
+        if (owner.expired() || stopping || !activity_indicator_is_serial_line(id)) return;
         indicators[activity_indicator_index(id)] = active;
         if (signal) signal(TerminalSignal::connection);
       };
-      callbacks.ssh_prompt = [this](const SshUserPrompt &question,
-                                    cardio::cancellation cancellation) {
+      callbacks.ssh_prompt = [this, owner = lifetime](const SshUserPrompt &question,
+                                                       cardio::cancellation cancellation) {
+        if (owner.expired()) return cardio::resolved(SshUserPromptResponse{});
         return ask_ssh(question, cancellation);
       };
       const auto &profile = std::get<RemoteConnectionProfile>(source);

@@ -1119,6 +1119,12 @@ if wxgtk_dep.found()
     if find_program('kwin_x11', required: false).found() and find_program('dbus-run-session', required: false).found() and find_program('xprop', required: false).found()
       test('wx-terminal-drag-tab', find_program('bash'),
         args: [files('tests/wx-terminal-dock.sh'), wx_terminal, '--tab'], timeout: 50)
+      if find_program('socat', required: false).found()
+        foreach scenario : ['telnet', 'reject']
+          test('wx-terminal-dock-' + scenario, find_program('bash'),
+            args: [files('tests/wx-terminal-dock.sh'), wx_terminal, '--' + scenario], timeout: 50)
+        endforeach
+      endif
       test('wx-terminal-dock', find_program('bash'),
         args: [files('tests/wx-terminal-dock.sh'), wx_terminal], timeout: 50)
     endif
