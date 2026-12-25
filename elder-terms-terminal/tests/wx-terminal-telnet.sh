@@ -112,7 +112,7 @@ done
 diff -u <(printf 'before\nafter\n') "$temp/input"
 [[ $(cat "$temp/session-pid") == "$session_pid" ]]
 if [[ -n ${launcher:-} ]]; then
-  # The launcher can become visible while X11 is still destroying the frame.
+  # The launcher stays visible while X11 is destroying the terminal frame.
   # Finish observing that frame before xdotool walks the window tree again.
   coproc CLOSING { timeout 12 xprop -spy -id "$window" WM_NAME; }
   closing_pid=$CLOSING_PID

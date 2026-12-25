@@ -69,13 +69,14 @@ for kind in SSH Telnet Serial; do
   terminal=$(wait_window 'elder-terms|Disconnected - elder-terms') || {
     cat "$temp/$kind.err" >&2; exit 1;
   }
-  if xdotool search --onlyvisible --all --pid "$pid" --name "^$kind - elder-terms$" >/dev/null 2>&1; then
-    echo "Launcher stayed visible after opening $kind" >&2
+  if ! xdotool search --onlyvisible --all --pid "$pid" --name "^$kind - elder-terms$" | grep -qx "$window"; then
+    echo "Opening $kind hid or replaced the launcher" >&2
     exit 1
   fi
   xdotool windowfocus --sync "$terminal"
   xdotool key ctrl+shift+w
-  wait_window "$kind - elder-terms" >/dev/null || { cat "$temp/$kind.err" >&2; exit 1; }
+  timeout 6 bash -c 'while xprop -id "$1" WM_NAME >/dev/null 2>&1; do sleep .05; done' _ "$terminal"
+  [[ $(wait_window "$kind - elder-terms") == "$window" ]]
   cmp "$profile" "$temp/$kind-root/connections/$kind.ini"
   xdotool windowfocus --sync "$window"
   xdotool key ctrl+q
