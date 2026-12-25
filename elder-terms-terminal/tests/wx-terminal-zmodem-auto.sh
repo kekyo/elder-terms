@@ -43,15 +43,22 @@ HOME="$temp/home" "$binary" -c "$temp/serial.ini" 2>"$temp/terminal.log" &
 terminal=$!
 window=$(timeout 15 xdotool search --sync --onlyvisible --name '^elder-terms$' |head -1)
 xdotool windowfocus --sync "$window"
-printf '\033]2;auto-zmodem-ready\007' >&3
-timeout 15 xdotool search --sync --onlyvisible --name '^auto-zmodem-ready$' >/dev/null
+wait_for_terminal_input() {
+  local title=$1
+  for _ in {1..300}; do
+    printf '\033]2;%s\007' "$title" >&3
+    if xdotool search --onlyvisible --name "^$title$" >/dev/null 2>&1; then return 0; fi
+    sleep .05
+  done
+  return 1
+}
+wait_for_terminal_input auto-zmodem-ready
 printf 'automatic receive\n' >"$temp/remote/sample.txt"
 cd "$temp/remote"
 timeout 30 sz -b -q sample.txt <&3 >&3 2>"$temp/peer.log"
 cmp sample.txt "$temp/incoming/sample.txt"
 # Now ask the terminal to send. Only the file chooser should be needed.
-printf '\033]2;auto-send-ready\007' >&3
-timeout 10 xdotool search --sync --onlyvisible --name '^auto-send-ready$' >/dev/null
+wait_for_terminal_input auto-send-ready
 printf 'automatic send\n' >"$temp/incoming/send.txt"
 timeout 25 rz -b -q <&3 >&3 2>>"$temp/peer.log" &
 peer=$!
@@ -62,8 +69,7 @@ xdotool key Return
 wait "$peer"
 peer=
 cmp send.txt "$temp/incoming/send.txt"
-printf '\033]2;resumed-after-zmodem\007' >&3
-timeout 10 xdotool search --sync --onlyvisible --name '^resumed-after-zmodem$' >/dev/null
+wait_for_terminal_input resumed-after-zmodem
 xdotool windowfocus --sync "$window"
 xdotool key ctrl+shift+w
 wait "$terminal"

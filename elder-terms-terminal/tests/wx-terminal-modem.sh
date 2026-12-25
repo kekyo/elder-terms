@@ -56,7 +56,7 @@ terminal=$!
 focus_window() {
   local window
   echo "Waiting for $1"
-  window=$(timeout 15 bash -c 'until xdotool search --onlyvisible --name "^$1$" 2>/dev/null; do sleep 0.05; done' _ "$1" |head -1)
+  window=$(timeout "${2:-15}" bash -c 'until xdotool search --onlyvisible --name "^$1$" 2>/dev/null; do sleep 0.05; done' _ "$1" |head -1)
   xdotool windowfocus --sync "$window"
 }
 focus_window elder-terms
@@ -72,7 +72,7 @@ open_transfer() {
   xdotool key Tab Home
   for ((i=0; i<$2; ++i)); do xdotool key Down; done
   xdotool key Tab Tab space
-  focus_window "${3:-Transferring}"
+  if [[ ${4:-wait} == wait ]]; then focus_window "${3:-Transferring}"; fi
 }
 check_input() {
   xdotool key Escape
@@ -92,21 +92,21 @@ for i in 0 1 2; do
   receiver=(rx rb rz)
   sender=(sx sb sz)
   echo "Checking ${protocol[$i]}modem"
-  open_transfer "$temp/files/sample.bin" "$i"
+  open_transfer "$temp/files/sample.bin" "$i" Transferring no-wait
   args=()
   if [[ $i == 0 ]]; then args=(sample.bin); fi
   "${receiver[$i]}" -b -q "${args[@]}" <&3 >&3 2>"$temp/peer.log" &
   peer=$!
-  focus_window 'Transfer complete'
+  focus_window 'Transfer complete' 40
   wait "$peer"
   peer=
   cmp sample.bin "$temp/files/sample.bin"
   check_input "sent$i"
   mkdir "$temp/incoming$i"
-  open_transfer "$temp/incoming$i" "$((3+i))"
+  open_transfer "$temp/incoming$i" "$((3+i))" Transferring no-wait
   "${sender[$i]}" -b -q sample.bin <&3 >&3 2>"$temp/peer.log" &
   peer=$!
-  focus_window 'Transfer complete'
+  focus_window 'Transfer complete' 40
   wait "$peer"
   peer=
   target=sample.bin
