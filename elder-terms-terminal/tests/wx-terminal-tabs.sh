@@ -2,6 +2,8 @@
 # Move one of two live shells away and back while the peer checks DSR ordering.
 set -euo pipefail
 temp=$(mktemp -d)
+export XDG_CONFIG_HOME="$temp/config"
+source "$(dirname "$0")/wx-terminal-menu.sh"
 pid=
 capture=
 cleanup() {
@@ -61,7 +63,7 @@ xdotool key ctrl+Tab
 find_frame first-a >/dev/null
 xdotool key s
 find_frame streaming >/dev/null
-xdotool key F6
+wx_terminal_application_action "$original" move
 [[ $(find_frame second-b) == "$original" ]]
 other=$(find_frame streaming)
 [[ $other != "$original" ]]
@@ -69,7 +71,7 @@ focus_frame "$other"
 coproc OLD_FRAME { timeout 6 xprop -spy -id "$other" WM_NAME; }
 old_pid=$OLD_FRAME_PID
 read -r _ <&"${OLD_FRAME[0]}"
-xdotool key F6
+wx_terminal_application_action "$other" move
 wait "$old_pid"
 [[ $(find_frame streaming) == "$original" ]]
 find_frame checked >/dev/null
@@ -79,7 +81,7 @@ awk 'NR>1 {gap=($2-last)*1000; if (gap>max) max=gap} {last=$2}
 focus_frame "$original"
 xdotool key c
 find_frame first-c >/dev/null
-xdotool key F6
+wx_terminal_application_action "$original" move
 other=$(find_frame first-c)
 focus_frame "$other"
 xdotool key ctrl+shift+w

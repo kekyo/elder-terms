@@ -961,11 +961,15 @@ if wxgtk_dep.found()
       args: ['-a', 'bash', files('tests/wx-terminal-startup.sh'), wx_terminal], timeout: 45)
     test('wx-file-settings', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-file-settings.sh'), wx_terminal], timeout: 35)
+    test('wx-terminal-keybindings', find_program('xvfb-run'),
+      args: ['-a', 'bash', files('tests/wx-terminal-keybindings.sh'), wx_terminal], timeout: 35)
     test('wx-terminal-settings', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-terminal-settings.sh'), wx_terminal], timeout: 35)
     test('wx-terminal-reconnect', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-terminal-reconnect.sh'), wx_terminal], timeout: 30)
     if find_program('socat', required: false).found()
+      test('wx-terminal-break-key', find_program('xvfb-run'),
+        args: ['-a', 'bash', files('tests/wx-terminal-break-key.sh'), wx_terminal], timeout: 35)
       test('wx-terminal-remote-close', find_program('xvfb-run'),
         args: ['-a', 'bash', files('tests/wx-terminal-remote-close.sh'), wx_terminal], timeout: 35)
     endif

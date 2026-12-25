@@ -12,7 +12,7 @@
 namespace elder_terms {
 // This driver supplies a terminal host only. It has no standalone file service.
 bool open_wx_file_profile(const std::filesystem::path &, const std::filesystem::path &,
-                          const SettingsStore *, std::function<void()>) { return false; }
+                          const SettingsStore *, const std::string &, std::function<void()>) { return false; }
 
 // The native control rejects the new frame after wx has changed the parent.
 class RefusingHost final : public TerminalHost {

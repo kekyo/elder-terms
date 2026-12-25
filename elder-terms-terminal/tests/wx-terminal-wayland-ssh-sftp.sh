@@ -119,6 +119,8 @@ port=$port
 username=$(id -un)
 identity_file=$temp/client
 terminal_type=xterm-256color
+[sftp]
+local_directory=$temp/local
 PROFILE
 
 cd "$temp/local"
@@ -191,7 +193,9 @@ xdotool key ctrl+Tab
 send_line first-before
 
 before_surfaces=$(grep -c 'get_toplevel(' "$temp/terminal.err")
-xdotool key F6
+# Weston places the first frame at the same output position throughout this test.
+xdotool mousemove 620 142 click 1
+xdotool key Down Down Down Return
 timeout 15 bash -c 'until [[ $(grep -c "get_toplevel(" "$1") -gt $2 ]]; do sleep .05; done' \
   _ "$temp/terminal.err" "$before_surfaces"
 timeout 15 bash -c 'until [[ $(grep -Fc '\''set_title("ssh-first-before")'\'' "$1") -gt 1 ]]; do sleep .05; done' \
@@ -200,11 +204,12 @@ sleep .3
 xdotool mousemove 400 300 click 1
 send_line detached
 [[ $(cat "$temp/session-pid") == "$session_pid" ]]
-xdotool mousemove 930 300 click 1
+xdotool mousemove 720 300 click 1
 send_second_line second-detached
 [[ $(cat "$temp/second-session-pid") == "$second_pid" ]]
 xdotool mousemove 100 300 click 1
-xdotool key F6
+xdotool mousemove 500 80 click 1
+xdotool key Down Down Return
 timeout 15 bash -c 'until [[ $(grep -Fc '\''set_title("ssh-detached")'\'' "$1") -gt 1 ]]; do sleep .05; done' \
   _ "$temp/terminal.err"
 xdotool mousemove 400 300 click 1

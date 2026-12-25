@@ -2,6 +2,8 @@
 # An interactive PTY must survive two native frame changes without a restart.
 set -eu
 temp=$(mktemp -d)
+export XDG_CONFIG_HOME="$temp/config"
+source "$(dirname "$0")/wx-terminal-menu.sh"
 trap 'if [[ -n "${pid:-}" ]]; then kill "$pid" 2>/dev/null || :; fi; rm -rf -- "$temp"' EXIT
 export SHELL="$temp/shell" OUTPUT="$temp/result" NO_AT_BRIDGE=1
 cat > "$SHELL" <<'SHELL'
@@ -25,7 +27,7 @@ for phase in ready second third; do
     coproc ORIGINAL { xprop -spy -id "$window" WM_NAME; }
     original_pid=$ORIGINAL_PID
     read -r _ <&"${ORIGINAL[0]}"
-    xdotool key --clearmodifiers F6
+    wx_terminal_application_action "$window" move
     wait "$original_pid"
     window=$(xdotool search --sync --onlyvisible --name "^probe-$phase$" | head -1)
     xdotool windowfocus --sync "$window"

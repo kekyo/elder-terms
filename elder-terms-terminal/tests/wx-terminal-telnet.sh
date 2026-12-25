@@ -6,6 +6,8 @@ binary=$1
 wine_mode=false
 [[ $binary == *.exe ]] && wine_mode=true
 temp=$(mktemp -d)
+export XDG_CONFIG_HOME="$temp/config"
+source "$(dirname "$0")/wx-terminal-menu.sh"
 server_pid=
 terminal_pid=
 cleanup() {
@@ -99,7 +101,7 @@ session_pid=$(cat "$temp/session-pid")
 coproc ORIGINAL { xprop -spy -id "$window" WM_NAME; }
 original_pid=$ORIGINAL_PID
 read -r _ <&"${ORIGINAL[0]}"
-xdotool key --clearmodifiers F6
+wx_terminal_application_action "$window" move
 wait "$original_pid"
 window=$(xdotool search --sync --onlyvisible --name '^telnet-ready$' | head -1)
 xdotool windowfocus --sync "$window"

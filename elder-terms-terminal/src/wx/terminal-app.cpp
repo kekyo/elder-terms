@@ -111,8 +111,6 @@ bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event,
     command_on_release = command;
     return true;
   }
-  if (event.key == BOXRIG_KEY_F6 && !event.modifiers) id = move_terminal;
-  if (event.key == BOXRIG_KEY_F7 && !event.modifiers) id = compact_mode;
   if (event.modifiers == BOXRIG_MODIFIER_CONTROL) {
     if (key == ',') id = wxID_PREFERENCES;
     if (key == '=' || key == '+' || event.key == BOXRIG_KEY_KP_ADD) id = wxID_ZOOM_IN;
@@ -286,7 +284,7 @@ class TerminalApp final : public wxApp {
     if (group->frame->GetTitle() != title) group->frame->SetTitle(title);
     const bool sending = host && host->sending_text;
     const auto message = paused ? wxString::FromUTF8(host->disconnect_reason) :
-        host && !host->send_status.empty() ? wxString::FromUTF8(host->send_status) : _("F7  Compact mode");
+        host && !host->send_status.empty() ? wxString::FromUTF8(host->send_status) : _("Compact mode: Application menu");
     if (group->message->GetLabel() != message || group->reconnect->IsShown() != paused ||
         group->cancel_text->IsShown() != sending) {
       group->message->SetLabelText(message);
@@ -595,7 +593,7 @@ class TerminalApp final : public wxApp {
 
   static wxString move_label(const GroupPtr &group) {
     return group->tabs.size() == 1 && !group->origin.expired() ?
-        _("Return to previous window\tF6") : _("Move to new window\tF6");
+        _("&Return to previous window") : _("&Move to new window");
   }
 
   void popup(const GroupPtr &group, const TabPtr &tab, int which) {
@@ -617,7 +615,7 @@ class TerminalApp final : public wxApp {
       menu.Append(new_tab, _("&New tab with this connection\tCtrl+Shift+T"));
       menu.Append(next_tab, _("Next tab (Ctrl+Tab)"))->Enable(group->tabs.size() > 1);
       menu.Append(move_terminal, move_label(group))->Enable(live);
-      menu.AppendCheckItem(compact_mode, _("&Compact mode\tF7"))->Check(group->compact);
+      menu.AppendCheckItem(compact_mode, _("&Compact mode"))->Check(group->compact);
       menu.AppendSeparator();
       menu.Append(wxID_ZOOM_IN, _("Zoom in"))->Enable(live);
       menu.Append(wxID_ZOOM_OUT, _("Zoom out"))->Enable(live);
@@ -719,7 +717,7 @@ class TerminalApp final : public wxApp {
     group->on = lamp("green-on.png");
     auto *row = new wxBoxSizer(wxHORIZONTAL);
     bar->SetSizer(row);
-    group->message = new wxStaticText(bar, wxID_ANY, _("F7  Compact mode"),
+    group->message = new wxStaticText(bar, wxID_ANY, _("Compact mode: Application menu"),
         wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
     row->Add(group->message, 1, wxLEFT | wxALIGN_CENTER_VERTICAL, bar->FromDIP(8));
     group->reconnect = new wxButton(bar, wxID_REFRESH, _("Reconnect"));
@@ -770,8 +768,6 @@ class TerminalApp final : public wxApp {
     // Keep window shortcuts available to native inputs and disconnected tabs
     // that have no boxrig key router.
     const wxAcceleratorEntry shortcuts[] = {
-        {wxACCEL_NORMAL, WXK_F6, move_terminal},
-        {wxACCEL_NORMAL, WXK_F7, compact_mode},
         {wxACCEL_CTRL, ',', wxID_PREFERENCES},
         {wxACCEL_CTRL | wxACCEL_SHIFT, 'W', wxID_CLOSE},
         {wxACCEL_CTRL | wxACCEL_SHIFT, 'T', new_tab},
@@ -785,8 +781,8 @@ class TerminalApp final : public wxApp {
     // GTK does not accept Tab as a menu accelerator. The focused terminal
     // routes it directly through route_terminal_shortcut on both desktops.
     menu->Append(next_tab, _("Next tab (Ctrl+Tab)"));
-    menu->Append(move_terminal, _("Move to new window\tF6"));
-    menu->AppendCheckItem(compact_mode, _("Compact mode\tF7"));
+    menu->Append(move_terminal, _("Move to new window"));
+    menu->AppendCheckItem(compact_mode, _("Compact mode"));
     menu->Append(wxID_COPY, _("Copy\tCtrl+Shift+C"));
     menu->Append(wxID_PASTE, _("Paste\tCtrl+Shift+V"));
     menu->Append(open_modem, _("Modem transfer...\tCtrl+Shift+M"));

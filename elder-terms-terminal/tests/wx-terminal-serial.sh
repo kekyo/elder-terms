@@ -1,10 +1,12 @@
 #!/bin/bash
-# Serial traffic survives an F6 move and reconnects after pseudo-terminal loss.
+# Serial traffic survives a menu move and reconnects after pseudo-terminal loss.
 set -euo pipefail
 
 binary=$1
 helper=$2
 temp=$(mktemp -d)
+export XDG_CONFIG_HOME="$temp/config"
+source "$(dirname "$0")/wx-terminal-menu.sh"
 terminal_pid=
 peer_pid=
 cleanup() {
@@ -77,7 +79,7 @@ rg -a -F -q before "$temp/received"
 coproc ORIGINAL { xprop -spy -id "$window" WM_NAME; }
 original_pid=$ORIGINAL_PID
 read -r _ <&"${ORIGINAL[0]}"
-xdotool key --clearmodifiers F6
+wx_terminal_application_action "$window" move
 wait "$original_pid"
 window=$(xdotool search --sync --onlyvisible --name '^serial-ready$' | head -1)
 xdotool windowfocus --sync "$window"

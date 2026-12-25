@@ -3,6 +3,7 @@
 set -eu
 temp=$(mktemp -d)
 export HOME=$temp XDG_CONFIG_HOME="$temp/config" XDG_DATA_HOME="$temp/data"
+source "$(dirname "$0")/wx-terminal-menu.sh"
 export XDG_RUNTIME_DIR="$temp/run" XDG_CACHE_HOME="$temp/cache" TMPDIR=$temp
 export SHELL="$temp/shell" OUTPUT="$temp/result" NO_AT_BRIDGE=1
 export LANG=ja_JP.UTF-8 LC_ALL=ja_JP.UTF-8 GTK_IM_MODULE=ibus XMODIFIERS=@im=ibus
@@ -65,7 +66,7 @@ for phase in ready moved; do
     coproc ORIGINAL { xprop -spy -id "$window" WM_NAME; }
     original_pid=$ORIGINAL_PID
     read -r _ <&"${ORIGINAL[0]}"
-    xdotool key F6
+    wx_terminal_application_action "$window" move
     wait "$original_pid"
     window=$(xdotool search --sync --onlyvisible --name '^ime-moved$' | head -1)
     xdotool windowfocus --sync "$window"

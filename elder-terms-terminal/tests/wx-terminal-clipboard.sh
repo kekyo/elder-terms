@@ -5,6 +5,8 @@ temp=$(mktemp -d)
 trap 'if [[ -n "${pid:-}" ]]; then kill "$pid" 2>/dev/null || :; fi; rm -rf -- "$temp"' EXIT
 export SHELL="$temp/shell" OUTPUT="$temp/result" NO_AT_BRIDGE=1 LC_ALL=C.UTF-8
 export GDK_BACKEND=x11 GTK_THEME=Adwaita GDK_SCALE=1 GDK_DPI_SCALE=1
+export XDG_CONFIG_HOME="$temp/config"
+source "$(dirname "$0")/wx-terminal-menu.sh"
 cat > "$SHELL" <<'SHELL'
 #!/bin/bash
 set -eu
@@ -32,7 +34,7 @@ xdotool windowfocus --sync "$window"
 coproc ORIGINAL { xprop -spy -id "$window" WM_NAME; }
 original_pid=$ORIGINAL_PID
 read -r _ <&"${ORIGINAL[0]}"
-xdotool key --clearmodifiers F6
+wx_terminal_application_action "$window" move
 wait "$original_pid"
 window=$(xdotool search --sync --onlyvisible --name '^probe-clipboard$' | head -1)
 xdotool windowfocus --sync "$window"

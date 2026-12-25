@@ -11,6 +11,8 @@ cleanup() {
 }
 trap cleanup EXIT
 export SHELL="$temp/shell" OUT="$temp" GTK_THEME=Adwaita GDK_BACKEND=x11 GDK_SCALE=1 GDK_DPI_SCALE=1 GDK_GL=disable
+export XDG_CONFIG_HOME="$temp/config"
+source "$(dirname "$0")/wx-terminal-menu.sh"
 cat > "$SHELL" <<'PEER'
 #!/bin/bash
 set -eu
@@ -59,12 +61,12 @@ diff -u "$temp/initial" <(echo "$initial")
 xdotool windowsize --sync "$window" 900 600
 normal=$(grid 'columns > 120 && rows > 24')
 read -r original_rows original_columns <<< "$normal"
-xdotool key F7
+wx_terminal_application_action "$window" compact normal
 compact=$(grid 'rows > original_rows && columns == original_columns')
 xdotool key b
 timeout 4 xdotool search --onlyvisible --sync --name '^\[BEL\] probe-normal$' >/dev/null
 timeout 4 xdotool search --onlyvisible --sync --name '^probe-normal$' >/dev/null
-xdotool key F7
+wx_terminal_application_action "$window" compact compact
 restored=$(grid 'rows == original_rows && columns == original_columns')
 echo "Terminal grid normal $normal, compact $compact, restored $restored"
 if [[ -n $capture ]]; then

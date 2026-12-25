@@ -12,6 +12,8 @@ if [[ ${2:-} == --encrypted ]]; then passphrase=temporary; fi
 wine_mode=false
 [[ $binary == *.exe ]] && wine_mode=true
 temp=$(mktemp -d)
+export XDG_CONFIG_HOME="$temp/config"
+source "$(dirname "$0")/wx-terminal-menu.sh"
 server_pid=
 terminal_pid=
 paused=
@@ -237,7 +239,7 @@ if $sftp; then
   xdotool key ctrl+1 Home ctrl+u
   timeout 10 xdotool search --sync --onlyvisible --name '^Working - SFTP$' >/dev/null
   activate "$window"
-  xdotool key F6
+  wx_terminal_application_action "$window" move
   [[ $(timeout 10 xdotool search --sync --onlyvisible --name '^ssh-second$' | head -1) == "$window" ]]
   other=$(timeout 10 xdotool search --sync --onlyvisible --name '^ssh-ready$' | head -1)
   [[ $other != "$window" ]]
@@ -245,7 +247,7 @@ if $sftp; then
   coproc AWAY { timeout 12 xprop -spy -id "$other" WM_NAME; }
   away_pid=$AWAY_PID
   read -r _ <&"${AWAY[0]}"
-  xdotool key F6
+  wx_terminal_application_action "$other" move
   wait "$away_pid"
   [[ $(timeout 10 xdotool search --sync --onlyvisible --name '^ssh-ready$' | head -1) == "$window" ]]
   kill -CONT "$paused"
@@ -266,7 +268,7 @@ fi
 coproc ORIGINAL { timeout 12 xprop -spy -id "$window" WM_NAME; }
 original_pid=$ORIGINAL_PID
 read -r _ <&"${ORIGINAL[0]}"
-xdotool key --clearmodifiers F6
+wx_terminal_application_action "$window" move
 wait "$original_pid"
 window=$(xdotool search --sync --onlyvisible --name '^ssh-ready$' | head -1)
 xdotool windowfocus --sync "$window"

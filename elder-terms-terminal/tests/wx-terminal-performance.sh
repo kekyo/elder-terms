@@ -9,6 +9,7 @@ mode=$3
 scratch=$8
 peer=$9
 export XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data" GDK_BACKEND=x11
+source "$(dirname "$0")/wx-terminal-menu.sh"
 export GSETTINGS_BACKEND=memory
 KWIN_COMPOSE=N kwin_x11 --replace >"$scratch/wm.log" 2>&1 &
 wm=$!
@@ -78,13 +79,20 @@ second=$(cat "$scratch/ready")
 xdotool key ctrl+Tab
 [[ $(peer_window "$first") == "$original" ]]
 benchmark "$original" docked
-other=$("$(dirname "$0")/terminal-docking-input.sh" "$original" F6 "^peer-$first$")
+wx_terminal_application_action "$original" move
+other=
+for _ in {1..600}; do
+  other=$(peer_window "$first")
+  [[ $other != "$original" ]] && break
+  sleep .05
+done
+[[ -n $other && $other != "$original" ]]
 [[ $(peer_window "$second") == "$original" ]]
 benchmark "$other" undocked
 coproc OLD_FRAME { timeout 15 xprop -spy -id "$other" WM_NAME; }
 old_pid=$OLD_FRAME_PID
 read -r _ <&"${OLD_FRAME[0]}"
-xdotool key F6
+wx_terminal_application_action "$other" move
 wait "$old_pid"
 [[ $(peer_window "$first") == "$original" ]]
 xdotool windowactivate --sync "$original" key ctrl+shift+w

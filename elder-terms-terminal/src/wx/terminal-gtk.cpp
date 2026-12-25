@@ -20,6 +20,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <elder-terms/key-binding.h>
 #include <elder-terms/settings/terminal-settings.h>
 #include <elder-terms/terminal-color-filter.h>
 #include <boxrig/gtk3/background_effect.h>
@@ -58,6 +59,54 @@ static WxWindowBlur *window_blur(GtkWindow *window) {
   return state;
 }
 
+static guint binding_key_value(const boxrig_key_event &event) {
+  if (event.key >= BOXRIG_KEY_F1 && event.key <= BOXRIG_KEY_F35)
+    return GDK_KEY_F1 + event.key - BOXRIG_KEY_F1;
+  if (event.key >= BOXRIG_KEY_KP_0 && event.key <= BOXRIG_KEY_KP_9)
+    return GDK_KEY_KP_0 + event.key - BOXRIG_KEY_KP_0;
+  switch (event.key) {
+    case BOXRIG_KEY_ENTER: return GDK_KEY_Return;
+    case BOXRIG_KEY_BACKSPACE: return GDK_KEY_BackSpace;
+    case BOXRIG_KEY_TAB: return GDK_KEY_Tab;
+    case BOXRIG_KEY_ESCAPE: return GDK_KEY_Escape;
+    case BOXRIG_KEY_UP: return GDK_KEY_Up;
+    case BOXRIG_KEY_DOWN: return GDK_KEY_Down;
+    case BOXRIG_KEY_RIGHT: return GDK_KEY_Right;
+    case BOXRIG_KEY_LEFT: return GDK_KEY_Left;
+    case BOXRIG_KEY_HOME: return GDK_KEY_Home;
+    case BOXRIG_KEY_END: return GDK_KEY_End;
+    case BOXRIG_KEY_INSERT: return GDK_KEY_Insert;
+    case BOXRIG_KEY_DELETE: return GDK_KEY_Delete;
+    case BOXRIG_KEY_PAGE_UP: return GDK_KEY_Page_Up;
+    case BOXRIG_KEY_PAGE_DOWN: return GDK_KEY_Page_Down;
+    case BOXRIG_KEY_PAUSE: return GDK_KEY_Pause;
+    case BOXRIG_KEY_PRINT_SCREEN: return GDK_KEY_Print;
+    case BOXRIG_KEY_MENU: return GDK_KEY_Menu;
+    case BOXRIG_KEY_KP_ADD: return GDK_KEY_KP_Add;
+    case BOXRIG_KEY_KP_SUBTRACT: return GDK_KEY_KP_Subtract;
+    case BOXRIG_KEY_KP_MULTIPLY: return GDK_KEY_KP_Multiply;
+    case BOXRIG_KEY_KP_DIVIDE: return GDK_KEY_KP_Divide;
+    case BOXRIG_KEY_KP_DECIMAL: return GDK_KEY_KP_Decimal;
+    case BOXRIG_KEY_KP_ENTER: return GDK_KEY_KP_Enter;
+    case BOXRIG_KEY_KP_EQUAL: return GDK_KEY_KP_Equal;
+    default: break;
+  }
+  const auto codepoint = (event.modifiers & BOXRIG_MODIFIER_SHIFT) && event.shifted_codepoint ?
+      event.shifted_codepoint : event.codepoint;
+  return codepoint ? gdk_unicode_to_keyval(codepoint) : GDK_KEY_VoidSymbol;
+}
+
+static bool binding_matches(const std::optional<KeyBinding> &binding, const boxrig_key_event &event) {
+  if (!binding) return false;
+  const guint modifiers = ((event.modifiers & BOXRIG_MODIFIER_CONTROL) ? GDK_CONTROL_MASK : 0) |
+      ((event.modifiers & BOXRIG_MODIFIER_SHIFT) ? GDK_SHIFT_MASK : 0) |
+      ((event.modifiers & BOXRIG_MODIFIER_ALT) ? GDK_MOD1_MASK : 0) |
+      ((event.modifiers & BOXRIG_MODIFIER_SUPER) ? GDK_SUPER_MASK : 0) |
+      ((event.modifiers & BOXRIG_MODIFIER_META) ? GDK_META_MASK : 0) |
+      ((event.modifiers & BOXRIG_MODIFIER_HYPER) ? GDK_HYPER_MASK : 0);
+  return key_binding_matches(*binding, binding_key_value(event), static_cast<GdkModifierType>(modifiers));
+}
+
 class GtkTerminalHost final : public TerminalHost {
   std::shared_ptr<TerminalDispatcher> loop = terminal_dispatcher();
   GtkWidget *box = nullptr;
@@ -67,6 +116,7 @@ class GtkTerminalHost final : public TerminalHost {
   TerminalBellState *bell = nullptr;
   TerminalBellPlayer *bell_player = nullptr;
   bool audible_bell = true;
+  TerminalKeyBindings key_bindings;
   TerminalColorFilterContext colors{};
   TerminalBackgroundSettings background_settings{TerminalBackgroundMode::opaque, 80, {0, 0, 0}, 0,
       TerminalCellBackgroundMode::transparent};
@@ -544,6 +594,7 @@ public:
     auto_close = general_auto_close(store);
     if (remote) kind = remote->kind;
     cursor = terminal_cursor_settings(store);
+    key_bindings = terminal_key_bindings(store);
     trim_block_copy = terminal_block_copy_trim_trailing_spaces(store);
     preserve_window = terminal_font_zoom_mode(store) == TerminalFontZoomMode::preserve_window;
     closed = std::move(on_close);
@@ -624,6 +675,17 @@ public:
                   if (key->action == BOXRIG_KEY_PRESS) host->request_paste(GDK_SELECTION_CLIPBOARD);
                   return BOXRIG_INPUT_KEY_ROUTE_APPLICATION;
                 }
+                if (binding_matches(host->key_bindings.send_break, *key)) {
+                  if (key->action == BOXRIG_KEY_PRESS && host->send_break) host->send_break();
+                  return BOXRIG_INPUT_KEY_ROUTE_APPLICATION;
+                }
+                const bool increase = binding_matches(host->key_bindings.zoom_in, *key);
+                if (increase || binding_matches(host->key_bindings.zoom_out, *key)) {
+                  if (key->action == BOXRIG_KEY_PRESS)
+                    wxQueueEvent(wxGetTopLevelParent(host->panel), new wxCommandEvent(wxEVT_MENU,
+                        increase ? wxID_ZOOM_IN : wxID_ZOOM_OUT));
+                  return BOXRIG_INPUT_KEY_ROUTE_APPLICATION;
+                }
                 if (route_terminal_shortcut(*host->panel, *key, host->command_on_release))
                   return BOXRIG_INPUT_KEY_ROUTE_APPLICATION;
                 return terminal_runtime_route_selection_key(host->runtime, *key);
@@ -674,7 +736,20 @@ public:
            selection.row_count && selection.visual_column_count : selection.range_valid);
     };
     can_break = [this] { return terminal_runtime_can_send_break(runtime); };
-    send_break = [this] { terminal_runtime_send_break(runtime, {}); };
+    send_break = [this] {
+      if (!terminal_runtime_send_break(runtime, {
+          .status = [this](std::string status) {
+            send_status = std::move(status);
+            if (signal) signal(TerminalSignal::connection);
+          },
+          .finished = [this](bool success) {
+            if (send_status.empty()) send_status = success ? "BREAK sent" : "BREAK failed";
+            if (signal) signal(TerminalSignal::connection);
+          }})) {
+        send_status = "BREAK unavailable";
+        if (signal) signal(TerminalSignal::connection);
+      }
+    };
     zoom = [this](bool increase) {
       const auto status = terminal_runtime_visual_zoom(runtime,
           increase ? BOXRIG_FONT_ZOOM_INCREASE : BOXRIG_FONT_ZOOM_DECREASE, preserve_window);
