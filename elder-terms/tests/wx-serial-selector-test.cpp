@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <wx/utils.h>
 #include <stdexcept>
 #include <wx/app.h>
 #include <wx/choice.h>
@@ -37,6 +39,23 @@ public:
     const auto root = std::filesystem::temp_directory_path() /
                       ("elder-terms-serial-selector-" + std::to_string(stamp));
     std::filesystem::create_directories(root / "connections");
+#ifdef __WXGTK__
+    const auto dev = root / "dev";
+    const auto stable = root / "by-id";
+    const auto ports = root / "by-path";
+    const auto sys = root / "sys";
+    for (const auto &folder : {dev, stable, ports, sys / "ttyUSB7/device"})
+      std::filesystem::create_directories(folder);
+    std::ofstream(dev / "ttyUSB7") << "";
+    std::ofstream(sys / "ttyUSB7/device/serial") << "TEST12345678";
+    std::ofstream(sys / "ttyUSB7/device/product") << "Serial Adapter";
+    std::filesystem::create_symlink(dev / "ttyUSB7", stable / "adapter");
+    std::filesystem::create_symlink(dev / "ttyUSB7", ports / "port-7");
+    setenv("ELDER_TERMS_SERIAL_DEV_ROOT", dev.c_str(), 1);
+    setenv("ELDER_TERMS_SERIAL_BY_ID_ROOT", stable.c_str(), 1);
+    setenv("ELDER_TERMS_SERIAL_BY_PATH_ROOT", ports.c_str(), 1);
+    setenv("ELDER_TERMS_SERIAL_SYS_CLASS_TTY_ROOT", sys.c_str(), 1);
+#endif
     auto *launcher = elder_terms::create_local_launcher(root,
         [](const elder_terms::SettingsStore &) { return true; },
         [](const elder_terms::RemoteConnectionProfile &) { return true; });
@@ -65,6 +84,37 @@ public:
 #else
     if (find_named(launcher, "serial-port-choice"))
       throw std::runtime_error("Windows COM selector must not appear on Linux");
+#ifdef __WXGTK__
+    auto *choices = dynamic_cast<wxChoice *>(find_named(launcher, "serial-device-choice"));
+    auto *mode = dynamic_cast<wxTextCtrl *>(find_named(launcher, "setting-serial-device_match_mode"));
+    auto *usb = dynamic_cast<wxTextCtrl *>(find_named(launcher, "setting-serial-device_usb_serial"));
+    if (!choices || !mode || !usb) throw std::runtime_error("Linux serial identity selector missing");
+    mode->SetValue("by-id");
+    if (choices->GetCount() != 1 || !choices->GetString(0).Contains("Serial Adapter"))
+      throw std::runtime_error("USB identity not listed");
+    choices->SetSelection(0);
+    wxCommandEvent changed(wxEVT_CHOICE, choices->GetId());
+    changed.SetEventObject(choices);
+    choices->GetEventHandler()->ProcessEvent(changed);
+    if (device->GetValue() != (stable / "adapter").string() || usb->GetValue() != "TEST12345678")
+      throw std::runtime_error("USB target and serial not copied");
+    mode->SetValue("by-path");
+    if (device->GetValue() != (ports / "port-7").string())
+      throw std::runtime_error("USB identity not mapped to physical port");
+    std::filesystem::remove(ports / "port-7");
+    const auto wait_count = [&](unsigned count) {
+      for (int i = 0; i < 100 && choices->GetCount() != count; ++i) {
+        wxYield();
+        wxMilliSleep(20);
+      }
+      return choices->GetCount() == count;
+    };
+    if (!wait_count(0) || device->GetValue() != (ports / "port-7").string())
+      throw std::runtime_error("Unplug must refresh choices but preserve the saved port");
+    std::filesystem::create_symlink(dev / "ttyUSB7", ports / "port-7");
+    if (!wait_count(1) || choices->GetSelection() != 0)
+      throw std::runtime_error("Replug must restore the selected device");
+#endif
 #endif
     device->SetValue("COM99");
     if (device->GetValue() != "COM99")
