@@ -971,6 +971,9 @@ if wxgtk_dep.found()
       args: ['-a', 'bash', files('tests/wx-terminal-startup.sh'), wx_terminal], timeout: 45)
     test('wx-file-settings', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-file-settings.sh'), wx_terminal], timeout: 35)
+    wx_file_source = executable('wx-terminal-file-source', 'tests/wx-terminal-file-source.cpp', dependencies: wxgtk_dep)
+    test('wx-terminal-file-drop', find_program('xvfb-run'),
+      args: ['-a', 'bash', files('tests/wx-terminal-text-file.sh'), wx_terminal, wx_file_source], timeout: 35)
     test('wx-terminal-text-file', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-terminal-text-file.sh'), wx_terminal], timeout: 35)
     test('wx-terminal-keybindings', find_program('xvfb-run'),
