@@ -4,7 +4,9 @@ set -euo pipefail
 
 binary=$(realpath "$1")
 sftp=false
-if [[ ${2:-} == --sftp ]]; then sftp=true; fi
+if [[ ${2:-} == --sftp || ${2:-} == --orphan-sftp ]]; then sftp=true; fi
+standalone=false
+if [[ ${2:-} == --standalone-sftp ]]; then standalone=true; fi
 passphrase=
 if [[ ${2:-} == --encrypted ]]; then passphrase=temporary; fi
 wine_mode=false
@@ -112,7 +114,13 @@ export NO_AT_BRIDGE=1
 if $sftp; then
   mkdir "$temp/local" "$temp/remote"
   head -c 168035 /dev/urandom >"$temp/local/転送.bin"
+  printf '[sftp]\nlocal_directory=%s/local\nremote_directory=.\n' "$temp" >> "$temp/ssh.ini"
   cd "$temp/local"
+elif $standalone; then
+  mkdir "$temp/local" "$temp/remote" "$temp/remote/upload"
+  head -c 168035 /dev/urandom >"$temp/local/転送.bin"
+  sed -i 's/type=ssh/type=sftp/' "$temp/ssh.ini"
+  printf '[transfer]\nbase_path=%s/local\n[sftp]\nremote_directory=%s/remote/upload\n' "$temp" "$temp" >> "$temp/ssh.ini"
 fi
 if $wine_mode; then
   wine "$binary" -c "$profile_path" \
@@ -124,6 +132,25 @@ else
     > "$temp/terminal.out" 2> "$temp/terminal.err" &
 fi
 terminal_pid=$!
+if $standalone; then
+  for _ in {1..120}; do
+    browser=$(xdotool search --onlyvisible --name '^SFTP - elder-terms$' 2>/dev/null | head -1 || :)
+    if [[ -n $browser ]]; then break; fi
+    kill -0 "$terminal_pid" 2>/dev/null || { cat "$temp/terminal.err" >&2; exit 1; }
+    prompt=$(xdotool search --onlyvisible --all --pid "$terminal_pid" --name 'SSH|[Uu]ser' 2>/dev/null | head -1 || :)
+    if [[ -n $prompt ]]; then xdotool windowfocus --sync "$prompt" key Return; fi
+    sleep .06
+  done
+  if [[ -z $browser ]]; then cat "$temp/terminal.err" >&2; exit 1; fi
+  [[ ! -d $temp/first-shell && -s $temp/sftp-pid ]]
+  xdotool windowfocus --sync "$browser" key ctrl+1 Home ctrl+u
+  timeout 10 xdotool search --sync --onlyvisible --name '^Uploaded - SFTP$' >/dev/null
+  cmp "$temp/local/転送.bin" "$temp/remote/upload/転送.bin"
+  xdotool key ctrl+w
+  wait "$terminal_pid"
+  terminal_pid=
+  exit 0
+fi
 if [[ -n $passphrase ]]; then
   prompt=$(timeout 18 xdotool search --sync --onlyvisible --name '^SSH key passphrase$' | head -1)
   xdotool windowfocus --sync "$prompt"
@@ -165,6 +192,20 @@ if $sftp; then
   xdotool key ctrl+shift+f
   browser=$(timeout 10 xdotool search --sync --onlyvisible --name '^SFTP - elder-terms$' | head -1)
   cmp "$temp/shell-connection" "$temp/sftp-connection"
+  if [[ ${2:-} == --orphan-sftp ]]; then
+    activate "$window"
+    xdotool key ctrl+shift+w
+    timeout 10 bash -c 'while xdotool getwindowname "$1" >/dev/null 2>&1; do sleep .05; done' _ "$window"
+    activate "$browser"
+    xdotool key ctrl+1 Home ctrl+u
+    timeout 10 xdotool search --sync --onlyvisible --name '^Uploaded - SFTP$' >/dev/null
+    cmp "$temp/local/転送.bin" "$temp/remote/転送.bin"
+    cmp "$temp/shell-connection" "$temp/sftp-connection"
+    xdotool key ctrl+w
+    wait "$terminal_pid"
+    terminal_pid=
+    exit 0
+  fi
   activate "$browser"
   paused=$(cat "$temp/sftp-pid")
   kill -STOP "$paused"

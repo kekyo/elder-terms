@@ -881,7 +881,7 @@ class TerminalApp final : public wxApp {
     if (profile) {
       const auto defaults = profile->global_path.empty()
           ? default_connection_directory().parent_path() / "global.ini" : profile->global_path;
-      if (open_wx_file_profile(profile->path, defaults, profile->draft.get(),
+      if (open_wx_file_profile(profile->path, defaults, profile->draft.get(), profile->known_hosts_file,
                                [this] { update_top_window(); })) return true;
     }
     auto group = create_frame(profile != nullptr);

@@ -937,6 +937,7 @@ if wxgtk_dep.found()
       '../elder-terms-file-transfer/src/smb/smb1-client.cpp',
       '../elder-terms-file-transfer/src/nfs/nfs-client.cpp',
       '../elder-terms-file-transfer/src/nfs/nfs-rpc.cpp',
+      '../elder-terms-file-transfer/src/nfs/nfs-ssh-proxy.cpp',
       '../elder-terms-file-transfer/src/nfs/nfs-name.cpp',
       '../elder-terms-file-transfer/src/nfs/nfs-v2.cpp',
       '../elder-terms-file-transfer/src/tls/certificate-policy.cpp',
@@ -1033,7 +1034,7 @@ if wxgtk_dep.found()
         args: ['-a', find_program('node').full_path(), files('tests/wx-terminal-web.mts'), wx_terminal] + scenario,
         timeout: 65)
     endforeach
-    foreach scenario : [['none', 'approve'], ['none', 'cancel'], ['explicit', 'approve'],
+    foreach scenario : [['none', 'approve'], ['none', 'cancel'], ['none', 'login'], ['none', 'anonymous'], ['explicit', 'approve'],
                         ['explicit', 'reject'], ['explicit', 'mismatch'], ['explicit', 'cancel'],
                         ['implicit', 'trusted']]
       test('wx-ftp-' + scenario[0] + '-' + scenario[1], find_program('xvfb-run'),
@@ -1098,6 +1099,12 @@ if wxgtk_dep.found()
       test('wx-terminal-ssh', find_program('xvfb-run'),
         args: ['-a', files('tests/wx-terminal-ssh.sh'), wx_terminal], timeout: 45)
       if find_program('/usr/lib/openssh/sftp-server', required: false).found()
+        test('wx-standalone-sftp', find_program('xvfb-run'),
+          args: ['-a', files('tests/wx-terminal-ssh.sh'), wx_terminal, '--standalone-sftp'], timeout: 40)
+        test('wx-file-gateway', find_program('xvfb-run'),
+          args: ['-a', 'bash', files('tests/wx-file-gateway.sh'), wx_terminal], timeout: 40)
+        test('wx-orphan-sftp', find_program('xvfb-run'),
+          args: ['-a', files('tests/wx-terminal-ssh.sh'), wx_terminal, '--orphan-sftp'], timeout: 40)
         test('wx-terminal-sftp', find_program('xvfb-run'),
           args: ['-a', files('tests/wx-terminal-ssh.sh'), wx_terminal, '--sftp'], timeout: 65)
       endif

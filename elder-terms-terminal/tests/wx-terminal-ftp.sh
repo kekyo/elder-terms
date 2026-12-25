@@ -60,6 +60,9 @@ else
   if [[ $decision == mismatch ]]; then echo "ca_file=$prefix$temp/cert" >> "$temp/profile.ini"; fi
   echo 'certificate_error_action=prompt' >> "$temp/profile.ini"
 fi
+if [[ $decision == login || $decision == anonymous ]]; then
+  sed -i 's/^username=.*/username=wrong/' "$temp/profile.ini"
+fi
 export NO_AT_BRIDGE=1
 "${launch[@]}" -c "$prefix$temp/profile.ini" 2>"$temp/client.log" &
 client=$!
@@ -69,6 +72,13 @@ focus_window() {
   xdotool windowfocus --sync "$window"
 }
 focus_window 'FTP password'
+if [[ $decision == login ]]; then
+  xdotool key shift+Tab ctrl+a
+  xdotool type --clearmodifiers alice
+  xdotool key Tab
+elif [[ $decision == anonymous ]]; then
+  xdotool key Tab space
+fi
 xdotool type --clearmodifiers secret
 xdotool key Return
 if [[ $mode != none && $decision != trusted ]]; then

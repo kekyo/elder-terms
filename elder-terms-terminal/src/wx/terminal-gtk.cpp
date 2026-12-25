@@ -16,8 +16,7 @@
 #include "../terminal-bell.h"
 #include "../terminal-bell-player.h"
 #include "../../../shared/src/connection-runtime/inline-prompt.h"
-#include "../../../elder-terms-file-transfer/src/file-transfer/wx-transfer-window.h"
-#include "../../../elder-terms-file-transfer/src/sftp/sftp-client.h"
+#include "../../../elder-terms-file-transfer/src/file-transfer/wx-file-profile.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -76,7 +75,7 @@ class GtkTerminalHost final : public TerminalHost {
   GCancellable *image_cancel = nullptr;
   std::shared_ptr<bool> alive = std::make_shared<bool>(true);
   GtkWindow *blur_window = nullptr;
-  WxTransferWindow *files = nullptr;
+  std::shared_ptr<WxTransferWindow *> files = std::make_shared<WxTransferWindow *>(nullptr);
   wxWindow *panel = nullptr;
   int command_on_release = 0;
   std::shared_ptr<InlinePromptController> prompt;
@@ -210,7 +209,6 @@ class GtkTerminalHost final : public TerminalHost {
   }
 
   cardio::promise<void> disconnect() {
-    co_await stop_transfer_window(files);
     if (prompt) cancel_inline_prompt(prompt);
     co_await terminal_runtime_disconnect(runtime);
     co_await stop_terminal_log_async(log);
@@ -722,11 +720,9 @@ public:
     }, this);
     if (remote) {
       if (remote->kind == TerminalConnectionKind::ssh) {
-        show_files = [this] {
-          if (stopping) return;
-          show_transfer_window(files, "SFTP", [this](cardio::cancellation stop) {
-            return open_exclusive_sftp_client_async(terminal_runtime_authenticated_ssh(runtime), stop);
-          });
+        show_files = [this, known_hosts = std::get<RemoteConnectionProfile>(source).known_hosts_file] {
+          if (!stopping)
+            show_wx_shell_sftp(files, settings, known_hosts, terminal_runtime_authenticated_ssh(runtime));
         };
       }
       terminal_runtime_request_input_settings(runtime, remote->text_settings);
