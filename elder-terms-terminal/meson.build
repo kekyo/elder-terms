@@ -1036,6 +1036,8 @@ if wxgtk_dep.found()
       if find_program('rz', required: false).found() and find_program('sz', required: false).found()
         test('wx-terminal-modem-chooser', find_program('xvfb-run'),
           args: ['-a', 'bash', files('tests/wx-terminal-modem-chooser.sh'), wx_terminal], timeout: 65)
+        test('wx-terminal-modem-menu', find_program('xvfb-run'),
+          args: ['-a', 'bash', files('tests/wx-terminal-modem-chooser.sh'), wx_terminal, '--menu'], timeout: 65)
         test('wx-terminal-zmodem-auto', find_program('xvfb-run'),
           args: ['-a', 'bash', files('tests/wx-terminal-zmodem-auto.sh'), wx_terminal], timeout: 65)
         test('wx-terminal-modem', find_program('xvfb-run'),

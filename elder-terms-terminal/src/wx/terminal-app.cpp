@@ -79,6 +79,7 @@ static constexpr int toggle_logging = wxID_HIGHEST + 12;
 static constexpr int send_text_file = wxID_HIGHEST + 13;
 
 static constexpr int join_window = wxID_HIGHEST + 14;
+static constexpr int modem_mode_base = wxID_HIGHEST + 40;
 static constexpr int tab_key_base = wxID_HIGHEST + 15;
 
 void request_tab_command(wxWindow &parent, TerminalTabCommand command) {
@@ -600,9 +601,24 @@ class TerminalApp final : public wxApp {
       if (host->send_text_file) menu.Append(send_text_file, wx_ui_text("Text (Send)"))->Enable(host->connected);
       if (host->send_text_file && is_remote(*tab) && (host->show_files || host->start_modem))
         menu.AppendSeparator();
+      if (is_remote(*tab) && host->start_modem) {
+        const auto add_mode = [&](int mode, const char *label) {
+          menu.Append(modem_mode_base + mode, wx_ui_text(label))->Enable(host->connected && !host->sending_text);
+        };
+        add_mode(2, "ZMODEM (send)");
+        add_mode(1, "YMODEM (send)");
+        add_mode(7, "XMODEM 1K (send)");
+        add_mode(0, "XMODEM (send)");
+        menu.AppendSeparator();
+        add_mode(5, "ZMODEM (receive)");
+        add_mode(8, "YMODEM-g (receive)");
+        add_mode(4, "YMODEM (receive)");
+        add_mode(6, "XMODEM CRC (receive)");
+        add_mode(3, "XMODEM (receive)");
+        menu.AppendSeparator();
+        menu.Append(open_modem, _("Modem transfer...\tCtrl+Shift+M"))->Enable(host->connected && !host->sending_text);
+      }
       if (host->show_files) menu.Append(open_files, _("Open SFTP\tCtrl+Shift+F"));
-      if (is_remote(*tab) && host->start_modem)
-        menu.Append(open_modem, _("Modem transfer...\tCtrl+Shift+M"));
 #ifdef __WXGTK__
       if (host->toggle_log) {
         menu.AppendSeparator();
@@ -726,6 +742,10 @@ class TerminalApp final : public wxApp {
     if (id == wxID_CLOSE) { close_tab(tab); return; }
     if (id == wxID_REFRESH) { retry(tab); return; }
     if (!tab->terminal) return;
+    if (id >= modem_mode_base && id < modem_mode_base + 9 && is_remote(*tab)) {
+      show_wx_modem_transfer_dialog(*group->frame, *tab->terminal, id - modem_mode_base);
+      return;
+    }
     switch (id) {
       case join_window: choose_destination(group, tab); break;
       case move_terminal: if (allows_docking(group)) move(group, tab); break;

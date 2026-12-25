@@ -48,17 +48,25 @@ xdotool windowfocus --sync "$window"
 printf '\033]2;batch-ready\007' >&3
 window=$(timeout 15 xdotool search --sync --onlyvisible --name '^batch-ready$' |head -1)
 xdotool windowfocus --sync "$window"
-xdotool key ctrl+shift+m
-dialog=$(timeout 15 xdotool search --sync --onlyvisible --name '^Modem transfer$' |head -1)
-xdotool windowfocus --sync "$dialog"
-xdotool key Tab Down Tab space
+if [[ ${2:-} == --menu ]]; then
+  width=$(xdotool getwindowgeometry --shell "$window"|sed -n 's/^WIDTH=//p')
+  xdotool mousemove --window "$window" "$((width-195))" 26 click 1
+  xdotool key Home Down Down Return
+else
+  xdotool key ctrl+shift+m
+  dialog=$(timeout 15 xdotool search --sync --onlyvisible --name '^Modem transfer$' |head -1)
+  xdotool windowfocus --sync "$dialog"
+  xdotool key Tab Down Tab space
+fi
 chooser=$(timeout 10 xdotool search --sync --onlyvisible --name '^Select files to send$' |head -1)
 xdotool windowfocus --sync "$chooser"
 xdotool key ctrl+a
 xdotool key alt+o
 timeout 10 bash -c 'while xdotool search --onlyvisible --name "^Select files to send$" >/dev/null 2>&1; do sleep .05; done'
-xdotool windowfocus --sync "$dialog"
-xdotool mousemove --window "$dialog" 315 205 click 1
+if [[ ${2:-} != --menu ]]; then
+  xdotool windowfocus --sync "$dialog"
+  xdotool mousemove --window "$dialog" 315 205 click 1
+fi
 cd "$temp/remote"
 rb -b -q <&3 >&3 2>"$temp/peer.log" &
 peer=$!

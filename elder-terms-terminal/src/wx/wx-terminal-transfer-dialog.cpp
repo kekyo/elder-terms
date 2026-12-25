@@ -13,6 +13,7 @@
 #include <wx/dialog.h>
 #include <wx/dirdlg.h>
 #include <wx/filedlg.h>
+#include <wx/gauge.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/sizer.h>
@@ -75,8 +76,9 @@ void choose_wx_terminal_text_file(wxWindow &parent, TerminalHost &host) {
     wxMessageBox(_("Text send unavailable"), _("Text (Send)"), wxOK | wxICON_WARNING, &parent);
 }
 
-void show_wx_modem_transfer_dialog(wxWindow &parent, TerminalHost &host) {
-  if (!host.start_modem) return;
+void show_wx_modem_transfer_dialog(wxWindow &parent, TerminalHost &host,
+                                   std::optional<std::size_t> initial_mode) {
+  if (!host.start_modem || (initial_mode && !wx_terminal_transfer_mode(*initial_mode))) return;
   const auto start_modem = host.start_modem;
   const auto cancel_modem = host.cancel_modem;
   const auto lifetime = host.lifetime;
@@ -95,13 +97,16 @@ void show_wx_modem_transfer_dialog(wxWindow &parent, TerminalHost &host) {
                             _("Receive XMODEM"), _("Receive YMODEM"), _("Receive ZMODEM"),
                             _("Receive XMODEM CRC"), _("Send XMODEM 1K"), _("Receive YMODEM-g")})
     protocol->Append(label);
-  protocol->SetSelection(0);
+  protocol->SetSelection(static_cast<int>(initial_mode.value_or(0)));
   content->Add(protocol, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
   auto *browse = new wxButton(&dialog, wxID_ANY, _("Browse..."));
   content->Add(browse, 0, wxALIGN_RIGHT | wxLEFT | wxRIGHT | wxTOP, gap);
   auto *message = new wxStaticText(&dialog, wxID_ANY, _("Choose a file or directory."),
                                    wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
   content->Add(message, 0, wxEXPAND | wxALL, gap);
+  auto *progress = new wxGauge(&dialog, wxID_ANY, 100);
+  content->Add(progress, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, gap);
+  progress->Hide();
   auto *buttons = new wxBoxSizer(wxHORIZONTAL);
   auto *start = new wxButton(&dialog, wxID_ANY, _("&Transfer"));
   auto *cancel = new wxButton(&dialog, wxID_CANCEL);
@@ -115,7 +120,7 @@ void show_wx_modem_transfer_dialog(wxWindow &parent, TerminalHost &host) {
   bool running = false;
   bool canceled = false;
   path->Bind(wxEVT_TEXT, [&](wxCommandEvent &) { selected_files.clear(); });
-  browse->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) {
+  const auto select_path = [&] {
     const auto mode = wx_terminal_transfer_mode(protocol->GetSelection());
     if (!mode) return;
     if (mode->direction == TerminalTransferDirection::receive) {
@@ -135,7 +140,8 @@ void show_wx_modem_transfer_dialog(wxWindow &parent, TerminalHost &host) {
       for (const auto &file : files) selected_files.push_back(file.utf8_string());
       if (!selected_files.empty()) path->ChangeValue(wxString::FromUTF8(selected_files.front()));
     }
-  });
+  };
+  browse->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { select_path(); });
   auto stop = [&] {
     if (!running) dialog.EndModal(wxID_CANCEL);
     else if (cancel_modem && !canceled && !lifetime.expired()) {
@@ -146,7 +152,7 @@ void show_wx_modem_transfer_dialog(wxWindow &parent, TerminalHost &host) {
   };
   cancel->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { stop(); });
   dialog.Bind(wxEVT_CLOSE_WINDOW, [&](wxCloseEvent &) { stop(); });
-  start->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) {
+  const auto begin_transfer = [&] {
     if (running || lifetime.expired()) return;
     const auto mode = wx_terminal_transfer_mode(protocol->GetSelection());
     if (!mode) return;
@@ -164,7 +170,12 @@ void show_wx_modem_transfer_dialog(wxWindow &parent, TerminalHost &host) {
       request.source_file_uris = selected_files.empty() ? std::vector<std::string>{name} : selected_files;
     else request.base_path = name;
     request.status = [message](const std::string &text) { message->SetLabel(wxString::FromUTF8(text)); };
+    request.progress = [progress](TerminalTransferProgress state) {
+      if (state.fraction) progress->SetValue(static_cast<int>(*state.fraction * 100));
+      else progress->Pulse();
+    };
     request.finished = [&](bool succeeded) {
+      if (succeeded) progress->SetValue(100);
       running = false;
       dialog.SetTitle(succeeded ? _("Transfer complete") :
                       canceled ? _("Transfer canceled") : _("Transfer failed"));
@@ -173,6 +184,8 @@ void show_wx_modem_transfer_dialog(wxWindow &parent, TerminalHost &host) {
       cancel->SetFocus();
     };
     running = true;
+    progress->Show();
+    dialog.Fit();
     dialog.SetTitle(_("Transferring"));
     message->SetLabel(_("Waiting for the peer"));
     path->Disable();
@@ -185,7 +198,13 @@ void show_wx_modem_transfer_dialog(wxWindow &parent, TerminalHost &host) {
       dialog.SetTitle(_("Transfer failed"));
       message->SetLabel(_("The connection is unavailable or busy."));
     }
-  });
+  };
+  start->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { begin_transfer(); });
+  if (initial_mode) {
+    select_path();
+    if (lifetime.expired() || path->IsEmpty()) return;
+    dialog.CallAfter(begin_transfer);
+  }
   dialog.ShowModal();
   if (!lifetime.expired() && host.connected) host.focus();
   (void)parent;
