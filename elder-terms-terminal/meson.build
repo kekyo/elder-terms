@@ -972,6 +972,12 @@ if wxgtk_dep.found()
       link_with: wx_files, dependencies: [wxgtk_dep])
     test('wx-transfer-context', find_program('xvfb-run'),
       args: ['-a', wx_transfer_context_test], timeout: 30)
+    wx_transfer_queue_test = executable('wx-transfer-queue-test',
+      ['../elder-terms-file-transfer/tests/cpp/wx-transfer-queue-test.cpp', 'src/wx/terminal-caption-gtk.cpp'],
+      include_directories: include_directories('../shared'),
+      link_with: [wx_files, wx_launcher_library], dependencies: wx_terminal_deps)
+    test('wx-transfer-queue', find_program('xvfb-run'),
+      args: ['-a', wx_transfer_queue_test], timeout: 30)
     wx_transfer_layout_test = executable('wx-transfer-layout-test',
       ['../elder-terms-file-transfer/tests/cpp/wx-transfer-layout-test.cpp', 'src/wx/terminal-caption-gtk.cpp'],
       include_directories: include_directories('../shared'),

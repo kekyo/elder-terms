@@ -187,10 +187,13 @@ wxPanel *WxTransferQueue::create_history(wxWindow *parent) {
 void WxTransferQueue::show() {
   if (!history || history->IsBeingDeleted()) return;
   owner.Raise();
-  if (rows->GetItemCount() != 0 && rows->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED) == -1) {
-    rows->SetItemState(rows->GetItemCount() - 1, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+  auto selected = rows->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+  if (rows->GetItemCount() != 0 && selected == -1) {
+    selected = rows->GetItemCount() - 1;
+    rows->SetItemState(selected, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
     show_details();
   }
+  if (selected != -1) rows->EnsureVisible(selected);
   rows->SetFocus();
 }
 
