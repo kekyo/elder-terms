@@ -917,7 +917,7 @@ if wxgtk_dep.found()
     cpp_args: ['-I' + libxyzm_include_dir],
     link_with: libxyzm_async_static_library, dependencies: [cardio_dep])
   wx_terminal = executable('wx-terminal',
-    wx_shell_sources + ['src/wx/terminal-gtk.cpp', 'src/terminal-log.cpp',
+    wx_shell_sources + ['src/wx/terminal-gtk.cpp', 'src/terminal-log.cpp', 'src/terminal-renderer-status.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-window.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-local-list.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-file-profile.cpp',
@@ -947,6 +947,7 @@ if wxgtk_dep.found()
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-queue.cpp',
       '../elder-terms-file-transfer/src/file-transfer/file-transfer-job.cpp',
       '../elder-terms-file-transfer/src/file-transfer/file-transfer-engine.cpp'],
+    include_directories: include_directories('../shared'),
     cpp_args: ['-I' + libxyzm_include_dir], link_with: [wx_modem, wx_launcher_library],
     dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep,
                    boxrig_background_dep, canberra_dep, file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep, libsmb2_dep, nfs_dep, elder_terms_launcher_x11_dep])
@@ -1131,7 +1132,7 @@ if wxgtk_dep.found()
       endif
     endif
     wx_refuse = executable('wx-terminal-refuse',
-      wx_shell_sources + ['tests/wx-terminal-refuse.cpp'], link_with: wx_launcher_library,
+      wx_shell_sources + ['tests/wx-terminal-refuse.cpp'], include_directories: include_directories('../shared'), link_with: wx_launcher_library,
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
     test('wx-terminal-refuse', find_program('xvfb-run'),
       args: ['-a', files('tests/wx-terminal-refuse.sh'), wx_refuse], timeout: 30)
@@ -1141,6 +1142,12 @@ if wxgtk_dep.found()
       args: ['-a', 'bash', files('tests/wx-terminal-group-keys.sh'), wx_terminal], timeout: 40)
     test('wx-terminal-group-locked', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-terminal-group-keys.sh'), wx_terminal, '--locked'], timeout: 30)
+    wx_atspi = dependency('atspi-2', required: false)
+    if wx_atspi.found() and find_program('dbus-run-session', required: false).found()
+      wx_labels = executable('wx-visible-labels', 'tests/wx-visible-labels.c', dependencies: [wx_atspi, dependency('gobject-2.0')])
+      test('wx-terminal-information', find_program('xvfb-run'),
+        args: ['-a', 'dbus-run-session', '--', 'bash', files('tests/wx-terminal-information.sh'), wx_terminal, wx_labels], timeout: 30)
+    endif
     test('wx-terminal-join', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-terminal-join.sh'), wx_terminal], timeout: 40)
     test('wx-terminal-tabs', find_program('xvfb-run'),

@@ -15,6 +15,8 @@
 #include <elder-terms/settings/local-session-settings.h>
 #ifdef __WXGTK__
 #include <elder-terms/localization.h>
+#include "application-version-config.h"
+#include "../terminal-session-detail.h"
 #include "../../../shared/src/connection-runtime/widget-background.h"
 #include "../../../shared/src/connection-runtime/launch-options.h"
 #include <elder-terms/settings.h>
@@ -155,6 +157,7 @@ class TerminalApp final : public wxApp {
     wxToggleButton *button = nullptr;
     wxButton *retry = nullptr;
     wxString title = "elder-terms";
+    wxString identity;
     bool stopping = false;
     bool sent = false;
     bool received = false;
@@ -214,7 +217,7 @@ class TerminalApp final : public wxApp {
     if (group->frame->GetTitle() != title) group->frame->SetTitle(title);
     const bool sending = host && host->sending_text;
     const auto message = paused ? wxString::FromUTF8(host->disconnect_reason) :
-        host && !host->send_status.empty() ? wxString::FromUTF8(host->send_status) : _("Compact mode: Application menu");
+        host && !host->send_status.empty() ? wxString::FromUTF8(host->send_status) : tab->identity;
     if (group->message->GetLabel() != message || group->reconnect->IsShown() != paused ||
         group->cancel_text->IsShown() != sending) {
       group->message->SetLabelText(message);
@@ -451,6 +454,14 @@ class TerminalApp final : public wxApp {
 
   static void update_appearance(const TabPtr &tab) {
     tab->appearance = tab->terminal->frame_settings;
+#ifdef __WXGTK__
+    if (const auto profile = terminal_connection_profile(tab->terminal->settings)) {
+      auto name = wxString::FromUTF8(profile->name);
+      if ((name.empty() || name == "elder-terms") && !tab->profile_path.empty())
+        name = wxString::FromUTF8(tab->profile_path.stem().string());
+      tab->identity = name + " | " + wxString::FromUTF8(terminal_session_detail(*profile));
+    }
+#endif
     const auto tinted = [](const std::optional<RgbColor> &color) {
       // Both custom states use the brighter template, just as in the GTK view.
       return color ? lamp("green-on.png", color) : wxBitmapBundle{};
@@ -623,8 +634,13 @@ class TerminalApp final : public wxApp {
       return;
     }
     if (id == wxID_ABOUT) {
-      wxMessageBox(_("A terminal application inspired by personal computing in the 1990s."),
-                   _("About elder-terms"), wxOK | wxICON_INFORMATION, group->frame);
+      wxString description = _("A terminal application inspired by personal computing in the 1990s.");
+#ifdef __WXGTK__
+      description += "\n" + wxString::Format(_("Version %s"), ELDER_TERMS_APPLICATION_VERSION);
+      if (tab->terminal && tab->terminal->renderer_status)
+        description += "\n" + wxString::FromUTF8(tab->terminal->renderer_status());
+#endif
+      wxMessageBox(description, _("About elder-terms"), wxOK | wxICON_INFORMATION, group->frame);
       return;
     }
     if (id == compact_mode) {
@@ -706,7 +722,7 @@ class TerminalApp final : public wxApp {
     group->on = lamp("green-on.png");
     auto *row = new wxBoxSizer(wxHORIZONTAL);
     bar->SetSizer(row);
-    group->message = new wxStaticText(bar, wxID_ANY, _("Compact mode: Application menu"),
+    group->message = new wxStaticText(bar, wxID_ANY, wxString(),
         wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
     row->Add(group->message, 1, wxLEFT | wxALIGN_CENTER_VERTICAL, bar->FromDIP(8));
     group->reconnect = new wxButton(bar, wxID_REFRESH, _("Reconnect"));

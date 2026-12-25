@@ -129,6 +129,8 @@ struct TerminalHost {
   std::function<bool()> can_break;
   /** Requests one BREAK signal. */
   std::function<void()> send_break;
+  /** Reports the current renderer, window system and fallback diagnostics. */
+  std::function<std::string()> renderer_status;
   /** Last successfully applied live settings. */
   SettingsStore settings;
   /** Applies a validated candidate to this terminal without closing the session. */

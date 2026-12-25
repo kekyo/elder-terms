@@ -10,6 +10,7 @@
 #include "modem-session.h"
 #include "../terminal-command.h"
 #include "../terminal-log.h"
+#include "../terminal-renderer-status.h"
 #include "../terminal-view-settings.h"
 #include "../terminal-runtime.h"
 #include "../terminal-transports.h"
@@ -736,6 +737,7 @@ public:
     runtime = create_terminal_runtime(window(), content(), GTK_BOX(attachment),
                                       terminal_ambiguous_width(store));
     if (!runtime) return false;
+    renderer_status = [this] { return terminal_renderer_status(terminal_runtime_widget(runtime)).tooltip; };
     if (!configure_display(store)) {
       std::fputs("Cannot apply terminal layout settings\n", stderr);
       return false;

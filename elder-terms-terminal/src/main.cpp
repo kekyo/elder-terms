@@ -41,6 +41,7 @@
 
 #include "../../shared/src/connection-runtime/launch-options.h"
 #include "application-version-config.h"
+#include "terminal-session-detail.h"
 #include "gtk-initialization.h"
 #include "main-window.h"
 #include "terminal-tabs.h"
@@ -509,24 +510,7 @@ static void update_application_session_identity(ApplicationState *state) {
   if (!state || !state->window) return;
   const auto title = state->terminal_title.empty() ? std::string("elder-terms") : state->terminal_title;
   elder_terms::set_main_window_title(state->main_window, title + " | " + state->active_profile.name);
-  const auto detail = std::visit([](const auto &settings) -> std::string {
-    using Settings = std::decay_t<decltype(settings)>;
-    if constexpr (std::is_same_v<Settings, elder_terms::LocalShellConnectionSettings>) return _("local terminal");
-    else if constexpr (std::is_same_v<Settings, elder_terms::TelnetConnectionSettings>)
-      return settings.address.empty() ? _("telnet: (unknown)") : "telnet: " + settings.address + ":" + std::to_string(settings.port);
-    else if constexpr (std::is_same_v<Settings, elder_terms::SshConnectionSettings>) {
-      if (settings.endpoint.address.empty()) return _("ssh: (unknown)");
-      return "ssh: " + (settings.endpoint.username.empty() ? std::string() : settings.endpoint.username + "@") +
-          settings.endpoint.address + ":" + std::to_string(settings.endpoint.port);
-    } else {
-      if (settings.device.empty()) return _("serial: (unknown)");
-      const char flow = settings.flow_control == elder_terms::SerialFlowControl::xon ? 'x' :
-          settings.flow_control == elder_terms::SerialFlowControl::hard ? 'h' : 'n';
-      return "serial: " + settings.device + ":" + std::to_string(settings.baudrate) + ":" +
-          elder_terms::serial_parity_to_string(settings.parity) + std::to_string(settings.bits) +
-          std::to_string(settings.stop_bit) + flow;
-    }
-  }, state->active_profile.settings);
+  const auto detail = elder_terms::terminal_session_detail(state->active_profile);
   elder_terms::set_main_window_status_text(state->main_window, detail);
 }
 
