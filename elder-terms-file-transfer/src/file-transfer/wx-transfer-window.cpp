@@ -3,6 +3,7 @@
 // Under MIT.
 // https://github.com/kekyo/elder-terms/
 
+#include "../../../shared/src/wx-menu-label.h"
 #include "wx-transfer-window.h"
 #ifdef __WXGTK__
 #include "wx-file-profile.h"
@@ -557,12 +558,12 @@ class WxTransferWindow final : public wxFrame {
     };
     const auto primary = append_wx_transfer_primary_menu(menu, server, web, !selection.empty(), single);
     menu.AppendSeparator();
-    const int hash = !server || options.hash_transport ? add(_("Calculate &Hash Values"), regular) : wxID_NONE;
+    const int hash = !server || options.hash_transport ? add(wx_menu_label(_("Calculate Hash Values"), 'H'), regular) : wxID_NONE;
     const int open_directory = !server ? add(single && files.at(selection.front()).directory
-        ? _("&Open directory") : _("&Open containing directory"), single) : wxID_NONE;
-    const int folder = add(_("&New folder"), !server || client->path_capabilities(snapshot.canonical_path).create_children);
-    const int rename = add(_("&Rename"), single && mutable_items);
-    const int remove = add(_("&Delete"), mutable_items);
+        ? wx_menu_label(_("Open this directory"), 'O') : wx_menu_label(_("Open containing directory"), 'O'), single) : wxID_NONE;
+    const int folder = add(wx_menu_label(_("New folder"), 'N'), !server || client->path_capabilities(snapshot.canonical_path).create_children);
+    const int rename = add(wx_menu_label(_("Rename"), 'R'), single && mutable_items);
+    const int remove = add(wx_menu_label(_("Delete"), 'D'), mutable_items);
     const int choice = pane.list->GetPopupMenuSelectionFromUser(menu);
     if (choice == wxID_NONE || stopping || busy || !client) return;
     try {
@@ -996,7 +997,7 @@ public:
     menus->Append(menu, _("Transfer"));
 #ifdef __WXGTK__
     auto *application = new wxMenu();
-    auto *settings = application->Append(wxID_PREFERENCES, _("Settings\tCtrl+,"));
+    auto *settings = application->Append(wxID_PREFERENCES, _("Settings") + "\tCtrl+,");
     settings->Enable(static_cast<bool>(options.profile));
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { edit_settings(); }, settings->GetId());
     auto *about = application->Append(wxID_ABOUT, _("About elder-terms"));

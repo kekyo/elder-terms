@@ -11,6 +11,10 @@ cleanup() {
 trap cleanup EXIT
 unset NO_AT_BRIDGE AT_SPI_BUS_ADDRESS
 export XDG_CONFIG_HOME="$temp" GDK_BACKEND=x11 GTK_THEME=Adwaita LC_ALL=C.UTF-8
+if [[ ${3:-} == --ja ]]; then
+  mkdir -p "$temp/elder-terms"
+  printf '[general]\nui_language=ja\n' >"$temp/elder-terms/global.ini"
+fi
 cat >"$temp/Workspace.ini" <<INI
 [general]
 type=local
@@ -36,6 +40,23 @@ width=$(xdotool getwindowgeometry --shell "$window"|sed -n 's/^WIDTH=//p')
 # insensitive and Copy Link should not be offered.
 xdotool mousemove --window "$window" 230 122 click 3
 snapshot sensitivity >"$temp/context"
+if [[ ${3:-} == --ja ]]; then
+  cat "$temp/context"
+  grep -q 'コピー' "$temp/context"
+  grep -q '貼り付け' "$temp/context"
+  grep -q 'BREAKを送信' "$temp/context"
+  xdotool key Escape
+  xdotool mousemove --window "$window" "$((width-195))" 26 click 1
+  snapshot labels >"$temp/transfer"
+  grep -Fx 'テキスト（送信）' "$temp/transfer"
+  grep -Fx 'ログ記録' "$temp/transfer"
+  xdotool key Escape
+  xdotool mousemove --window "$window" "$((width-155))" 26 click 1
+  snapshot labels >"$temp/application"
+  grep -Fx '設定' "$temp/application"
+  grep -Fx 'elder-termsについて' "$temp/application"
+  exit 0
+fi
 grep -E '[[:space:]](Copy|Paste|Copy Link)$' "$temp/context"
 grep -qx $'disabled\tPaste' "$temp/context"
 if grep -q $'\tCopy Link$' "$temp/context"; then exit 1; fi

@@ -1226,6 +1226,8 @@ if wxgtk_dep.found()
     wx_atspi = dependency('atspi-2', required: false)
     if wx_atspi.found() and find_program('dbus-run-session', required: false).found()
       wx_labels = executable('wx-visible-labels', 'tests/wx-visible-labels.c', dependencies: [wx_atspi, dependency('gobject-2.0')])
+      test('wx-terminal-information-ja', find_program('xvfb-run'),
+        args: ['-a', 'dbus-run-session', '--', 'bash', files('tests/wx-terminal-information.sh'), wx_terminal, wx_labels, '--ja'], timeout: 30)
       test('wx-terminal-information', find_program('xvfb-run'),
         args: ['-a', 'dbus-run-session', '--', 'bash', files('tests/wx-terminal-information.sh'), wx_terminal, wx_labels], timeout: 30)
     endif

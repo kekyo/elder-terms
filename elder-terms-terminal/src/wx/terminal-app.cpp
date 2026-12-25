@@ -6,7 +6,7 @@
 #include "terminal-host.h"
 #include "terminal-caption.h"
 #include "../../../elder-terms/src/wx-local-launcher.h"
-#include "../../../elder-terms/src/wx-setting-controls.h"
+#include "../../../shared/src/wx-menu-label.h"
 #include "../../../elder-terms/src/connection-catalog.h"
 #include "../../../elder-terms-file-transfer/src/file-transfer/wx-file-profile.h"
 #include "terminal-shortcut.h"
@@ -30,6 +30,8 @@
 #include <elder-terms/settings.h>
 #include <elder-terms/settings/log-settings.h>
 #include <gtk/gtk.h>
+#include <libintl.h>
+#include <wx/translation.h>
 #endif
 #include <algorithm>
 #include <vector>
@@ -645,19 +647,19 @@ class TerminalApp final : public wxApp {
     };
     if (which == context_menu) {
       if (!live) return;
-      menu.Append(wxID_COPY, _("&Copy\tCtrl+Shift+C"))->Enable(!host->can_copy || host->can_copy());
-      if (host->copy_link) menu.Append(copy_link, _("Copy &Link"));
-      paste_item(_("&Paste"));
+      menu.Append(wxID_COPY, wx_menu_label(_("Copy"), 'C') + "\tCtrl+Shift+C")->Enable(!host->can_copy || host->can_copy());
+      if (host->copy_link) menu.Append(copy_link, wx_menu_label(_("Copy Link"), 'L'));
+      paste_item(wx_menu_label(_("Paste"), 'P'));
       menu.AppendSeparator();
-      menu.Append(send_break, _("Send &BREAK"))->Enable(host->can_break && host->can_break());
+      menu.Append(send_break, wx_menu_label(_("Send BREAK"), 'B'))->Enable(host->can_break && host->can_break());
     } else if (which == transfer_menu) {
       if (!live || (!host->send_text_file && !host->show_files && !host->start_modem)) return;
-      if (host->send_text_file) menu.Append(send_text_file, wx_ui_text("Text (Send)"))->Enable(host->connected);
+      if (host->send_text_file) menu.Append(send_text_file, _("Text (Send)"))->Enable(host->connected);
       if (host->send_text_file && is_remote(*tab) && (host->show_files || host->start_modem))
         menu.AppendSeparator();
       if (is_remote(*tab) && host->start_modem) {
         const auto add_mode = [&](int mode, const char *label) {
-          menu.Append(modem_mode_base + mode, wx_ui_text(label))->Enable(host->connected && !host->sending_text);
+          menu.Append(modem_mode_base + mode, wxGetTranslation(wxString::FromUTF8(label)))->Enable(host->connected && !host->sending_text);
         };
         add_mode(2, "ZMODEM (send)");
         add_mode(1, "YMODEM (send)");
@@ -672,34 +674,34 @@ class TerminalApp final : public wxApp {
         menu.AppendSeparator();
         menu.Append(open_modem, _("Modem transfer...\tCtrl+Shift+M"))->Enable(host->connected && !host->sending_text);
       }
-      if (host->show_files) menu.Append(open_files, _("Open SFTP\tCtrl+Shift+F"));
+      if (host->show_files) menu.Append(open_files, _("SFTP") + "\tCtrl+Shift+F");
 #ifdef __WXGTK__
       if (host->toggle_log) {
         menu.AppendSeparator();
-        menu.AppendCheckItem(toggle_logging, wx_ui_text("Log recording"))->Check(terminal_log_settings(host->settings).enabled);
+        menu.AppendCheckItem(toggle_logging, _("Log recording"))->Check(terminal_log_settings(host->settings).enabled);
       }
 #endif
     } else {
       menu.Append(new_tab, _("&New tab with this connection\tCtrl+Shift+T"));
       menu.Append(next_tab, _("Next tab (Ctrl+Tab)"))->Enable(group->tabs.size() > 1);
       menu.Append(move_terminal, move_label(group))->Enable(live && allows_docking(group));
-      menu.AppendCheckItem(compact_mode, _("&Compact mode"))->Check(group->compact);
+      menu.AppendCheckItem(compact_mode, wx_menu_label(_("Compact mode"), 'C'))->Check(group->compact);
       if (live && allows_docking(group) && std::any_of(groups.begin(), groups.end(),
             [&](const auto &other) { return other != group && allows_docking(other); }))
         menu.Append(join_window, _("Move to window..."));
       menu.AppendSeparator();
       menu.Append(wxID_ZOOM_IN, _("Zoom in"))->Enable(live);
       menu.Append(wxID_ZOOM_OUT, _("Zoom out"))->Enable(live);
-      menu.Append(wxID_COPY, _("Copy\tCtrl+Shift+C"))->Enable(live && (!host->can_copy || host->can_copy()));
-      paste_item(wx_ui_text("Paste"));
+      menu.Append(wxID_COPY, _("Copy") + "\tCtrl+Shift+C")->Enable(live && (!host->can_copy || host->can_copy()));
+      paste_item(_("Paste"));
       if (is_remote(*tab) || (host && host->reconnect))
-        menu.Append(wxID_REFRESH, _("Reconnect\tCtrl+Shift+R"))->Enable(!tab->stopping &&
+        menu.Append(wxID_REFRESH, _("Reconnect") + "\tCtrl+Shift+R")->Enable(!tab->stopping &&
             (!host || (host->reconnect && !host->disconnect_reason.empty())));
       menu.AppendSeparator();
 #ifdef __WXGTK__
       if (live && host->toggle_log)
-        menu.AppendCheckItem(toggle_logging, _("&Logging"))->Check(terminal_log_settings(host->settings).enabled);
-      menu.Append(wxID_PREFERENCES, _("Connection settings") + "\tCtrl+,")->Enable(live && host->apply_settings);
+        menu.AppendCheckItem(toggle_logging, wx_menu_label(_("Log recording"), 'L'))->Check(terminal_log_settings(host->settings).enabled);
+      menu.Append(wxID_PREFERENCES, _("Settings") + "\tCtrl+,")->Enable(live && host->apply_settings);
 #endif
       menu.Append(wxID_ABOUT, _("About elder-terms"));
       menu.Append(wxID_CLOSE, _("Close tab\tCtrl+Shift+W"));
@@ -1363,6 +1365,23 @@ public:
 #endif
 
   bool OnInit() override {
+#ifdef __WXGTK__
+    // Follow the language and catalog location chosen by initialize_localization().
+    // The wx catalog also serves file windows and dialogs that use _().
+    wxFileTranslationsLoader::AddCatalogLookupPathPrefix(
+        wxString::FromUTF8(bindtextdomain("elder-terms", nullptr)));
+    auto *messages = new wxTranslations();
+    wxTranslations::Set(messages);
+    const auto available = messages->GetAvailableTranslations("elder-terms");
+    for (const auto *language = g_get_language_names(); *language; ++language) {
+      const auto code = wxString::FromUTF8(*language);
+      if (code == "C" || code == "en") break;
+      if (available.Index(code) == wxNOT_FOUND) continue;
+      messages->SetLanguage(code);
+      messages->AddCatalog("elder-terms");
+      break;
+    }
+#endif
     if ((argc == 2 || argc == 3) && argv[1] == "--launcher") {
       launcher = create_profile_launcher(argc == 3 ? path_argument(argv[2]) : std::filesystem::path{},
           [this](const SettingsStore &settings, const auto &path) { return open_terminal(settings, path); },
