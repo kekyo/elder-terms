@@ -201,19 +201,41 @@ timeout 15 bash -c 'until [[ $(grep -c "get_toplevel(" "$1") -gt $2 ]]; do sleep
   _ "$temp/terminal.err" "$before_surfaces"
 timeout 15 bash -c 'until [[ $(grep -Fc '\''set_title("ssh-first-before")'\'' "$1") -gt 1 ]]; do sleep .05; done' \
   _ "$temp/terminal.err"
-sleep .3
-xdotool mousemove 400 300 click 1
+# Weston places the new window according to its size. Find its origin
+# from the pointer coordinates on the new surface, including GTK shadows.
+geometry=$(sed -n 's/.*xdg_surface@\([0-9]*\)\.get_toplevel(.*/\1/p' "$temp/terminal.err" |tail -1)
+surface=$(sed -n "s/.*get_xdg_surface(new id xdg_surface@$geometry, wl_surface@\([0-9]*\)).*/\1/p" "$temp/terminal.err" |tail -1)
+timeout 8 bash -c 'until grep -Eq "wl_keyboard@.*enter\\(.*wl_surface@$1," "$2"; do sleep .05; done' _ "$surface" "$temp/terminal.err"
+xdotool mousemove --sync 0 0
+start=$((1+$(wc -l <"$temp/terminal.err")))
+xdotool mousemove --sync 640 400
+timeout 5 bash -c 'until tail -n +"$1" "$2" |grep -Eq "wl_pointer@.*enter\\(.*wl_surface@$3,"; do sleep .05; done' _ "$start" "$temp/terminal.err" "$surface"
+read -r px py < <(tail -n +"$start" "$temp/terminal.err" |
+  sed -n "s/.*enter(.*wl_surface@$surface, \([0-9]*\)\.[0-9]*, \([0-9]*\)\.[0-9]*).*/\1 \2/p" |tail -1)
+read -r dx dy < <(sed -n "s/.*xdg_surface@$geometry.set_window_geometry(\([0-9]*\), \([0-9]*\), .*/\1 \2/p" "$temp/terminal.err" |tail -1)
+left=$((640-px+dx))
+top=$((400-py+dy))
 send_line detached
 [[ $(cat "$temp/session-pid") == "$session_pid" ]]
-xdotool mousemove "$((196+width-40))" 300 click 1
+if ((left > 196)); then
+  original_x=230
+  detached_x=$((left+width-40))
+else
+  original_x=$((196+width-40))
+  detached_x=$((left+34))
+fi
+xdotool mousemove "$original_x" 300 click 1
 send_second_line second-detached
 [[ $(cat "$temp/second-session-pid") == "$second_pid" ]]
-xdotool mousemove 100 300 click 1
-xdotool mousemove "$((76+width-151))" 181 click 1
+xdotool mousemove "$detached_x" 300 click 1
+original=$(sed -n 's/.*get_xdg_surface(.*wl_surface@\([0-9]*\)).*/\1/p' "$temp/terminal.err" |sed -n '1p')
+start=$((1+$(wc -l <"$temp/terminal.err")))
+xdotool mousemove "$((left+width-151))" "$((top+24))" click 1
 xdotool key Down Down Return
 timeout 15 bash -c 'until [[ $(grep -Fc '\''set_title("ssh-detached")'\'' "$1") -gt 1 ]]; do sleep .05; done' \
   _ "$temp/terminal.err"
-xdotool mousemove 400 300 click 1
+# The title changes before the compositor returns keyboard focus.
+timeout 8 bash -c 'until tail -n +"$1" "$2" |grep -Eq "wl_keyboard@.*enter\\(.*wl_surface@$3,"; do sleep .05; done' _ "$start" "$temp/terminal.err" "$original"
 send_line returned
 xdotool key ctrl+Tab
 send_second_line second-returned
@@ -226,7 +248,7 @@ wait_title 'Downloaded - SFTP'
 cmp "$temp/local/転送.bin" "$temp/remote/転送.bin"
 [[ $(sort -u "$temp/sftp-connection") == "$(cat "$temp/shell-connection")" ]]
 xdotool key ctrl+w
-xdotool mousemove 400 300 click 1
+xdotool mousemove 540 300 click 1
 xdotool key ctrl+shift+w
 xdotool key ctrl+shift+w
 wait "$terminal"
