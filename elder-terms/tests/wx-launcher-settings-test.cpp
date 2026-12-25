@@ -93,7 +93,14 @@ public:
       launcher->GetEventHandler()->ProcessEvent(event);
       return notebook->GetPageText(notebook->GetSelection()) == label;
     };
-    const bool navigation = select_page("Macros") && select_page("Links") &&
+    const bool macro_page = select_page("Macro");
+    wxYield();
+    auto *send = find_named(notebook, "macro-send-text");
+    if (!macro_page || !send || send->GetSize().y < launcher->FromDIP(60)) {
+      std::fputs("The selected macro must have a usable multiline input\n", stderr);
+      std::exit(1);
+    }
+    const bool navigation = select_page("Links") &&
         launcher->GetMenuBar()->FindMenuItem("Connections", "Application settings") == wxID_PREFERENCES;
     if (!navigation) std::fputs("Cannot navigate to the shared editors from Connections\n", stderr);
     wxYield();
@@ -117,14 +124,14 @@ public:
         std::abs(kind_label->GetScreenPosition().y - kind->GetScreenPosition().y) < 12 &&
         name->GetScreenPosition().x == kind->GetScreenPosition().x;
     const bool connection_pages = has_page(notebook, "Local") &&
-        !has_page(notebook, "SSH") && !has_page(notebook, "Telnet") &&
-        !has_page(notebook, "Serial") && !has_page(notebook, "FTP/FTPS") &&
+        !has_page(notebook, "SSH") && !has_page(notebook, "TELNET") &&
+        !has_page(notebook, "Serial") && !has_page(notebook, "FTP") &&
         !has_page(notebook, "SFTP") && !has_page(notebook, "HTTP/HTTPS") &&
         !has_page(notebook, "WebDAV") && !has_page(notebook, "NFS") &&
-        !has_page(notebook, "SMB 2/3") && !has_page(notebook, "SSH proxy");
+        !has_page(notebook, "SMB") && !has_page(notebook, "SSH proxy");
     const bool common_pages = has_page(notebook, "Terminal") &&
-        has_page(notebook, "Appearance") && has_page(notebook, "Transfer") &&
-        has_page(notebook, "Logging") && has_page(notebook, "Macros") &&
+        has_page(notebook, "Terminal appearance") && has_page(notebook, "Transfer") &&
+        has_page(notebook, "Logging") && has_page(notebook, "Macro") &&
         has_page(notebook, "Links") &&
         find_named(notebook, "setting-terminal-width") &&
         find_named(notebook, "setting-transfer-base_path");
@@ -234,6 +241,17 @@ public:
         ordered_contents.find("[macro.later]") < ordered_contents.find("[macro.renamed]") &&
         ordered_contents.find("[hyperlink.later]") < ordered_contents.find("[hyperlink.example]");
     elder_terms::WxLauncherGlobalDialog global_dialog(launcher, root / "global.ini");
+    auto *categories = dynamic_cast<wxChoice *>(find_named(&global_dialog, "default-categories"));
+    const wxString expected[] = {"General", "Local", "TELNET", "Serial", "SSH", "SFTP", "FTP",
+        "WebDAV", "HTTP/HTTPS", "SMB", "NFS", "SSH proxy", "Terminal", "Terminal appearance",
+        "Transfer", "Logging", "Links"};
+    if (!categories || categories->GetCount() != std::size(expected)) {
+      std::fputs("The connection defaults must expose all 17 categories\n", stderr);
+      std::exit(1);
+    }
+    for (unsigned int i = 0; i < std::size(expected); ++i) {
+      if (categories->GetString(i) != expected[i]) std::exit(1);
+    }
     auto *global_width = dynamic_cast<wxTextCtrl *>(
         find_named(&global_dialog, "global-terminal-width"));
     auto *apply = global_dialog.FindWindow(wxID_SAVE);

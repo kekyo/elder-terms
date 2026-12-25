@@ -58,7 +58,7 @@ select_kind() {
 start_new "$temp/http"
 xdotool key ctrl+1
 xdotool type --clearmodifiers HTTPS
-select_kind 5
+select_kind 7
 xdotool type --clearmodifiers invalid-url
 xdotool key ctrl+s
 wait_title 'Invalid settings' >/dev/null

@@ -9,6 +9,8 @@
 #include <elder-terms/settings.h>
 #include <algorithm>
 #include <charconv>
+#include <map>
+#include <string_view>
 #include <wx/accel.h>
 #include <wx/button.h>
 #include <wx/dialog.h>
@@ -23,6 +25,63 @@
 #include <wx/textctrl.h>
 
 namespace elder_terms {
+
+// The INI schema groups related storage keys. The editor groups fields by
+// task, and a single terminal section is presented on three separate pages.
+static const std::map<std::string, std::vector<std::string_view>> field_order{
+    {"general", {"ui_language", "startup_mode", "open_application", "new_window", "name",
+                 "icon", "theme", "type", "open_connection", "exterior_background", "background",
+                 "show_indicators", "indicator_color", "indicator_off_color", "auto_close",
+                 "compact_mode", "receive_effect", "show_border", "border_width"}},
+    {"serial", {"device_match_mode", "device", "device_usb_serial", "baudrate", "bits",
+                "parity", "stop_bit", "flow_control", "carrier_detect"}},
+    {"smb", {"address", "version", "port", "netbios_name", "domain", "username",
+             "local_directory", "remote_directory", "require_signing", "require_encryption",
+             "connect_timeout_seconds", "idle_timeout_seconds"}},
+    {"nfs", {"address", "version", "filename_encoding", "export_path", "known_exports",
+             "discover_exports", "namespace_path", "known_namespace_paths", "discover_namespace",
+             "local_directory", "nfs_port", "mount_port", "require_reserved_port", "uid", "gid",
+             "supplementary_gids", "connect_timeout_seconds", "request_timeout_seconds"}},
+    {"ftp", {"address", "port", "username", "data_connection_mode", "local_directory",
+             "remote_directory", "tls_mode", "tls_min_version", "tls_max_version", "tls_auth_order",
+             "tls_compatibility", "certificate_error_action", "ca_file", "tls_cipher_list",
+             "tls13_cipher_list"}},
+    {"terminal", {"encoding", "backspace_code", "cursor_key_mode", "return_code", "width",
+                  "height", "scrollback_lines", "scrollback_compression", "bell_sound", "zoom_in_key",
+                  "zoom_out_key", "send_break_key", "accessibility_enabled",
+                  "block_copy_trim_trailing_spaces", "ambiguous_width", "docking_enabled",
+                  "undock_key", "move_tab_up_key", "move_tab_down_key", "previous_tab_key", "next_tab_key"}},
+    {"appearance", {"font_families", "font_size_dip", "font_zoom_mode", "padding_dip",
+                    "grid_vertical_alignment", "cursor_shape", "cursor_blink", "background_mode",
+                    "cell_background_mode", "background_opacity", "background_tint_color",
+                    "background_tint_opacity", "background_image", "background_image_opacity",
+                    "background_image_fit", "color_filter", "color_vision", "color_vision_strength",
+                    "visual_bell"}},
+    {"links", {"regex_link_decoration", "osc8_link_decoration"}}};
+
+std::string wx_setting_page(const SettingKey &key) {
+  if (key.section == "terminal") {
+    for (auto page : {"appearance", "links"}) {
+      const auto &names = field_order.at(page);
+      if (std::ranges::find(names, key.name) != names.end()) return page;
+    }
+  }
+  return key.section;
+}
+
+std::vector<const SettingEntry *> wx_editor_entries(const SettingsStore &store) {
+  std::vector<const SettingEntry *> entries;
+  for (const auto &entry : store.entries) entries.push_back(&entry);
+  const auto rank = [](const SettingEntry *entry) -> std::size_t {
+    const auto &key = entry->definition.key;
+    const auto found = field_order.find(wx_setting_page(key));
+    if (found == field_order.end()) return 0;
+    const auto &names = found->second;
+    return std::ranges::find(names, key.name) - names.begin();
+  };
+  std::ranges::stable_sort(entries, {}, rank);
+  return entries;
+}
 
 std::string wx_setting_text(const SettingValue &value) {
   if (const auto *text = std::get_if<std::string>(&value)) return *text;

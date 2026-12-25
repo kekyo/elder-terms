@@ -75,7 +75,7 @@ window=$(wait_title 'New connection') || { cat "$temp/new-error" >&2; exit 1; }
 xdotool windowfocus --sync "$window"
 xdotool key ctrl+1
 xdotool type --clearmodifiers FTPS
-for _ in {1..4}; do xdotool key ctrl+4 Down; done
+for _ in {1..5}; do xdotool key ctrl+4 Down; done
 xdotool key ctrl+2
 xdotool type --clearmodifiers secure.example
 xdotool key Tab Tab Tab ctrl+a # Inherit, IP scan, port
@@ -83,25 +83,26 @@ xdotool type --clearmodifiers 990
 xdotool key Tab Tab ctrl+a
 xdotool type --clearmodifiers bob
 xdotool key Tab Tab ctrl+a
+xdotool type --clearmodifiers active
+xdotool key Tab Tab ctrl+a
+xdotool type --clearmodifiers "$temp/local-files"
+xdotool key Tab Tab ctrl+a
+xdotool type --clearmodifiers /uploads
+xdotool key Tab Tab ctrl+a
 xdotool type --clearmodifiers invalid-tls
 xdotool key ctrl+s
 wait_title 'Invalid settings' >/dev/null
 [[ ! -e $temp/new/connections/FTPS.ini ]]
 xdotool key ctrl+a
 xdotool type --clearmodifiers implicit
-xdotool key Tab Tab ctrl+a
+# Inherited TLS versions and compatibility have no active reset. AUTH order is disabled.
+xdotool key Tab Tab Tab Tab Tab ctrl+a
 xdotool type --clearmodifiers invalid-action
 xdotool key ctrl+s
 wait_title 'Invalid settings' >/dev/null
 [[ ! -e $temp/new/connections/FTPS.ini ]]
 xdotool key ctrl+a
 xdotool type --clearmodifiers reject
-xdotool key Tab Tab ctrl+a
-xdotool type --clearmodifiers "$temp/local-files"
-xdotool key Tab Tab ctrl+a
-xdotool type --clearmodifiers /uploads
-xdotool key Tab Tab ctrl+a
-xdotool type --clearmodifiers active
 xdotool key ctrl+s
 wait_title FTPS >/dev/null
 profile="$temp/new/connections/FTPS.ini"

@@ -191,6 +191,13 @@ static void add_theme(ThemeEditorState *state, bool duplicate) {
   }
 }
 
+static const std::pair<const char *, const char *> editor_pages[] = {
+    {"general", "General"}, {"local", "Local"}, {"telnet", "TELNET"}, {"serial", "Serial"},
+    {"ssh", "SSH"}, {"sftp", "SFTP"}, {"ftp", "FTP"}, {"webdav", "WebDAV"},
+    {"http", "HTTP/HTTPS"}, {"smb", "SMB"}, {"nfs", "NFS"}, {"ssh_proxy", "SSH proxy"},
+    {"terminal", "Terminal"}, {"appearance", "Terminal appearance"}, {"transfer", "Transfer"},
+    {"log", "Logging"}, {"links", "Links"}};
+
 static wxWindow *create_themes_page(wxNotebook *pages,
                                     const std::shared_ptr<ThemeEditorState> &state,
                                     int gap) {
@@ -239,15 +246,8 @@ static wxWindow *create_themes_page(wxNotebook *pages,
   page->SetSizer(layout);
 
   std::map<std::string, wxPanel *> sections;
-  const std::map<std::string, wxString> titles{
-      {"general", wx_ui_text("General")}, {"terminal", wx_ui_text("Terminal")},
-      {"transfer", wx_ui_text("Transfer")}, {"log", wx_ui_text("Logging")},
-      {"ssh_proxy", wx_ui_text("SSH proxy")}, {"sftp", wx_ui_text("SFTP")},
-      {"local", wx_ui_text("Local")}, {"ssh", wx_ui_text("SSH")},
-      {"telnet", wx_ui_text("Telnet")}, {"serial", wx_ui_text("Serial")},
-      {"ftp", wx_ui_text("FTP/FTPS")}, {"http", wx_ui_text("HTTP")},
-      {"webdav", wx_ui_text("WebDAV")}, {"smb", wx_ui_text("SMB")}, {"nfs", wx_ui_text("NFS")}};
-  for (const auto &[section, title] : titles) {
+  for (const auto &[section, label] : editor_pages) {
+    const auto title = wx_ui_text(label);
     auto *tab = new wxPanel(state->pages);
     auto *form = new wxFlexGridSizer(2, gap, gap);
     form->AddGrowableCol(1);
@@ -258,9 +258,10 @@ static wxWindow *create_themes_page(wxNotebook *pages,
   }
   const auto definitions = create_theme_settings(*state->global);
   state->fields.reserve(definitions.entries.size());
-  for (const auto &entry : definitions.entries) {
+  for (const auto *item : wx_editor_entries(definitions)) {
+    const auto &entry = *item;
     const auto &key = entry.definition.key;
-    auto *tab = sections.at(key.section);
+    auto *tab = sections.at(wx_setting_page(key));
     auto *form = tab->GetSizer();
     form->Add(new wxStaticText(tab, wxID_ANY, wx_setting_label(key)),
               0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
@@ -371,22 +372,10 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
   defaults_layout->Add(defaults_scroll, 1, wxEXPAND);
   defaults_container->SetSizer(defaults_layout);
   pages->AddPage(defaults_container, wx_ui_text("Connection defaults"));
-  const std::map<std::string, wxPanel *> sections{
-      {"general", add_page(defaults, wx_ui_text("General"))},
-      {"terminal", add_page(defaults, wx_ui_text("Terminal"))},
-      {"transfer", add_page(defaults, wx_ui_text("Transfer"))},
-      {"log", add_page(defaults, wx_ui_text("Logging"))},
-      {"ssh_proxy", add_page(defaults, wx_ui_text("SSH proxy"))},
-      {"sftp", add_page(defaults, wx_ui_text("SFTP"))},
-      {"local", add_page(defaults, wx_ui_text("Local"))},
-      {"ssh", add_page(defaults, wx_ui_text("SSH"))},
-      {"telnet", add_page(defaults, wx_ui_text("Telnet"))},
-      {"serial", add_page(defaults, wx_ui_text("Serial"))},
-      {"ftp", add_page(defaults, wx_ui_text("FTP/FTPS"))},
-      {"http", add_page(defaults, wx_ui_text("HTTP"))},
-      {"webdav", add_page(defaults, wx_ui_text("WebDAV"))},
-      {"smb", add_page(defaults, wx_ui_text("SMB"))},
-      {"nfs", add_page(defaults, wx_ui_text("NFS"))}};
+  std::map<std::string, wxPanel *> sections;
+  defaults_category->SetName("default-categories");
+  for (const auto &[section, title] : editor_pages)
+    sections.emplace(section, add_page(defaults, wx_ui_text(title)));
   for (std::size_t index = 0; index < defaults->GetPageCount(); ++index)
     defaults_category->Append(defaults->GetPageText(index));
   defaults_category->SetSelection(0);
@@ -444,9 +433,10 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
     validate(candidate);
   };
   fields->reserve(draft->entries.size());
-  for (const auto &entry : draft->entries) {
+  for (const auto *item : wx_editor_entries(*draft)) {
+    const auto &entry = *item;
     const auto &key = entry.definition.key;
-    auto *page = setting_is_inheritable(key) ? sections.at(key.section) :
+    auto *page = setting_is_inheritable(key) ? sections.at(wx_setting_page(key)) :
                                                 application;
     auto *form = page->GetSizer();
     form->Add(new wxStaticText(page, wxID_ANY, wx_setting_label(key)),

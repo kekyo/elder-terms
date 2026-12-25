@@ -41,8 +41,8 @@ INI
   xdotool windowfocus --sync "$window"
   xdotool key ctrl+1
   xdotool type --clearmodifiers "SMB$version"
-  for _ in {1..7}; do xdotool key ctrl+4 Down; done
-  xdotool key ctrl+2
+  for _ in {1..8}; do xdotool key ctrl+4 Down; done
+  xdotool key ctrl+3
   if [[ $version == 3 ]]; then
     xdotool type --clearmodifiers invalid-version
     xdotool key ctrl+s
@@ -52,11 +52,8 @@ INI
   fi
   if [[ $version != auto ]]; then
     xdotool type --clearmodifiers "$version"
-    xdotool key Tab Tab ctrl+a
-  else
-    # The inherited version field has no active reset button.
-    xdotool key Tab ctrl+a
   fi
+  xdotool key ctrl+2 ctrl+a
   xdotool type --clearmodifiers server.example
   xdotool key ctrl+s
   wait_title "SMB$version" >/dev/null

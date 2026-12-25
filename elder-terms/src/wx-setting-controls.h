@@ -13,6 +13,16 @@ class wxTextCtrl;
 
 namespace elder_terms {
 
+/** @param key Stored setting. @returns Section of the connection editor that owns it. */
+std::string wx_setting_page(const SettingKey &key);
+
+/**
+ * Enumerates settings in the same order in connection, default and theme editors.
+ * @param store Owner of the returned entries. Its entry list must remain unchanged.
+ * @returns Non-owning pointers in presentation order.
+ */
+std::vector<const SettingEntry *> wx_editor_entries(const SettingsStore &store);
+
 /** @param value Effective or inherited value. @returns Text for the corresponding editor. */
 std::string wx_setting_text(const SettingValue &value);
 

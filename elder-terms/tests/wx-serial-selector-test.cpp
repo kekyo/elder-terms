@@ -61,7 +61,7 @@ public:
         [](const elder_terms::RemoteConnectionProfile &) { return true; });
     auto *kind = find_connection_kind(launcher);
     if (!kind) throw std::runtime_error("connection kind selector is missing");
-    kind->SetSelection(3);
+    if (!kind->SetStringSelection("Serial")) std::exit(1);
     wxCommandEvent selected(wxEVT_CHOICE, kind->GetId());
     selected.SetEventObject(kind);
     kind->GetEventHandler()->ProcessEvent(selected);

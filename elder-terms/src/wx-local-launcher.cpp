@@ -52,29 +52,6 @@
 
 namespace elder_terms {
 
-static constexpr std::array<const char *, 10> connection_types{
-    "local", "ssh", "telnet", "serial", "ftp", "http", "webdav", "smb", "nfs", "sftp"};
-
-static bool appearance_field(const SettingKey &key) {
-  if (key.section != "terminal") return false;
-  return key.name == "cursor_shape" || key.name == "cursor_blink" ||
-      key.name == "visual_bell" || key.name == "font_size_dip" || key.name == "font_families" ||
-      key.name == "font_zoom_mode" || key.name == "padding_dip" ||
-      key.name == "grid_vertical_alignment" ||
-      key.name == "background_mode" || key.name == "cell_background_mode" ||
-      key.name == "background_opacity" || key.name == "background_tint_color" ||
-      key.name == "background_tint_opacity" || key.name == "background_image" ||
-      key.name == "background_image_opacity" ||
-      key.name == "background_image_fit" || key.name == "color_filter" ||
-      key.name == "color_vision" || key.name == "color_vision_strength";
-}
-
-static bool links_field(const SettingKey &key) {
-  return key.section == "terminal" &&
-      (key.name == "regex_link_decoration" ||
-       key.name == "osc8_link_decoration");
-}
-
 static bool load_launcher_store(SettingsStore *store,
                               const std::filesystem::path &global_path,
                               const std::optional<std::filesystem::path> &profile_path,
@@ -159,7 +136,9 @@ class LocalLauncher final : public wxFrame {
 #endif
   wxNotebook *pages;
   wxTextCtrl *name;
+  const std::vector<std::string> connection_types = labeled_setting_choices(general_type_setting_key());
   wxChoice *connection_kind;
+  wxButton *inherit_kind;
   wxChoice *theme;
   wxButton *save;
   wxButton *open;
@@ -263,6 +242,7 @@ class LocalLauncher final : public wxFrame {
   }
 
   void show_kind() {
+    inherit_kind->Enable(!apply_runtime && setting_has_explicit_value(store, general_type_setting_key()));
     const auto index = std::find(connection_types.begin(), connection_types.end(), selected_kind);
     connection_kind->SetSelection(index == connection_types.end() ? wxNOT_FOUND :
                                   static_cast<int>(index - connection_types.begin()));
@@ -594,7 +574,7 @@ class LocalLauncher final : public wxFrame {
 
   void show_themes() {
     theme->Clear();
-    theme->Append(wx_ui_text("No theme"));
+    theme->Append(wx_ui_text("None"));
     const auto id = selected_settings_theme(store);
     int selected = 0;
     if (store.theme_context && store.theme_context->catalog.loaded) {
@@ -721,7 +701,7 @@ class LocalLauncher final : public wxFrame {
   void focus_setting(std::size_t index) {
     const auto section = selected_kind == "sftp" ? "ssh" : selected_kind;
     for (const auto *field : fields) {
-      if (field->key.section == section && index-- == 0) {
+      if (field->key.section == section && field->text->IsShown() && index-- == 0) {
         focus_field(field->text);
         return;
       }
@@ -980,9 +960,8 @@ public:
     store = create_settings_store(launcher_connection_definitions());
     connection_kind = new wxChoice(general, wxID_ANY);
     connection_kind->SetName("connection-kind");
-    for (const auto &label : {wx_ui_text("Local"), wx_ui_text("SSH"), wx_ui_text("Telnet"), wx_ui_text("Serial"),
-                          wx_ui_text("FTP/FTPS"), wx_ui_text("HTTP/HTTPS"), wx_ui_text("WebDAV"), wx_ui_text("SMB 2/3"), wx_ui_text("NFS"), wx_ui_text("SFTP")})
-      connection_kind->Append(label);
+    for (const auto &type : connection_types)
+      connection_kind->Append(wxString::FromUTF8(setting_choice_label(general_type_setting_key(), type)));
     shared_fields.emplace_back(Field{general_icon_setting_key()});
     add_field(*general, shared_fields.back());
     form->Add(new wxStaticText(general, wxID_ANY, wx_ui_text("Theme")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
@@ -992,7 +971,19 @@ public:
     form->Add(theme, 1, wxEXPAND | wxRIGHT, gap);
     form->Add(new wxStaticText(general, wxID_ANY, wx_ui_text("Connection type")), 0,
               wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
-    form->Add(connection_kind, 1, wxEXPAND | wxRIGHT, gap);
+    auto *kind_line = new wxBoxSizer(wxHORIZONTAL);
+    inherit_kind = new wxButton(general, wxID_ANY, wx_ui_text("Inherit"), wxDefaultPosition,
+                                wxDefaultSize, wxBU_EXACTFIT);
+    inherit_kind->SetName("inherit-general-type");
+    inherit_kind->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
+      clear_explicit_setting_value(&store, general_type_setting_key());
+      selected_kind = setting_string_value_or_default(store, general_type_setting_key(), "local");
+      show_kind();
+      changed();
+    });
+    kind_line->Add(connection_kind, 1, wxALIGN_CENTER_VERTICAL);
+    kind_line->Add(inherit_kind, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
+    form->Add(kind_line, 1, wxEXPAND | wxRIGHT, gap);
     shared_fields.emplace_back(Field{general_open_connection_hotkey_setting_key()});
     add_field(*general, shared_fields.back());
     general->SetScrollRate(FromDIP(12), FromDIP(12));
@@ -1014,9 +1005,10 @@ public:
     for (std::size_t i = 0; i < telnet_fields.size(); ++i)
       add_field(*telnet, telnet_fields[i]);
     for (std::size_t i = 0; i < serial_fields.size(); ++i) {
-      add_field(*serial, serial_fields[i]);
+      // Match mode precedes the device it identifies.
+      add_field(*serial, serial_fields[i < 2 ? 1 - i : i]);
 #ifdef _WIN32
-      if (i == 0) {
+      if (i == 1) {
         serial->GetSizer()->Add(new wxStaticText(serial, wxID_ANY, wx_ui_text("Detected COM ports")),
                                 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
         auto *line = new wxBoxSizer(wxHORIZONTAL);
@@ -1064,8 +1056,17 @@ public:
       }
 #endif
     }
-    for (std::size_t i = 0; i < ftp_fields.size(); ++i)
-      add_field(*ftp, ftp_fields[i]);
+    const auto ordered = wx_editor_entries(store);
+    const auto add_ordered = [this, &ordered](wxPanel &page, auto &group) {
+      for (const auto *entry : ordered) {
+        const auto &key = entry->definition.key;
+        if (key.section != group.front().key.section) continue;
+        const auto found = std::find_if(group.begin(), group.end(),
+            [&](const Field &field) { return field.key.name == key.name; });
+        if (found != group.end()) add_field(page, *found);
+      }
+    };
+    add_ordered(*ftp, ftp_fields);
     for (std::size_t i = 0; i < http_fields.size(); ++i)
       add_field(*http, http_fields[i]);
     for (std::size_t i = 0; i < webdav_fields.size(); ++i)
@@ -1073,30 +1074,24 @@ public:
     http_url = add_url_preview(*http, "http");
     webdav_url = add_url_preview(*webdav, "webdav");
     proxy_notice = new wxStaticText(proxy, wxID_ANY, wx_ui_text("SMB over SSH proxy is experimental."));
-    for (std::size_t i = 0; i < smb_fields.size(); ++i)
-      add_field(*smb, smb_fields[i]);
-    for (std::size_t i = 0; i < nfs_fields.size(); ++i)
-      add_field(*nfs, nfs_fields[i]);
+    add_ordered(*smb, smb_fields);
+    add_ordered(*nfs, nfs_fields);
     const auto add_shared = [this](wxScrolledWindow &page,
                                    const SettingKey &key) {
       shared_fields.emplace_back(Field{key});
       add_field(page, shared_fields.back());
     };
-    for (const auto &definition : general_setting_definitions("elder-terms")) {
-      const auto &key = definition.key;
-      if (key.name == "name" || key.name == "type" ||
-          key.name == "connection_id" || key.name == "icon" || key.name == "open_connection") continue;
-      shared_fields.emplace_back(Field{key});
-      add_field(*general, shared_fields.back());
-    }
-    add_shared(*terminal_settings, terminal_encoding_setting_key());
-    add_shared(*appearance, terminal_font_families_setting_key());
-    for (const auto &definition : terminal_setting_definitions(
-             default_terminal_display_settings(12))) {
-      const auto &key = definition.key;
-      if (key.name == "font_families" || key.name == "encoding") continue;
-      add_shared(links_field(key) ? *links :
-                 appearance_field(key) ? *appearance : *terminal_settings, key);
+    for (const auto *entry : ordered) {
+      const auto &key = entry->definition.key;
+      if (key.section == "general") {
+        if (key.name == "name" || key.name == "type" || key.name == "connection_id" ||
+            key.name == "icon" || key.name == "open_connection" || key.name == "theme") continue;
+        shared_fields.emplace_back(Field{key});
+        add_field(*general, shared_fields.back());
+      } else if (key.section == "terminal") {
+        const auto page = wx_setting_page(key);
+        add_shared(page == "links" ? *links : page == "appearance" ? *appearance : *terminal_settings, key);
+      }
     }
     for (const auto &definition : transfer_setting_definitions())
       add_shared(*transfer, definition.key);
@@ -1139,14 +1134,14 @@ public:
     pages->AddPage(general, wx_ui_text("General"));
     tabs = {
         {local, wx_ui_text("Local"), "local"}, {ssh, wx_ui_text("SSH"), "ssh"},
-        {telnet, wx_ui_text("Telnet"), "telnet"}, {serial, wx_ui_text("Serial"), "serial"},
-        {ftp, wx_ui_text("FTP/FTPS"), "ftp"}, {http, wx_ui_text("HTTP/HTTPS"), "http"},
-        {webdav, wx_ui_text("WebDAV"), "webdav"}, {smb, wx_ui_text("SMB 2/3"), "smb"},
+        {telnet, wx_ui_text("TELNET"), "telnet"}, {serial, wx_ui_text("Serial"), "serial"},
+        {ftp, wx_ui_text("FTP"), "ftp"}, {http, wx_ui_text("HTTP/HTTPS"), "http"},
+        {webdav, wx_ui_text("WebDAV"), "webdav"}, {smb, wx_ui_text("SMB"), "smb"},
         {nfs, wx_ui_text("NFS"), "nfs"}, {sftp, wx_ui_text("SFTP"), "sftp"},
         {proxy, wx_ui_text("SSH proxy"), "ssh_proxy"},
         {terminal_settings, wx_ui_text("Terminal"), "terminal"},
-        {appearance, wx_ui_text("Appearance"), "terminal"}, {transfer, wx_ui_text("Transfer"), "terminal"},
-        {logging, wx_ui_text("Logging"), "terminal"}, {macros, wx_ui_text("Macros"), "terminal"},
+        {appearance, wx_ui_text("Terminal appearance"), "terminal"}, {transfer, wx_ui_text("Transfer"), "terminal"},
+        {logging, wx_ui_text("Logging"), "terminal"}, {macros, wx_ui_text("Macro"), "terminal"},
         {links, wx_ui_text("Links"), "terminal"}};
     for (const auto &tab : tabs) tab.panel->Hide();
     split->SetMinimumPaneSize(FromDIP(100));
@@ -1211,12 +1206,12 @@ public:
       return;
     }
     auto *menu = new wxMenu();
-    menu->Append(wxID_NEW, _("New\tCtrl+N"));
-    menu->Append(wxID_SAVE, _("Save\tCtrl+S"));
-    menu->Append(wxID_REFRESH, _("Reload\tCtrl+R"));
-    menu->Append(wxID_OPEN, _("Connect\tF5"));
+    menu->Append(wxID_NEW, wx_ui_text("New") + "\tCtrl+N");
+    menu->Append(wxID_SAVE, wx_ui_text("Save") + "\tCtrl+S");
+    menu->Append(wxID_REFRESH, wx_ui_text("Reload") + "\tCtrl+R");
+    menu->Append(wxID_OPEN, wx_ui_text("Launch") + "\tF5");
     menu->AppendSeparator();
-    const auto name_id = menu->Append(wxID_ANY, _("Connection name\tCtrl+1"))->GetId();
+    const auto name_id = menu->Append(wxID_ANY, wx_ui_text("Connection name") + "\tCtrl+1")->GetId();
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { focus_field(name); }, name_id);
     for (std::size_t index = 0; index < 2; ++index) {
       const auto label = index == 0 ? _("First connection setting\tCtrl+2")
@@ -1224,7 +1219,7 @@ public:
       const auto id = menu->Append(wxID_ANY, label)->GetId();
       Bind(wxEVT_MENU, [this, index](wxCommandEvent &) { focus_setting(index); }, id);
     }
-    const auto kind_id = menu->Append(wxID_ANY, _("Connection type\tCtrl+4"))->GetId();
+    const auto kind_id = menu->Append(wxID_ANY, wx_ui_text("Connection type") + "\tCtrl+4")->GetId();
     Bind(wxEVT_MENU, [this](wxCommandEvent &) {
       if (connection_kind->IsEnabled()) {
         pages->SetSelection(0);
@@ -1241,8 +1236,8 @@ public:
         if (pages->IsEnabled() && index != wxNOT_FOUND) pages->SetSelection(index);
       }, id);
     };
-    add_page_action(macros, _("Macros\tCtrl+5"));
-    add_page_action(links, _("Links\tCtrl+6"));
+    add_page_action(macros, wx_ui_text("Macro") + "\tCtrl+5");
+    add_page_action(links, wx_ui_text("Links") + "\tCtrl+6");
 #ifdef __WXGTK__
     const auto icon_id = menu->Append(wxID_ANY, wx_ui_text("Choose icon…") + "\tCtrl+I")->GetId();
     Bind(wxEVT_MENU, [this](wxCommandEvent &) {

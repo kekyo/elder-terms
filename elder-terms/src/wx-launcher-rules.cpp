@@ -224,7 +224,15 @@ struct WxLauncherRules::Impl {
     if (add_argument) add_argument->Enable(command_mode);
     rebuild_arguments();
     update_validation();
-    if (arguments_panel->GetParent()) arguments_panel->GetParent()->Layout();
+    // The initial draft loads before wxNotebook has allocated the page.
+    // Laying out a multiline control at that point can shrink it below the
+    // minimum scrollbar height. Let the first allocation size the controls.
+    auto *editor = arguments_panel->GetParent();
+    if (editor->IsShownOnScreen()) {
+      editor->GetParent()->FitInside();
+      editor->GetParent()->Layout();
+      editor->Layout();
+    }
     loading = false;
   }
 

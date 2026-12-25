@@ -69,7 +69,15 @@ public:
     if (!selector || !address || !user || !command) std::exit(1);
     std::ofstream(root / "global.ini") << "\n[general]\ntype=ssh\n";
     action(wxID_REFRESH);
-    const bool global_kind = notebook->IsEnabled() && selector->GetStringSelection() == "Local";
+    const wxString expected[] = {"Local shell", "TELNET", "Serial", "SSH", "SFTP",
+        "FTP", "WebDAV", "HTTP/HTTPS", "SMB", "NFS"};
+    for (unsigned int i = 0; i < std::size(expected); ++i) {
+      if (selector->GetString(i) != expected[i]) {
+        std::fprintf(stderr, "Expected %s at connection type %u\n", expected[i].utf8_string().c_str(), i);
+        std::exit(1);
+      }
+    }
+    const bool global_kind = notebook->IsEnabled() && selector->GetStringSelection() == "Local shell";
     if (!global_kind) std::fputs("Global SSH default disabled a local connection\n", stderr);
     std::ofstream(root / "global.ini") << "[terminal]\nwidth=101\n";
     std::ofstream(profile) << "[general]\ntype=ssh\n[ssh]\naddress=old.example\nusername=old-user\n";
@@ -106,7 +114,12 @@ public:
       std::exit(1);
     }
     command->SetValue("/bin/sh -l");
-    const bool retained = change_type("SSH") && change_type("Local") &&
+    auto *inherit = wxWindow::FindWindowByName("inherit-general-type", launcher);
+    if (!inherit || !change_type("SSH")) std::exit(1);
+    wxCommandEvent use_default(wxEVT_BUTTON, inherit->GetId());
+    use_default.SetEventObject(inherit);
+    inherit->GetEventHandler()->ProcessEvent(use_default);
+    const bool retained = selector->GetStringSelection() == "Local shell" &&
         command->GetValue() == "/bin/sh -l";
     if (!retained) std::fputs("Type change erased the pending command\n", stderr);
     const bool sftp = change_type("SFTP") && has_page(notebook, "SSH") &&
@@ -114,13 +127,13 @@ public:
         notebook->GetPageCount() == 4;
     if (!sftp) std::fputs("Standalone SFTP settings are unavailable\n", stderr);
     const std::pair<wxString, int> transports[] = {
-        {"Local", 8}, {"SSH", 9}, {"Serial", 8}, {"Telnet", 9},
-        {"FTP/FTPS", 3}, {"WebDAV", 3}, {"HTTP/HTTPS", 3}, {"SMB 2/3", 3}, {"NFS", 3}};
+        {"Local shell", 8}, {"SSH", 9}, {"Serial", 8}, {"TELNET", 9},
+        {"FTP", 3}, {"WebDAV", 3}, {"HTTP/HTTPS", 3}, {"SMB", 3}, {"NFS", 3}};
     bool tabs = true;
     for (const auto &[label, count] : transports) {
       if (!change_type(label) || notebook->GetPageCount() != static_cast<std::size_t>(count) ||
-          notebook->GetPageText(0) != "General" || notebook->GetPageText(1) != label ||
-          has_page(notebook, "SSH proxy") != (label != "Local" && label != "Serial") ||
+          notebook->GetPageText(0) != "General" || notebook->GetPageText(1) != (label == "Local shell" ? wxString("Local") : label) ||
+          has_page(notebook, "SSH proxy") != (label != "Local shell" && label != "Serial") ||
           has_page(notebook, "Terminal") != (count >= 8)) {
         std::fprintf(stderr, "Unexpected tabs for %s\n", label.utf8_string().c_str());
         tabs = false;

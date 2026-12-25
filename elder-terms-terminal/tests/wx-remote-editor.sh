@@ -42,7 +42,7 @@ window=$(wait_title 'New connection')
 xdotool windowfocus --sync "$window"
 xdotool key ctrl+1
 xdotool type 'SSH-New'
-xdotool key ctrl+4 Home Down
+xdotool key ctrl+4 Home Down Down Down
 xdotool key ctrl+2
 xdotool type old.example
 xdotool key ctrl+3
@@ -98,10 +98,10 @@ for kind in Telnet Serial; do
   xdotool type "$kind-New"
   xdotool key ctrl+4 Home Down
   if [[ $kind == Telnet ]]; then
-    xdotool key ctrl+4 Down ctrl+2
+    xdotool key ctrl+2
     xdotool type telnet.example
   else
-    xdotool key ctrl+4 Down ctrl+4 Down ctrl+2
+    xdotool key ctrl+4 Down ctrl+2
     xdotool type /dev/ttyUSB0
   fi
   xdotool key ctrl+s

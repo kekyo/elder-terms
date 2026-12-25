@@ -150,7 +150,7 @@ public:
     };
     check(field("terminal-encoding")->IsShown() && find("terminal-encoding-choices"),
           "Character encoding should support both selection and typing");
-    change("FTP/FTPS");
+    change("FTP");
     field("ftp-tls_mode")->SetValue("none");
     check(!field("ftp-tls_min_version")->IsEnabled() &&
           !find("ftp-ca_file-browse")->IsEnabled(), "Plain FTP should disable TLS controls");
@@ -209,7 +209,7 @@ public:
     field("nfs-version")->SetValue("3");
     check(field("nfs-mount_port")->IsEnabled() && !field("nfs-namespace_path")->IsEnabled(),
           "NFS v3 still offers a v4 namespace");
-    change("Local");
+    change("Local shell");
     std::ofstream(root / "global.ini") << "[terminal]\nwidth=99\n";
     action(wxID_OPEN);
     check(opened == 1, "Launch used stale inherited settings");

@@ -69,8 +69,8 @@ INI
   xdotool windowfocus --sync "$window"
   xdotool key ctrl+1
   xdotool type --clearmodifiers "NFS$version"
-  for _ in {1..8}; do xdotool key ctrl+4 Down; done
-  xdotool key ctrl+2
+  for _ in {1..9}; do xdotool key ctrl+4 Down; done
+  xdotool key ctrl+3
   if [[ $version == 3 ]]; then
     xdotool type --clearmodifiers invalid-version
     xdotool key ctrl+s
@@ -79,7 +79,7 @@ INI
     xdotool key ctrl+a
   fi
   xdotool type --clearmodifiers "$version"
-  xdotool key Tab Tab ctrl+a
+  xdotool key ctrl+2 ctrl+a
   xdotool type --clearmodifiers server.example
   xdotool key ctrl+s
   wait_title "NFS$version" >/dev/null
@@ -99,7 +99,7 @@ INI
   pid=$!
   window=$(wait_title "NFS$version") || { cat "$root/reopen-error" >&2; exit 1; }
   xdotool windowfocus --sync "$window"
-  xdotool key ctrl+2 Tab Tab ctrl+a
+  xdotool key ctrl+2 ctrl+a
   xdotool type --clearmodifiers edited.example
   xdotool key ctrl+s
   wait_file_line "$profile" 'address=edited.example'
