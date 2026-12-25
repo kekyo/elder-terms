@@ -164,6 +164,8 @@ class LocalLauncher final : public wxFrame {
   wxChoice *serial_choices = nullptr;
   wxStaticText *current_node = nullptr;
   wxStaticText *stable_id = nullptr;
+  // Hotplug can change the displayed metadata without editing the profile.
+  std::string serial_identity;
   std::vector<SerialDeviceChoice> available_devices;
   std::unique_ptr<SerialDeviceEventMonitor> device_monitor;
 #endif
@@ -410,7 +412,10 @@ class LocalLauncher final : public wxFrame {
     sync_wx_setting_controls(*field.text);
 #ifdef __WXGTK__
     if (field.text == icon_editor) show_icon();
-    if (selected_kind == "serial" && field.text == serial_fields[2].text) update_devices(false);
+    if (field.text == serial_fields[2].text) {
+      serial_identity = field.text->GetValue().utf8_string();
+      if (selected_kind == "serial") update_devices(false);
+    }
 #endif
     field.edited = false;
   }
@@ -469,6 +474,11 @@ class LocalLauncher final : public wxFrame {
       choose->Bind(wxEVT_BUTTON, [&field](wxCommandEvent &) { choose_wx_address(*field.text); });
       line->Add(choose, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
     }
+    if (field.text == serial_fields[2].text) {
+      // The USB identity is inherited or replaced together with the device.
+      field.text->SetEditable(false);
+      field.reset->Hide();
+    } else
 #endif
     if (multiple && key.section == "nfs") {
       field.list_mode = new wxChoice(&page, wxID_ANY);
@@ -496,7 +506,7 @@ class LocalLauncher final : public wxFrame {
 #ifdef __WXGTK__
       if (field.text == icon_editor) show_icon();
       if (field.text == serial_fields[1].text) update_devices(true);
-      if (field.text == serial_fields[0].text && serial_choices) select_device();
+      if (field.text == serial_fields[0].text && serial_choices) select_device(true);
 #endif
       sync_wx_setting_controls(*field.text, false);
       field.reset->Enable();
@@ -507,8 +517,10 @@ class LocalLauncher final : public wxFrame {
       clear_explicit_setting_value(&store, field.key);
       show_field(field);
 #ifdef __WXGTK__
-      if (field.text == serial_fields[1].text || field.text == serial_fields[0].text)
-        update_devices(field.text == serial_fields[1].text);
+      if (field.text == serial_fields[0].text) {
+        clear_explicit_setting_value(&store, serial_fields[2].key);
+        show_field(serial_fields[2]);
+      } else if (field.text == serial_fields[1].text) update_devices(true);
 #endif
       changed();
     });
@@ -523,34 +535,59 @@ class LocalLauncher final : public wxFrame {
     serial_ports->Enable(!serial_ports->IsEmpty());
   }
 #elif defined(__WXGTK__)
-  void select_device() {
+  static int unique_adapter(const std::vector<SerialDeviceChoice> &choices, const std::string &identity) {
+    int result = wxNOT_FOUND;
+    if (identity.empty()) return result;
+    for (std::size_t index = 0; index < choices.size(); ++index) {
+      if (choices[index].usb_serial != identity) continue;
+      if (result != wxNOT_FOUND) return wxNOT_FOUND;
+      result = static_cast<int>(index);
+    }
+    return result;
+  }
+
+  void select_device(bool changed_path) {
     const auto path = serial_fields[0].text->GetValue().utf8_string();
-    const auto serial = serial_fields[2].text->GetValue().utf8_string();
+    if (changed_path) serial_identity.clear();
     int selection = wxNOT_FOUND;
-    int matches = 0;
-    for (size_t i = 0; i < available_devices.size(); ++i) {
-      const auto &device = available_devices[i];
-      if (device.target_path == path) {
-        selection = static_cast<int>(i);
-        matches = 1;
+    for (std::size_t index = 0; index < available_devices.size(); ++index) {
+      if (available_devices[index].target_path == path) {
+        selection = static_cast<int>(index);
         break;
       }
-      if (!serial.empty() && serial_fields[1].text->GetValue() == "by-id" &&
-          device.usb_serial == serial) {
-        selection = static_cast<int>(i);
-        ++matches;
-      }
     }
-    if (matches != 1) selection = wxNOT_FOUND;
+    if (selection == wxNOT_FOUND && serial_fields[1].text->GetValue() == "by-id")
+      selection = unique_adapter(available_devices, serial_identity);
     serial_choices->SetSelection(selection);
+    const auto identity = selection == wxNOT_FOUND ? serial_identity :
+        available_devices[selection].usb_serial.value_or(serial_identity);
+    if (changed_path) {
+      serial_identity = identity;
+      serial_fields[2].edited = true;
+    }
+    auto *usb = serial_fields[2].text;
+    usb->ChangeValue(identity.empty() ? wx_ui_text("Unavailable") : wxString::FromUTF8(identity));
+    usb->SetToolTip(usb->GetValue());
     const auto actual = selection == wxNOT_FOUND ? path : available_devices[selection].target_path;
     const auto show = [](wxStaticText *label, const std::optional<std::string> &value) {
       auto text = value ? wxString::FromUTF8(*value) : wx_ui_text("Unavailable");
       label->SetLabelText(text);
       label->SetToolTip(text);
     };
-    show(current_node, resolve_serial_device_current_node(actual));
-    show(stable_id, resolve_serial_device_target_for_mode(SerialDeviceMatchMode::stable_id, actual));
+    auto node = resolve_serial_device_current_node(actual);
+    auto stable = resolve_serial_device_target_for_mode(SerialDeviceMatchMode::stable_id, actual);
+    if (!stable && !identity.empty()) {
+      // A port may disappear while the adapter is still identifiable.
+      // Report its metadata, but never replace the requested port.
+      const auto choices = list_serial_device_choices(SerialDeviceMatchMode::stable_id);
+      const auto index = unique_adapter(choices, identity);
+      if (index != wxNOT_FOUND) {
+        stable = choices[index].target_path;
+        if (!node) node = choices[index].current_node;
+      }
+    }
+    show(current_node, node);
+    show(stable_id, stable);
   }
 
   void update_devices(bool convert_target) {
@@ -568,9 +605,8 @@ class LocalLauncher final : public wxFrame {
     if (convert_target && !path.empty()) {
       const auto mapped = resolve_serial_device_target_for_mode(mode, path);
       serial_fields[0].text->SetValue(wxString::FromUTF8(mapped.value_or("")));
-      if (!mapped) serial_fields[2].text->SetValue("");
     }
-    select_device();
+    select_device(false);
     serial_choices->GetParent()->Layout();
   }
 #endif
@@ -708,7 +744,8 @@ class LocalLauncher final : public wxFrame {
   void focus_setting(std::size_t index) {
     const auto section = selected_kind == "sftp" ? "ssh" : selected_kind;
     for (const auto *field : fields) {
-      if (field->key.section == section && field->text->IsShown() && index-- == 0) {
+      if (field->key.section == section && field->text->IsShown() &&
+          field->text->IsEditable() && index-- == 0) {
         focus_field(field->text);
         return;
       }
@@ -732,6 +769,12 @@ class LocalLauncher final : public wxFrame {
           issues.push_back({{field->key}, stored->validation_error});
         continue;
       }
+#ifdef __WXGTK__
+      if (field == &serial_fields[2]) {
+        set_explicit_setting_value(candidate, field->key, serial_identity);
+        continue;
+      }
+#endif
       const auto text = field->text->GetValue().utf8_string();
       if (!wx_setting_input_complete(*field->text) || !set_wx_setting_text(candidate, field->key, text)) {
         std::string detail;
@@ -1105,7 +1148,6 @@ public:
           if (index == wxNOT_FOUND) return;
           const auto choice = available_devices.at(index);
           serial_fields[0].text->SetValue(wxString::FromUTF8(choice.target_path));
-          serial_fields[2].text->SetValue(wxString::FromUTF8(choice.usb_serial.value_or("")));
         });
         device_monitor = std::make_unique<SerialDeviceEventMonitor>([this] { update_devices(false); });
       }

@@ -4,6 +4,10 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "../src/wx-local-launcher.h"
+#ifdef __WXGTK__
+#include "../../elder-terms-terminal/src/wx/terminal-host.h"
+#include <elder-terms/settings.h>
+#endif
 
 #include <chrono>
 #include <cstdio>
@@ -55,10 +59,18 @@ public:
     setenv("ELDER_TERMS_SERIAL_BY_ID_ROOT", stable.c_str(), 1);
     setenv("ELDER_TERMS_SERIAL_BY_PATH_ROOT", ports.c_str(), 1);
     setenv("ELDER_TERMS_SERIAL_SYS_CLASS_TTY_ROOT", sys.c_str(), 1);
+    std::shared_ptr<const elder_terms::SettingsStore> opened;
 #endif
     auto *launcher = elder_terms::create_local_launcher(root,
         [](const elder_terms::SettingsStore &) { return true; },
+#ifdef __WXGTK__
+        [&opened](const elder_terms::RemoteConnectionProfile &profile) {
+          opened = profile.draft;
+          return true;
+        });
+#else
         [](const elder_terms::RemoteConnectionProfile &) { return true; });
+#endif
     auto *kind = find_connection_kind(launcher);
     if (!kind) throw std::runtime_error("connection kind selector is missing");
     if (!kind->SetStringSelection("Serial")) std::exit(1);
@@ -98,6 +110,23 @@ public:
     choices->GetEventHandler()->ProcessEvent(changed);
     if (device->GetValue() != (stable / "adapter").string() || usb->GetValue() != "TEST12345678")
       throw std::runtime_error("USB target and serial not copied");
+    const auto launch = [&] {
+      opened.reset();
+      wxCommandEvent event(wxEVT_MENU, wxID_OPEN);
+      launcher->GetEventHandler()->ProcessEvent(event);
+      if (!opened) throw std::runtime_error("Cannot try the edited serial connection");
+      return elder_terms::serial_connection_settings(*opened);
+    };
+    if (launch().device_usb_serial != "TEST12345678")
+      throw std::runtime_error("The selected USB identity must reach the connection");
+    device->SetValue((stable / "absent").string());
+    if (choices->GetSelection() != wxNOT_FOUND || usb->GetValue() == "TEST12345678")
+      throw std::runtime_error("Typing another path must not keep the previous USB identity");
+    if (launch().device_usb_serial)
+      throw std::runtime_error("A manual target inherited an unrelated USB identity");
+    device->SetValue((stable / "adapter").string());
+    if (usb->IsEditable() || usb->GetValue() != "TEST12345678")
+      throw std::runtime_error("The connected device supplies the read-only USB identity");
     mode->SetValue("by-path");
     if (device->GetValue() != (ports / "port-7").string())
       throw std::runtime_error("USB identity not mapped to physical port");
@@ -111,6 +140,11 @@ public:
     };
     if (!wait_count(0) || device->GetValue() != (ports / "port-7").string())
       throw std::runtime_error("Unplug must refresh choices but preserve the saved port");
+    if (!wxWindow::FindWindowByLabel(wxString::FromUTF8((stable / "adapter").string()), launcher) ||
+        !wxWindow::FindWindowByLabel(wxString::FromUTF8((dev / "ttyUSB7").string()), launcher))
+      throw std::runtime_error("A known USB adapter lost its stable ID and node when the port disappeared");
+    if (launch().device != (ports / "port-7").string())
+      throw std::runtime_error("Observed metadata must not redirect a connection to another port");
     std::filesystem::create_symlink(dev / "ttyUSB7", ports / "port-7");
     if (!wait_count(1) || choices->GetSelection() != 0)
       throw std::runtime_error("Replug must restore the selected device");
