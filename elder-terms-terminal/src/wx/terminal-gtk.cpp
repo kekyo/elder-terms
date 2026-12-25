@@ -225,9 +225,7 @@ class GtkTerminalHost final : public TerminalHost {
         boxrig_gtk3_terminal_widget_set_accessibility_enabled(widget, terminal_accessibility_enabled(store)) != BOXRIG_UI_OK)
       return false;
     const auto display = terminal_display_settings(store);
-    if (setting_value_source(store, terminal_width_setting_key()) != SettingValueSource::built_in ||
-        setting_value_source(store, terminal_height_setting_key()) != SettingValueSource::built_in)
-      initial_grid = display;
+    initial_grid = display;
     const auto vision = terminal_color_vision_settings(store);
     const auto links = terminal_link_decorations(store);
     colors = {general_color_settings(store).background, terminal_color_filter(store), vision.profile,

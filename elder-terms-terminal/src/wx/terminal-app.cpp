@@ -15,7 +15,8 @@
 #ifdef __WXGTK__
 #include <elder-terms/localization.h>
 #include "../../../shared/src/connection-runtime/widget-background.h"
-#include "../../../elder-terms/src/connection-repository.h"
+#include "../../../shared/src/connection-runtime/launch-options.h"
+#include <elder-terms/settings.h>
 #include <gtk/gtk.h>
 #endif
 #include <algorithm>
@@ -886,6 +887,34 @@ public:
       });
       return true;
     }
+#ifdef __WXGTK__
+    // Resolve the same defaults, theme, saved profile and read-only startup
+    // layer for both terminal and file-service connections.
+    std::vector<std::string> arguments;
+    for (int i = 0; i < argc; ++i) arguments.push_back(wxString(argv[i]).utf8_string());
+    std::vector<char *> raw;
+    for (auto &argument : arguments) raw.push_back(argument.data());
+    raw.push_back(nullptr);
+    int remaining = argc;
+    const auto options = parse_launch_options(&remaining, raw.data());
+    if (remaining != 1 || (argc > 1 && !options.config_path && !options.startup_config_path)) {
+      std::fputs("Usage: wx-terminal [-c CONNECTION.ini] [-s STARTUP.ini] | --launcher [CONFIG_DIR]\n", stderr);
+      return false;
+    }
+    const auto global = default_global_config_path();
+    auto profile = load_settings({.config_path = options.config_path,
+                                  .startup_config_path = options.startup_config_path,
+                                  .global_config_path = global}, 12.0);
+    for (const auto &warning : profile.warnings) std::fprintf(stderr, "%s\n", warning.c_str());
+    if (!profile.loaded) return false;
+    const auto path = options.config_path.value_or(std::filesystem::path{});
+    if (general_connection_kind(profile.store) == ConnectionKind::local_shell) {
+      if (!options.test.ssh_known_hosts_file.empty()) return false;
+      return open_terminal(profile.store, path);
+    }
+    return open_terminal(RemoteConnectionProfile{path, options.test.ssh_known_hosts_file, global,
+        std::make_shared<const SettingsStore>(std::move(profile.store))});
+#else
     const auto defaults = create_settings_store(local_shell_connection_setting_definitions());
     if (argc == 1) return open_terminal(defaults);
     if ((argc == 3 || argc == 4) && argv[1] == "-c") {
@@ -901,20 +930,11 @@ public:
         std::fprintf(stderr, "Cannot open local connection: %s\n", loaded.error.c_str());
         return false;
       }
-      if (argc == 3) {
-#ifdef __WXGTK__
-        // The small local-shell reader validates command syntax only. Use the
-        // same layered store as the launcher for display and runtime actions.
-        auto profile = load_connection_profile(path);
-        for (const auto &warning : profile.warnings) std::fprintf(stderr, "%s\n", warning.c_str());
-        return profile.loaded && open_terminal(std::move(profile.store), path);
-#else
-        return open_terminal(std::move(loaded.store));
-#endif
-      }
+      if (argc == 3) return open_terminal(std::move(loaded.store));
     }
     std::fputs("Usage: wx-terminal [-c CONNECTION.ini | --launcher [CONFIG_DIR]]\n", stderr);
     return false;
+#endif
   }
 };
 

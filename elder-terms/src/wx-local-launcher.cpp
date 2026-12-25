@@ -1007,7 +1007,7 @@ public:
     add_shared(*terminal_settings, terminal_encoding_setting_key());
     add_shared(*appearance, terminal_font_families_setting_key());
     for (const auto &definition : terminal_setting_definitions(
-             default_terminal_display_settings(14))) {
+             default_terminal_display_settings(12))) {
       const auto &key = definition.key;
       if (key.name == "font_families" || key.name == "encoding") continue;
       add_shared(links_field(key) ? *links :

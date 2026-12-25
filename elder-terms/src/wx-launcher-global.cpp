@@ -73,7 +73,7 @@ std::vector<SettingDefinition> launcher_connection_definitions() {
   append(general_setting_definitions("elder-terms"));
   definitions.push_back({.key = general_theme_setting_key(), .default_value = std::string(),
                          .retain_invalid = true});
-  append(terminal_setting_definitions(default_terminal_display_settings(14)));
+  append(terminal_setting_definitions(default_terminal_display_settings(12)));
   append(transfer_setting_definitions());
   append(terminal_log_setting_definitions());
   append(ssh_proxy_setting_definitions());
