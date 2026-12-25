@@ -2,6 +2,7 @@
 # Record the status row of a real, quiet PTY during one round-trip.
 set -euo pipefail
 temp=$(mktemp -d)
+export XDG_CONFIG_HOME="$temp/config"
 app=
 capture=
 cleanup() {
