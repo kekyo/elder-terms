@@ -165,7 +165,7 @@ static void show_theme(ThemeEditorState *state, int index) {
   preview_theme_colors(*state);
   state->preview_header->Show(selected);
   state->preview_body->Show(selected);
-  state->name->GetParent()->Layout();
+  if (state->name->IsShownOnScreen()) state->name->GetParent()->Layout();
   state->synchronizing = false;
 }
 

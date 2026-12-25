@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <gtk/gtk.h>
 #include <wx/app.h>
 #include <wx/button.h>
 #include <wx/listbox.h>
@@ -41,6 +42,16 @@ static void click(wxWindow *window) {
 static void fail(const char *message) {
   std::fputs(message, stderr);
   std::exit(1);
+}
+
+struct ButtonAllocation {
+  int minimum;
+  bool undersized = false;
+};
+
+static void record_button_allocation(GtkWidget *, GtkAllocation *size, gpointer data) {
+  auto &check = *static_cast<ButtonAllocation *>(data);
+  if (size->width > 0 && size->width < check.minimum) check.undersized = true;
 }
 
 class ThemeTest final : public wxApp {
@@ -124,8 +135,13 @@ public:
       fail("Application settings pages are out of order\n");
     wxTimer show_timer(&dialog);
     wxTimer save_timer(&dialog);
-    dialog.Bind(wxEVT_TIMER, [pages](wxTimerEvent &) {
+    ButtonAllocation new_button_allocation{add->GetBestSize().x};
+    g_signal_connect(add->GetHandle(), "size-allocate", G_CALLBACK(record_button_allocation),
+                     &new_button_allocation);
+    dialog.Bind(wxEVT_TIMER, [pages, add, &new_button_allocation](wxTimerEvent &) {
       pages->SetSelection(2);
+      if (new_button_allocation.undersized || add->GetSize().x < add->GetBestSize().x)
+        fail("New theme button was allocated less than its content width\n");
     }, show_timer.GetId());
     dialog.Bind(wxEVT_TIMER, [&dialog](wxTimerEvent &) {
       click(dialog.FindWindow(wxID_SAVE));
