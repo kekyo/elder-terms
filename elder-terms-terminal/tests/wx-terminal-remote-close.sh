@@ -14,7 +14,7 @@ export NO_AT_BRIDGE=1 GDK_BACKEND=x11 XDG_CONFIG_HOME="$dir"
 cat >"$dir/peer" <<'PEER'
 #!/bin/bash
 echo started >>"$XDG_CONFIG_HOME/starts"
-printf '\033]2;remote-EOF\007KEEP THIS\r\n'
+printf '\033]2;remote-EOF-%s\007KEEP THIS\r\n' "$(wc -l <"$XDG_CONFIG_HOME/starts")"
 LC_ALL=C read -r -d $'\r' _ || :
 PEER
 chmod +x "$dir/peer"
@@ -27,15 +27,19 @@ for i in {1..100}; do
 done
 [[ -n $port ]]
 for close in false true; do
+  first=1
+  if [[ $close == true ]]; then first=3; fi
   printf '[general]\ntype=telnet\nauto_close=%s\n[telnet]\naddress=127.0.0.1\nport=%d\n' "$close" "$port" >"$dir/Telnet.ini"
   "$1" -c "$dir/Telnet.ini" >>"$dir/log" 2>&1 &
   pid=$!
-  window=$(timeout 6 xdotool search --sync --onlyvisible --all --pid "$pid" --name 'remote-EOF' | head -1)
+  window=$(timeout 6 xdotool search --sync --onlyvisible --all --pid "$pid" --name "^remote-EOF-$first$" | head -1)
   xdotool windowfocus --sync "$window" key Return
   if [[ $close == false ]]; then
     timeout 6 xdotool search --sync --onlyvisible --all --pid "$pid" --name 'Disconnected' >/dev/null
     xdotool windowfocus --sync "$window" key ctrl+shift+r
-    timeout 6 xdotool search --sync --onlyvisible --all --pid "$pid" --name 'remote-EOF' >/dev/null
+    # The old title also occurs in "Disconnected - ...". Wait until the
+    # replacement peer has actually written to the new connection.
+    timeout 6 xdotool search --sync --onlyvisible --all --pid "$pid" --name '^remote-EOF-2$' >/dev/null
     xdotool windowfocus --sync "$window" key ctrl+shift+w
   else
     timeout 6 tail --pid="$pid" -f /dev/null || { echo "auto_close=true did not close the window" >&2; exit 1; }
