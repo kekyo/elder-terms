@@ -15,8 +15,10 @@ cleanup() {
   rm -rf -- "$scratch"
 }
 trap 'cleanup $?' EXIT
-export XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data" GDK_BACKEND=x11
-export NO_AT_BRIDGE=1 LIBGL_ALWAYS_SOFTWARE=1 GSETTINGS_BACKEND=memory
+export XDG_CONFIG_HOME="$scratch" GDK_BACKEND=x11
+export GTK_THEME=Adwaita GDK_SCALE=1 GDK_DPI_SCALE=1
+export NO_AT_BRIDGE=1 LIBGL_ALWAYS_SOFTWARE=1
+unset ELDER_TERMS_LAUNCH_ID ELDER_TERMS_LAUNCHER_BUS
 mkdir -p "$scratch/connections" "$XDG_CONFIG_HOME"
 cat >"$XDG_CONFIG_HOME/kwinrc" <<'CONFIG'
 [Compositing]
@@ -24,6 +26,29 @@ Enabled=true
 [Plugins]
 blurEnabled=true
 CONFIG
+cat >"$scratch/peer" <<'PEER'
+#!/bin/bash
+printf '\033]2;blur-ready\007'
+read -r _
+PEER
+chmod +x "$scratch/peer"
+cat >"$scratch/Blur.ini" <<INI
+[general]
+type=local
+auto_close=false
+exterior_background=#7726ac
+show_border=true
+border_width=13
+[local]
+command_line=$scratch/peer
+[terminal]
+background_mode=blur
+INI
+"$binary" -c "$scratch/Blur.ini" >"$scratch/app.log" 2>&1 & app=$!
+terminal=$(timeout 12 xdotool search --sync --onlyvisible --name '^blur-ready$' | head -1) || {
+  echo 'Terminal window did not open' >&2
+  exit 1
+}
 KWIN_COMPOSE=O2 kwin_x11 --replace >"$scratch/kwin.log" 2>&1 & kwin=$!
 gdbus wait --session --timeout=20 org.kde.KWin
 for attempt in {1..100}; do
@@ -31,26 +56,6 @@ for attempt in {1..100}; do
   if (( attempt == 100 )); then echo 'Blur compositor did not start' >&2; exit 1; fi
   sleep .05
 done
-cat >"$scratch/shell" <<'SHELL'
-#!/bin/bash
-printf '\033]2;blur-ready\007'
-read -r key
-SHELL
-chmod +x "$scratch/shell"
-cat >"$scratch/Blur.ini" <<INI
-[general]
-type=local
-[local]
-command_line=$scratch/shell
-[terminal]
-background_mode=blur
-INI
-"$binary" -c "$scratch/Blur.ini" >"$scratch/app.log" 2>&1 & app=$!
-terminal=$(timeout 20 xdotool search --sync --onlyvisible --name '^blur-ready$' | head -1) || {
-  echo 'Terminal window did not open' >&2
-  xdotool search --onlyvisible --name '.*' getwindowname >&2 || :
-  exit 1
-}
 for attempt in {1..100}; do
   region=$(xprop -id "$terminal" _KDE_NET_WM_BLUR_BEHIND_REGION | sed -n 's/.* = //p' | tr -d ',')
   read -r x y width height <<<"$region"
