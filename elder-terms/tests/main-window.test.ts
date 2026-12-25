@@ -796,16 +796,24 @@ describe('elder-terms main window', () => {
       async ({ app, configHome, connections }) => {
         const globalConfigPath = join(configHome, 'elder-terms', 'global.ini');
         const connectionConfigPath = join(connections, 'Alpha.ini');
-        const list = await app.getById('connection_list');
-        await selectConnectionRow(app, list, 0);
-        await waitForResult(async () => {
-          expect(
-            await expectElementKind(
-              await app.getById('settings_general_name_entry'),
-              'entry'
-            ).text()
-          ).toBe('Alpha');
-        });
+        const list = expectElementKind(
+          await app.getById('connection_list'),
+          'table'
+        );
+        // Saving rebuilds the rows. Select by index and wait for the editor
+        // to load each profile instead of capturing a cell during replacement.
+        const selectProfile = async (index: number, name: string) => {
+          await list.selectRow(index);
+          await waitForResult(async () => {
+            expect(
+              await expectElementKind(
+                await app.getById('settings_general_name_entry'),
+                'entry'
+              ).text()
+            ).toBe(name);
+          });
+        };
+        await selectProfile(0, 'Alpha');
         await selectSettingsTab(app, 'settings', 'Links');
 
         const save = expectElementKind(
@@ -892,8 +900,8 @@ describe('elder-terms main window', () => {
         expect(globalConfigured).not.toContain('[hyperlink');
         expect(globalConfigured).toContain('width=91');
 
-        await selectConnectionRow(app, list, 1);
-        await selectConnectionRow(app, list, 0);
+        await selectProfile(1, 'Beta');
+        await selectProfile(0, 'Alpha');
         await selectSettingsTab(app, 'settings', 'Links');
         await waitForResult(async () =>
           expect(await regex.text()).toBe(pattern)
