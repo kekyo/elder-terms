@@ -76,8 +76,8 @@ void choose_wx_terminal_text_file(wxWindow &parent, TerminalHost &host) {
     wxMessageBox(_("Text send unavailable"), _("Text (Send)"), wxOK | wxICON_WARNING, &parent);
 }
 
-void show_wx_modem_transfer_dialog(wxWindow &parent, TerminalHost &host,
-                                   std::optional<std::size_t> initial_mode) {
+static void modem_transfer_dialog(TerminalHost &host, std::optional<std::size_t> initial_mode,
+                                  std::vector<std::string> selected_files) {
   if (!host.start_modem || (initial_mode && !wx_terminal_transfer_mode(*initial_mode))) return;
   const auto start_modem = host.start_modem;
   const auto cancel_modem = host.cancel_modem;
@@ -116,7 +116,6 @@ void show_wx_modem_transfer_dialog(wxWindow &parent, TerminalHost &host,
   dialog.SetSizerAndFit(content);
   start->SetDefault();
   path->SetFocus();
-  std::vector<std::string> selected_files;
   bool running = false;
   bool canceled = false;
   path->Bind(wxEVT_TEXT, [&](wxCommandEvent &) { selected_files.clear(); });
@@ -201,13 +200,18 @@ void show_wx_modem_transfer_dialog(wxWindow &parent, TerminalHost &host,
   };
   start->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { begin_transfer(); });
   if (initial_mode) {
-    select_path();
+    if (selected_files.empty()) select_path();
+    else path->ChangeValue(wxString::FromUTF8(selected_files.front()));
     if (lifetime.expired() || path->IsEmpty()) return;
     dialog.CallAfter(begin_transfer);
   }
   dialog.ShowModal();
   if (!lifetime.expired() && host.connected) host.focus();
-  (void)parent;
+}
+
+void show_wx_modem_transfer_dialog(TerminalHost &host,
+                                   std::optional<std::size_t> initial_mode) {
+  modem_transfer_dialog(host, initial_mode, {});
 }
 
 void show_wx_terminal_file_drop_menu(wxWindow &parent, TerminalHost &host,
@@ -218,28 +222,24 @@ void show_wx_terminal_file_drop_menu(wxWindow &parent, TerminalHost &host,
     if (!std::filesystem::is_regular_file(file, error)) return;
   }
   wxMenu menu;
-  if (files.size() == 1 && host.send_text_file) menu.Append(1, _("Text (Send)"));
+  constexpr int first_mode = wxID_HIGHEST + 1;
+  if (files.size() == 1 && host.send_text_file) menu.Append(wxID_OPEN, _("Text (Send)"));
   if (!local_shell && host.start_modem) {
     if (files.size() == 1) {
-      menu.Append(2, _("XMODEM (send)"));
-      menu.Append(3, _("XMODEM 1K (send)"));
+      menu.Append(first_mode, _("XMODEM (send)"));
+      menu.Append(first_mode + 7, _("XMODEM 1K (send)"));
     }
-    menu.Append(4, _("YMODEM (send)"));
-    menu.Append(5, _("ZMODEM (send)"));
+    menu.Append(first_mode + 1, _("YMODEM (send)"));
+    menu.Append(first_mode + 2, _("ZMODEM (send)"));
   }
   const auto lifetime = host.lifetime;
   const auto choice = parent.GetPopupMenuSelectionFromUser(menu);
   if (choice == wxID_NONE || lifetime.expired()) return;
-  if (choice == 1) {
+  if (choice == wxID_OPEN) {
     host.send_text_file(files.front());
     return;
   }
-  const auto mode = wx_terminal_transfer_mode(choice == 2 ? 0 : choice == 3 ? 7 : choice == 4 ? 1 : 2);
-  TerminalTransferRequest request;
-  request.protocol = mode->protocol;
-  request.options = mode->options;
-  request.source_file_uris = files;
-  host.start_modem(std::move(request));
+  if (choice >= first_mode) modem_transfer_dialog(host, choice - first_mode, files);
 }
 
 }

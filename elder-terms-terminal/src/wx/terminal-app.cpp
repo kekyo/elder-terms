@@ -216,7 +216,7 @@ class TerminalApp final : public wxApp {
   std::vector<GroupPtr> groups;
 
   void modem_transfer(const TabPtr &tab) {
-    if (tab->terminal) show_wx_modem_transfer_dialog(*tab->group.lock()->frame, *tab->terminal);
+    if (tab->terminal) show_wx_modem_transfer_dialog(*tab->terminal);
   }
 
   static bool is_remote(const Tab &tab) {
@@ -797,7 +797,7 @@ class TerminalApp final : public wxApp {
     if (id == wxID_REFRESH) { retry(tab); return; }
     if (!tab->terminal) return;
     if (id >= modem_mode_base && id < modem_mode_base + 9 && is_remote(*tab)) {
-      show_wx_modem_transfer_dialog(*group->frame, *tab->terminal, id - modem_mode_base);
+      show_wx_modem_transfer_dialog(*tab->terminal, id - modem_mode_base);
       return;
     }
     switch (id) {

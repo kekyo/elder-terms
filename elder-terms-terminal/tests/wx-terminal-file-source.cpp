@@ -9,17 +9,17 @@
 #include <wx/frame.h>
 #include <wx/panel.h>
 
-// A separate desktop application offering one file through the native drag protocol.
+// A separate desktop application offering files through the native drag protocol.
 class FileSource final : public wxApp {
 public:
   bool OnInit() override {
-    if (argc != 2) return false;
+    if (argc < 2) return false;
     auto *frame = new wxFrame(nullptr, wxID_ANY, "Drag a text file", wxDefaultPosition, wxSize(220, 180));
     auto *area = new wxPanel(frame);
     area->Bind(wxEVT_MOTION, [this, area](wxMouseEvent &event) {
       if (!event.Dragging() || !event.LeftIsDown()) return;
       wxFileDataObject file;
-      file.AddFile(argv[1]);
+      for (int index = 1; index < argc; ++index) file.AddFile(argv[index]);
       wxDropSource source(file, area);
       source.DoDragDrop(wxDrag_CopyOnly);
     });

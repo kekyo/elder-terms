@@ -43,11 +43,10 @@ void choose_wx_terminal_text_file(wxWindow &parent, TerminalHost &host);
 
 /**
  * Opens the modem transfer dialog with a file or directory chooser.
- * @param parent Window owning the dialog.
  * @param host Connected terminal with modem callbacks.
  * @param mode Selected transfer mode for a direct command, or empty for manual setup.
  */
-void show_wx_modem_transfer_dialog(wxWindow &parent, TerminalHost &host,
+void show_wx_modem_transfer_dialog(TerminalHost &host,
                                    std::optional<std::size_t> mode = std::nullopt);
 
 /**

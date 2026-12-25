@@ -1044,6 +1044,8 @@ if wxgtk_dep.found()
           args: ['-a', 'bash', files('tests/wx-terminal-modem-chooser.sh'), wx_terminal], timeout: 65)
         test('wx-terminal-modem-menu', find_program('xvfb-run'),
           args: ['-a', 'bash', files('tests/wx-terminal-modem-chooser.sh'), wx_terminal, '--menu'], timeout: 65)
+        test('wx-terminal-modem-drop', find_program('xvfb-run'),
+          args: ['-a', 'bash', files('tests/wx-terminal-modem-chooser.sh'), wx_terminal, '--drop', wx_file_source], timeout: 65)
         test('wx-terminal-zmodem-auto', find_program('xvfb-run'),
           args: ['-a', 'bash', files('tests/wx-terminal-zmodem-auto.sh'), wx_terminal], timeout: 65)
         test('wx-terminal-modem', find_program('xvfb-run'),
