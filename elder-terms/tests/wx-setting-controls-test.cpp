@@ -159,6 +159,24 @@ public:
           !field("ftp-tls_auth_order")->IsEnabled(), "Implicit FTPS should disable AUTH order");
     field("ftp-tls_mode")->SetValue("explicit");
     check(field("ftp-tls_auth_order")->IsEnabled(), "Explicit FTPS should enable AUTH order");
+    const auto set_mode = [&](const wxString &name, int index) {
+      auto *mode = dynamic_cast<wxChoice *>(find(name + "-mode"));
+      if (!mode) return false;
+      mode->SetSelection(index);
+      wxCommandEvent event(wxEVT_CHOICE, mode->GetId());
+      event.SetEventObject(mode);
+      mode->GetEventHandler()->ProcessEvent(event);
+      return true;
+    };
+    check(set_mode("ftp-ca_file", 1) && find("ftp-ca_file-browse")->IsEnabled(),
+          "Cannot select a custom FTP certificate");
+    check(set_mode("ftp-ca_file", 0) && !find("ftp-ca_file-browse")->IsEnabled(),
+          "The system CA store should disable file selection");
+    check(set_mode("ftp-tls_cipher_list", 1) && field("ftp-tls_cipher_list")->IsEnabled(),
+          "Custom cipher list cannot be edited");
+    field("ftp-tls_cipher_list")->SetValue("DEFAULT");
+    check(set_mode("ftp-tls_cipher_list", 0) && field("ftp-tls_cipher_list")->GetValue().empty(),
+          "Library default should clear the custom cipher list");
     check(!field("ssh_proxy-address")->IsEnabled(), "Disabled proxy must lock endpoint");
     field("ssh_proxy-enabled")->SetValue("true");
     check(field("ssh_proxy-address")->IsEnabled(), "Cannot edit proxy endpoint");
@@ -182,6 +200,12 @@ public:
     field("nfs-version")->SetValue("4.0");
     check(!field("nfs-mount_port")->IsEnabled() && field("nfs-namespace_path")->IsEnabled(),
           "NFS v4 still offers MOUNT");
+    check(!field("nfs-known_namespace_paths")->IsEnabled() &&
+          set_mode("nfs-known_namespace_paths", 1) && field("nfs-known_namespace_paths")->IsEnabled(),
+          "Cannot override the inherited NFS path list");
+    field("nfs-known_namespace_paths")->SetValue("/public");
+    check(set_mode("nfs-known_namespace_paths", 0) && !field("nfs-known_namespace_paths")->IsEnabled() &&
+          field("nfs-known_namespace_paths")->GetValue().empty(), "Cannot revert to the NFS default list");
     field("nfs-version")->SetValue("3");
     check(field("nfs-mount_port")->IsEnabled() && !field("nfs-namespace_path")->IsEnabled(),
           "NFS v3 still offers a v4 namespace");

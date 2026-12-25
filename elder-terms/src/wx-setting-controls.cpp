@@ -133,12 +133,41 @@ struct SettingControls final : public wxClientData {
   std::vector<std::string> values;
   wxChoice *choice = nullptr;
   wxColourPickerCtrl *color = nullptr;
+  wxChoice *mode = nullptr;
+  wxButton *browse = nullptr;
 };
 
-void sync_wx_setting_controls(wxTextCtrl &text) {
+bool wx_setting_input_complete(const wxTextCtrl &text) {
+  const auto *controls = dynamic_cast<SettingControls *>(text.GetClientObject());
+  return !controls || !controls->mode || controls->mode->GetSelection() != 1 || !text.IsEmpty();
+}
+
+static void enable_custom_value(const SettingControls &controls, wxTextCtrl &text) {
+  if (!controls.mode) return;
+  const bool editable = controls.mode->IsThisEnabled() && controls.mode->GetSelection() == 1;
+  text.Enable(editable);
+  if (controls.browse) controls.browse->Enable(editable);
+}
+
+void enable_wx_setting_row(wxTextCtrl &text, bool active) {
+  const auto *controls = dynamic_cast<SettingControls *>(text.GetClientObject());
+  for (auto *item : text.GetContainingSizer()->GetChildren()) {
+    auto *control = item->GetWindow();
+    if (!control || (controls && controls->mode &&
+        (control == &text || control == controls->browse))) continue;
+    control->Enable(active);
+  }
+  if (controls) enable_custom_value(*controls, text);
+}
+
+void sync_wx_setting_controls(wxTextCtrl &text, bool loaded) {
   const auto *controls = dynamic_cast<SettingControls *>(text.GetClientObject());
   if (!controls) return;
   const auto raw = text.GetValue();
+  if (controls->mode) {
+    if (loaded || !raw.empty()) controls->mode->SetSelection(raw.empty() ? 0 : 1);
+    enable_custom_value(*controls, text);
+  }
   if (controls->choice) {
     const auto &values = controls->values;
     const auto found = std::find(values.begin(), values.end(), raw.utf8_string());
@@ -303,6 +332,19 @@ void add_wx_setting_controls(wxBoxSizer &line, wxTextCtrl &text,
     auto *edit = add_button(line, text, wx_ui_text("Specify fonts"), "-edit");
     edit->Bind(wxEVT_BUTTON, [&text](wxCommandEvent &) { edit_fonts(text); });
   }
+  if (key.name == "ca_file" || key.name == "tls_cipher_list" || key.name == "tls13_cipher_list") {
+    auto *mode = new wxChoice(text.GetParent(), wxID_ANY);
+    controls->mode = mode;
+    mode->SetName(text.GetName() + "-mode");
+    mode->Append(wx_ui_text(key.name == "ca_file" ? "System CA certificates" : "Library default"));
+    mode->Append(wx_ui_text("Custom"));
+    mode->Bind(wxEVT_CHOICE, [&text, mode](wxCommandEvent &) {
+      const bool custom = mode->GetSelection() == 1;
+      text.SetValue(custom ? text.GetValue() : wxString());
+      if (custom && text.IsShownOnScreen()) text.SetFocus();
+    });
+    line.Add(mode, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, text.FromDIP(4));
+  }
   controls->values = choices_for(definition);
   if (!controls->values.empty()) {
     const bool editable = (key.section == "terminal" && key.name == "encoding") ||
@@ -365,6 +407,7 @@ void add_wx_setting_controls(wxBoxSizer &line, wxTextCtrl &text,
   }
   if (key.name == "ca_file" || key.name == "background_image" || key.name == "bell_sound") {
     auto *browse = add_button(line, text, wxString::FromUTF8("…"), "-browse");
+    controls->browse = browse;
     browse->SetToolTip(wxString::FromUTF8(settings_ui_text(SettingsUiText::select_file)));
     browse->Bind(wxEVT_BUTTON, [key, &text](wxCommandEvent &) {
       const auto pattern = key.name == "bell_sound" ? _("Sounds|*.oga;*.ogg;*.wav") :
@@ -375,13 +418,16 @@ void add_wx_setting_controls(wxBoxSizer &line, wxTextCtrl &text,
       if (text.GetValue() != "default" && !text.GetValue().empty()) dialog.SetPath(text.GetValue());
       if (dialog.ShowModal() == wxID_OK) text.SetValue(dialog.GetPath());
     });
-    auto *clear = add_button(line, text, wx_ui_text("Clear"), "-clear");
-    clear->Bind(wxEVT_BUTTON, [key, &text](wxCommandEvent &) {
-      text.SetValue(key.name == "bell_sound" ? "default" : "");
-    });
+    if (!controls->mode) {
+      auto *clear = add_button(line, text, key.name == "bell_sound" ?
+          wx_ui_text("Reset") : wx_ui_text("Clear image"), "-clear");
+      clear->Bind(wxEVT_BUTTON, [key, &text](wxCommandEvent &) {
+        text.SetValue(key.name == "bell_sound" ? "default" : "");
+      });
+    }
   }
   text.Bind(wxEVT_TEXT, [&text](wxCommandEvent &event) {
-    sync_wx_setting_controls(text);
+    sync_wx_setting_controls(text, false);
     event.Skip();
   });
   sync_wx_setting_controls(text);

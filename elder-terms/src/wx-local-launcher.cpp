@@ -133,6 +133,7 @@ class LocalLauncher final : public wxFrame {
     SettingKey key;
     wxTextCtrl *text = nullptr;
     wxButton *reset = nullptr;
+    wxChoice *list_mode = nullptr;
     bool edited = false;
   };
   const std::filesystem::path directory;
@@ -340,10 +341,12 @@ class LocalLauncher final : public wxFrame {
       // Keep every action on the row in step with its input. Reset is
       // meaningful only for an explicit value or an outstanding edit.
       const bool active = applicable && !apply_runtime;
-      for (auto *item : field.text->GetContainingSizer()->GetChildren()) {
-        if (auto *control = item->GetWindow())
-          control->Enable(active && (control != field.reset || field.edited ||
-              setting_has_explicit_value(draft, field.key)));
+      enable_wx_setting_row(*field.text, active);
+      const bool explicit_value = field.edited || setting_has_explicit_value(draft, field.key);
+      field.reset->Enable(active && explicit_value);
+      if (field.list_mode) {
+        field.list_mode->SetSelection(explicit_value ? 1 : 0);
+        field.text->Enable(active && explicit_value);
       }
     };
     const bool proxy = setting_boolean_value_or_default(draft, ssh_proxy_setting_key("enabled"), false);
@@ -484,7 +487,21 @@ class LocalLauncher final : public wxFrame {
       line->Add(choose, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
     }
 #endif
-    line->Add(field.reset, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
+    if (multiple && key.section == "nfs") {
+      field.list_mode = new wxChoice(&page, wxID_ANY);
+      field.list_mode->SetName(field.text->GetName() + "-mode");
+      field.list_mode->Append(wx_ui_text("Inherit"));
+      field.list_mode->Append(wx_ui_text("Custom"));
+      line->Add(field.list_mode, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
+      field.list_mode->Bind(wxEVT_CHOICE, [this, &field](wxCommandEvent &) {
+        if (field.list_mode->GetSelection() == 0) {
+          clear_explicit_setting_value(&store, field.key);
+          show_field(field);
+        } else field.edited = true;
+        changed();
+      });
+      field.reset->Hide();
+    } else line->Add(field.reset, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
     sizer->Add(line, 1, wxEXPAND | wxRIGHT, gap);
     field.text->Bind(wxEVT_TEXT, [this, &field](wxCommandEvent &) {
 #ifdef _WIN32
@@ -498,7 +515,7 @@ class LocalLauncher final : public wxFrame {
       if (field.text == serial_fields[1].text) update_devices(true);
       if (field.text == serial_fields[0].text && serial_choices) select_device();
 #endif
-      sync_wx_setting_controls(*field.text);
+      sync_wx_setting_controls(*field.text, false);
       field.reset->Enable();
       field.edited = true;
       changed();
@@ -720,7 +737,7 @@ class LocalLauncher final : public wxFrame {
           (selected_kind == "sftp" && field == &ssh_fields.back())) continue;
       if (!field->edited) continue;
       const auto text = field->text->GetValue().utf8_string();
-      if (!set_wx_setting_text(candidate, field->key, text)) {
+      if (!wx_setting_input_complete(*field->text) || !set_wx_setting_text(candidate, field->key, text)) {
         std::string detail;
         if (field == &command) local_command_line_is_valid(text, &detail);
         issues.push_back({{field->key}, detail.empty() ? "Invalid value" : detail});

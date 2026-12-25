@@ -48,7 +48,21 @@ wxString wx_setting_label(const SettingKey &key);
 void add_wx_setting_controls(wxBoxSizer &line, wxTextCtrl &text,
                              const SettingDefinition &definition);
 
-/** @param text Editor whose value was loaded or reset without a text event. */
-void sync_wx_setting_controls(wxTextCtrl &text);
+/**
+ * Refreshes companion controls after a text change.
+ * @param text Canonical editor.
+ * @param loaded True after loading or reverting the draft, false during manual input.
+ */
+void sync_wx_setting_controls(wxTextCtrl &text, bool loaded = true);
+
+/**
+ * Applies the protocol's availability to the row, including custom value editors.
+ * @param text Canonical editor.
+ * @param active Whether the row is applicable to this connection.
+ */
+void enable_wx_setting_row(wxTextCtrl &text, bool active);
+
+/** @param text Canonical editor. @returns False for an empty custom file or cipher list. */
+bool wx_setting_input_complete(const wxTextCtrl &text);
 
 } // namespace elder_terms

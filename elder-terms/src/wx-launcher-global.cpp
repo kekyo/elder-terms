@@ -102,7 +102,7 @@ static bool apply_theme_fields(ThemeEditorState *state) {
   auto &theme = state->catalog.themes.at(state->selected);
   for (auto &field : state->fields) {
     if (!field.edited) continue;
-    if (!set_wx_setting_text(&theme.store, field.key,
+    if (!wx_setting_input_complete(*field.text) || !set_wx_setting_text(&theme.store, field.key,
                         field.text->GetValue().utf8_string())) {
       state->status->SetLabel(wxString::FromUTF8(
           "Invalid [" + field.key.section + "] " + field.key.name));
@@ -419,7 +419,8 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
     wxString message;
     std::vector<SettingValidationIssue> issues;
     for (const auto &field : *fields) {
-      if (field.edited && !set_wx_setting_text(&candidate, field.key, field.text->GetValue().utf8_string()))
+      if (field.edited && (!wx_setting_input_complete(*field.text) ||
+          !set_wx_setting_text(&candidate, field.key, field.text->GetValue().utf8_string())))
         issues.push_back({{field.key}, "Invalid value"});
     }
     if (issues.empty()) issues = wx_setting_issues(candidate, {});
