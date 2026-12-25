@@ -307,7 +307,9 @@ static wxWindow *create_themes_page(wxNotebook *pages,
     text->SetName(wxString::FromUTF8("theme-" + key.section + "-" + key.name));
     line->Add(text, 1, wxALIGN_CENTER_VERTICAL);
     add_wx_setting_controls(*line, *text, entry.definition);
-    auto *clear = new wxButton(tab, wxID_ANY, wx_ui_text("Default"));
+    auto *clear = new wxButton(tab, wxID_ANY, wx_ui_text("Reset"));
+    clear->SetName(wxString::FromUTF8("theme-default-" + key.section + "-" + key.name));
+    clear->SetToolTip(wx_ui_text("Use global default"));
     line->Add(clear, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
     form->Add(line, 1, wxEXPAND | wxRIGHT, gap);
     state->fields.push_back({key, text, false});
@@ -516,8 +518,9 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
     text->SetName(wxString::FromUTF8("global-" + key.section + "-" + key.name));
     text->ChangeValue(wxString::FromUTF8(entry.invalid_raw_value
         ? *entry.invalid_raw_value : wx_setting_text(entry.value)));
-    auto *clear = new wxButton(page, wxID_ANY, wx_ui_text("Default"));
+    auto *clear = new wxButton(page, wxID_ANY, wx_ui_text("Reset"));
     clear->SetName(wxString::FromUTF8("default-" + key.section + "-" + key.name));
+    clear->SetToolTip(wx_ui_text("Use built-in default"));
     line->Add(text, 1, wxALIGN_CENTER_VERTICAL);
     if (key.section == "general" && key.name == "new_window") {
       // Keep the validated setting in the text control while presenting saved

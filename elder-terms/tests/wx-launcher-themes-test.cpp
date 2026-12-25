@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "../src/wx-launcher-global.h"
+#include "../src/wx-setting-controls.h"
 #include <elder-terms/application-version.h>
 
 #include <chrono>
@@ -62,6 +63,8 @@ public:
         ("elder-terms-wx-themes-" + std::to_string(stamp));
     std::filesystem::create_directories(root / "connections");
     {
+      std::ofstream global(root / "global.ini");
+      global << "[terminal]\nwidth=132\n";
       std::ofstream file(root / "theme.ini");
       file << "[theme.red]\nname=Red\n[theme.red.terminal]\nwidth=91\n";
       std::ofstream profile(root / "connections" / "Using.ini");
@@ -86,10 +89,24 @@ public:
     auto *remove = find_named(&dialog, "themes-delete");
     auto *width = dynamic_cast<wxTextCtrl *>(
         find_named(&dialog, "theme-terminal-width"));
+    auto *theme_reset = dynamic_cast<wxButton *>(
+        find_named(&dialog, "theme-default-terminal-width"));
+    auto *global_width = dynamic_cast<wxTextCtrl *>(
+        find_named(&dialog, "global-terminal-width"));
+    auto *global_reset = dynamic_cast<wxButton *>(
+        find_named(&dialog, "default-terminal-width"));
     if (!list || !name || !add || !duplicate || !remove || !width ||
         list->GetCount() != 1 || list->GetString(0) != "Red" ||
         width->GetValue() != "91")
       fail("Theme editor controls or saved values are missing\n");
+    if (!theme_reset || !global_reset || !global_width ||
+        theme_reset->GetLabel() != elder_terms::wx_ui_text("Reset") ||
+        global_reset->GetLabel() != elder_terms::wx_ui_text("Reset") ||
+        theme_reset->GetToolTipText() != elder_terms::wx_ui_text("Use global default") ||
+        global_reset->GetToolTipText() != elder_terms::wx_ui_text("Use built-in default"))
+      fail("Default reset controls do not match the GTK3 labels and targets\n");
+    if (global_width->GetValue() != "132")
+      fail("Global setting did not load before theme reset\n");
     auto *exterior = dynamic_cast<wxTextCtrl *>(find_named(&dialog, "theme-general-exterior_background"));
     auto *background = dynamic_cast<wxTextCtrl *>(find_named(&dialog, "theme-general-background"));
     auto *header = find_named(&dialog, "theme-preview-header");
@@ -111,6 +128,13 @@ public:
     if (list->GetCount() != 2 || name->GetValue() != "Red 2" ||
         width->GetValue() != "91" || !remove->IsEnabled())
       fail("Duplicate did not copy the selected theme\n");
+    click(theme_reset);
+    if (width->GetValue() != global_width->GetValue())
+      fail("Theme reset did not restore the global value\n");
+    global_width->SetValue("123");
+    click(global_reset);
+    if (global_width->GetValue() == "123" || global_width->GetValue() == "132")
+      fail("Global reset did not restore the built-in value\n");
     name->SetValue("Copy");
     width->SetValue("101");
     click(add);
