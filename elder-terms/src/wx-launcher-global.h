@@ -7,6 +7,7 @@
 
 #include <elder-terms/settings/settings-store.h>
 #include <filesystem>
+#include <string>
 #include <wx/dialog.h>
 
 namespace elder_terms {
@@ -21,7 +22,8 @@ std::vector<SettingDefinition> launcher_connection_definitions();
 class WxLauncherGlobalDialog final : public wxDialog {
 public:
   /** Opens a draft for the supplied global configuration path. */
-  WxLauncherGlobalDialog(wxWindow *parent, const std::filesystem::path &path);
+  WxLauncherGlobalDialog(wxWindow *parent, const std::filesystem::path &path,
+                         const std::string &current_draft_theme_id = {});
 };
 
 } // namespace elder_terms

@@ -897,6 +897,8 @@ if wxgtk_dep.found()
     build_by_default: true)
   wx_launcher_sources = [
     '../elder-terms/src/wx-local-launcher.cpp',
+    '../elder-terms/src/wx-setting-controls.cpp',
+    '../shared/src/settings-widget/settings-presentation.cpp',
     '../elder-terms/src/wx-connection-list.cpp',
     '../elder-terms/src/connection-repository.cpp',
     '../elder-terms/src/wx-launcher-rules.cpp',
@@ -1040,8 +1042,20 @@ if wxgtk_dep.found()
     wx_launcher_drafts_test = executable('wx-launcher-drafts-test',
       ['../elder-terms/tests/wx-launcher-drafts-test.cpp'], link_with: wx_launcher_library,
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+    test('wx-launcher-language', find_program('xvfb-run'),
+      args: ['-a', 'bash', files('../elder-terms/tests/wx-launcher-language.sh'), wx_terminal], timeout: 30)
     test('wx-launcher-drafts', find_program('xvfb-run'),
       args: ['-a', wx_launcher_drafts_test], timeout: 30)
+    wx_launcher_themes_test = executable('wx-launcher-themes-test',
+      ['../elder-terms/tests/wx-launcher-themes-test.cpp'], link_with: wx_launcher_library,
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+    test('wx-launcher-themes', find_program('xvfb-run'),
+      args: ['-a', wx_launcher_themes_test], timeout: 30)
+    wx_setting_controls_test = executable('wx-setting-controls-test',
+      ['../elder-terms/tests/wx-setting-controls-test.cpp'], link_with: wx_launcher_library,
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
+    test('wx-setting-controls', find_program('xvfb-run'),
+      args: ['-a', wx_setting_controls_test], timeout: 30)
     wx_launcher_settings_test = executable('wx-launcher-settings-test',
       ['../elder-terms/tests/wx-launcher-settings-test.cpp'], link_with: wx_launcher_library,
       dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])

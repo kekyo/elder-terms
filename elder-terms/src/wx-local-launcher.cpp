@@ -7,6 +7,8 @@
 #include "wx-launcher-desktop.h"
 #include "wx-launcher-rules.h"
 #include "wx-launcher-global.h"
+#include "wx-setting-controls.h"
+#include "../../shared/src/settings-widget/settings-presentation.h"
 #include "wx-serial-ports.h"
 #include "connection-catalog.h"
 #include "../../elder-terms-terminal/src/wx/terminal-host.h"
@@ -31,6 +33,8 @@
 #include <wx/scrolwin.h>
 #include <wx/splitter.h>
 #include <wx/stattext.h>
+#include <wx/stdpaths.h>
+#include <wx/utils.h>
 #include <wx/textctrl.h>
 #ifdef __WXGTK__
 #include <gtk/gtk.h>
@@ -43,23 +47,10 @@ namespace elder_terms {
 static constexpr std::array<const char *, 10> connection_types{
     "local", "ssh", "telnet", "serial", "ftp", "http", "webdav", "smb", "nfs", "sftp"};
 
-static wxString shared_label(const SettingKey &key) {
-  if (key.section == "terminal" && key.name == "width") return _("Columns");
-  if (key.section == "terminal" && key.name == "height") return _("Rows");
-  if (key.section == "terminal" && key.name == "font_size_dip") return _("Font size");
-  if (key.section == "transfer" && key.name == "base_path")
-    return _("Transfer base directory");
-  if (key.section == "log" && key.name == "base_directory")
-    return _("Log directory");
-  auto label = key.name;
-  std::replace(label.begin(), label.end(), '_', ' ');
-  if (!label.empty()) label[0] = static_cast<char>(g_ascii_toupper(label[0]));
-  return wxString::FromUTF8(label);
-}
-
 static bool appearance_field(const SettingKey &key) {
   if (key.section != "terminal") return false;
-  return key.name == "font_size_dip" || key.name == "font_families" ||
+  return key.name == "cursor_shape" || key.name == "cursor_blink" ||
+      key.name == "visual_bell" || key.name == "font_size_dip" || key.name == "font_families" ||
       key.name == "font_zoom_mode" || key.name == "padding_dip" ||
       key.name == "grid_vertical_alignment" ||
       key.name == "background_mode" || key.name == "cell_background_mode" ||
@@ -87,7 +78,11 @@ static bool load_launcher_store(SettingsStore *store,
     return false;
   }
   auto context = std::make_shared<SettingsThemeContext>();
+#ifdef __WXGTK__
+  context->global = load_global_settings(global_path, 12).store;
+#else
   context->global = *store;
+#endif
   context->global_path = global_path;
   context->theme_path = global_path.parent_path() / "theme.ini";
   context->catalog = load_settings_themes(context->theme_path, context->global);
@@ -280,23 +275,37 @@ class LocalLauncher final : public wxFrame {
   }
 
   bool confirm_discard() {
-    return !dirty || wxMessageBox(_("Discard unsaved changes?"), _("Connections"),
+    return !dirty || wxMessageBox(wx_ui_text("Discard unsaved changes?"), wx_ui_text("Connections"),
         wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) == wxYES;
   }
 
   void title() {
-    const auto label = current ? name->GetValue() : _("New connection");
+    const auto label = current ? name->GetValue() : wx_ui_text("New connection");
     SetTitle((dirty ? "* " : "") + label + " - elder-terms");
+  }
+
+  bool shortcuts_valid() {
+    auto draft = store;
+    for (auto *field : fields) {
+      if (field->key.section != "terminal" || !field->key.name.ends_with("_key") || !field->edited)
+        continue;
+      if (!set_explicit_setting_value(&draft, field->key, std::string(field->text->GetValue().utf8_string())))
+        return false;
+    }
+    return !terminal_key_bindings_conflict(draft);
   }
 
   void changed() {
     dirty = true;
     title();
-    SetStatusText(_("Unsaved changes"));
+    const bool valid = shortcuts_valid();
+    open->Enable(valid);
+    save->Enable(valid);
+    SetStatusText(valid ? wx_ui_text("Unsaved changes") : wx_ui_text("Invalid or conflicting terminal key bindings"));
   }
 
   void error(const wxString &message) {
-    SetTitle(_("Invalid settings") + " - elder-terms");
+    SetTitle(wx_ui_text("Invalid settings") + " - elder-terms");
     SetStatusText(message);
   }
 
@@ -324,10 +333,17 @@ class LocalLauncher final : public wxFrame {
     else
       field.text->ChangeValue(wxString::FromUTF8(std::get<std::string>(value)));
     field.reset->Enable(setting_has_explicit_value(store, field.key));
+    const auto label = setting_fallback_label(store, field.key, "");
+    field.reset->SetToolTip(wxString::FromUTF8(label));
+    field.text->SetToolTip(wxString::FromUTF8(setting_fallback_label(
+        store, field.key, field.text->GetValue().utf8_string())));
+    sync_wx_setting_controls(*field.text);
     field.edited = false;
   }
 
-  void add_field(wxPanel &page, Field &field, const wxString &label) {
+  void add_field(wxPanel &page, Field &field) {
+    const auto &key = field.key;
+    const auto label = wx_setting_label(key);
     const auto gap = FromDIP(8);
     fields.push_back(&field);
     auto *sizer = page.GetSizer();
@@ -346,11 +362,17 @@ class LocalLauncher final : public wxFrame {
         "setting-" + field.key.section + "-" + field.key.name));
     if (field.key.section == "serial" && field.key.name == "device")
       field.text->SetName("serial-device");
-    if (multiple) field.text->SetMinSize(wxSize(-1, FromDIP(56)));
-    field.reset = new wxButton(&page, wxID_ANY, _("Inherit"));
+    field.text->SetMinSize(wxSize(FromDIP(55), multiple ? FromDIP(56) : -1));
+    field.reset = new wxButton(&page, wxID_ANY, wx_ui_text("Inherit"), wxDefaultPosition,
+                               wxDefaultSize, wxBU_EXACTFIT);
     field.reset->SetName(wxString::FromUTF8(
         "inherit-" + field.key.section + "-" + field.key.name));
     line->Add(field.text, 1, wxALIGN_CENTER_VERTICAL);
+    const auto definition = std::find_if(store.entries.begin(), store.entries.end(),
+        [&key](const auto &entry) {
+          return entry.definition.key.section == key.section && entry.definition.key.name == key.name;
+        });
+    if (definition != store.entries.end()) add_wx_setting_controls(*line, *field.text, definition->definition);
     line->Add(field.reset, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
     sizer->Add(line, 1, wxEXPAND | wxRIGHT, gap);
     field.text->Bind(wxEVT_TEXT, [this, &field](wxCommandEvent &) {
@@ -360,6 +382,7 @@ class LocalLauncher final : public wxFrame {
           serial_ports->GetStringSelection() != field.text->GetValue())
         serial_ports->SetSelection(wxNOT_FOUND);
 #endif
+      sync_wx_setting_controls(*field.text);
       field.reset->Enable();
       field.edited = true;
       changed();
@@ -383,7 +406,7 @@ class LocalLauncher final : public wxFrame {
 
   void show_themes() {
     theme->Clear();
-    theme->Append(_("No theme"));
+    theme->Append(wx_ui_text("No theme"));
     const auto id = selected_settings_theme(store);
     int selected = 0;
     if (store.theme_context && store.theme_context->catalog.loaded) {
@@ -393,7 +416,7 @@ class LocalLauncher final : public wxFrame {
       }
     }
     if (!id.empty() && !selected)
-      selected = theme->Append(_("Unavailable") + ": " + wxString::FromUTF8(id));
+      selected = theme->Append(wx_ui_text("Unavailable") + ": " + wxString::FromUTF8(id));
     theme->SetSelection(selected);
     theme->Enable(theme->GetCount() > 1);
   }
@@ -407,6 +430,8 @@ class LocalLauncher final : public wxFrame {
       set_explicit_setting_value(&store, general_theme_setting_key(), catalog.themes[index - 1].id);
     else return;
     rebase_settings_theme(&store, store.theme_context);
+    selected_kind = setting_string_value_or_default(store, general_type_setting_key(), "local");
+    show_kind();
     // Pending text edits have not yet been validated. Keep them while
     // recalculating fields that still inherit their value.
     for (auto *field : fields) {
@@ -422,9 +447,9 @@ class LocalLauncher final : public wxFrame {
     if (list->GetCount() > profiles.size()) list->Delete(profiles.size());
     name->SetEditable(index == wxNOT_FOUND);
     if (index == wxNOT_FOUND) {
-      auto label = _("New connection");
+      auto label = wx_ui_text("New connection");
       for (int suffix = 2; list->FindString(label, true) != wxNOT_FOUND; ++suffix)
-        label = wxString::Format(_("New connection %d"), suffix);
+        label = wxString::Format(wx_ui_text("New connection %d"), suffix);
       name->ChangeValue(label);
       list->Append(label);
     } else {
@@ -455,7 +480,7 @@ class LocalLauncher final : public wxFrame {
     open->Enable(valid);
     if (valid) {
       title();
-      SetStatusText(_("F5 opens the connection without saving. Inherit restores the default value."));
+      SetStatusText(wx_ui_text("F5 opens the connection without saving. Inherit restores the default value."));
     } else {
       error(wxString::FromUTF8(reason));
     }
@@ -563,7 +588,13 @@ class LocalLauncher final : public wxFrame {
   }
 
   bool apply(bool persist) {
-    if (!pages->IsEnabled()) return false;
+    if (!pages->IsEnabled() || !shortcuts_valid()) return false;
+#ifdef __WXGTK__
+    if (!settings_theme_inputs_unchanged(store)) {
+      error(wx_ui_text("Defaults or themes changed outside the launcher. Reload the connection before continuing."));
+      return false;
+    }
+#endif
     auto candidate = store;
     if (!update_candidate(&candidate)) return false;
     if (!persist) {
@@ -575,7 +606,7 @@ class LocalLauncher final : public wxFrame {
           : connect_remote({current.value_or(std::filesystem::path{}), {},
                             directory.parent_path() / "global.ini",
                             std::make_shared<const SettingsStore>(std::move(candidate))});
-      if (!connected) error(_("Could not start the connection."));
+      if (!connected) error(wx_ui_text("Could not start the connection."));
       return connected;
     }
 #ifdef __WXGTK__
@@ -586,7 +617,7 @@ class LocalLauncher final : public wxFrame {
     if (path && !std::filesystem::exists(*path, status) && !status) path.reset();
     const auto saved = save_candidate(path, name->GetValue().utf8_string(), candidate);
     if (!saved.saved) {
-      error(saved.warnings.empty() ? _("Could not save the connection.") :
+      error(saved.warnings.empty() ? wx_ui_text("Could not save the connection.") :
             wxString::FromUTF8(saved.warnings.front()));
       if (!current) focus_field(name);
       return false;
@@ -642,7 +673,7 @@ class LocalLauncher final : public wxFrame {
           const auto global = load_global_settings(global_path, 12.0);
           if (application_new_window_connection(global.store) == from &&
               !save_new_window_connection(to, global_path).saved)
-            error(_("Failed to save New Window connection"));
+            error(wx_ui_text("Failed to save New Window connection"));
         },
         .focus_name = [this] { focus_field(name); },
         .show_error = [this](const wxString &message) { error(message); }});
@@ -650,6 +681,18 @@ class LocalLauncher final : public wxFrame {
     if (!initial.warnings.empty()) error(wxString::FromUTF8(initial.warnings.front()));
   }
 #endif
+
+  void restart_for_language() {
+    wxMessageDialog dialog(this, wx_ui_text("Restart to apply display language?"),
+                           wx_ui_text("Application settings"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+    dialog.SetYesNoLabels(wx_ui_text("Restart now"), wx_ui_text("Later"));
+    if (dialog.ShowModal() != wxID_YES || !confirm_discard()) return;
+    const auto executable = wxStandardPaths::Get().GetExecutablePath().utf8_string();
+    const auto root = glib_filename(directory.parent_path());
+    const char *args[] = {executable.c_str(), "--launcher", root.c_str(), nullptr};
+    if (wxExecute(args, wxEXEC_ASYNC) == 0) error(wx_ui_text("Could not restart the launcher."));
+    else Close(true);
+  }
 
   void open_saved_profile(const std::filesystem::path &path) {
     const auto available = list_connection_profiles(directory);
@@ -664,10 +707,10 @@ class LocalLauncher final : public wxFrame {
       return;
     }
     if (general_connection_kind(saved) == ConnectionKind::local_shell) {
-      if (!connect_local(saved)) SetStatusText(_("Could not start the local shell."));
+      if (!connect_local(saved)) SetStatusText(wx_ui_text("Could not start the local shell."));
     } else if (!connect_remote({path, {}, global_path,
                                 std::make_shared<const SettingsStore>(std::move(saved))})) {
-      SetStatusText(_("Could not start the connection."));
+      SetStatusText(wx_ui_text("Could not start the connection."));
     }
   }
 
@@ -710,26 +753,31 @@ public:
     auto *form = new wxFlexGridSizer(2, FromDIP(8), FromDIP(8));
     form->AddGrowableCol(1);
     const auto gap = FromDIP(8);
-    form->Add(new wxStaticText(general, wxID_ANY, _("Connection name")), 0,
+    form->Add(new wxStaticText(general, wxID_ANY, wx_ui_text("Connection name")), 0,
               wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
     name = new wxTextCtrl(general, wxID_ANY);
     name->SetName("connection-name");
     form->Add(name, 1, wxEXPAND | wxRIGHT, gap);
-    form->Add(new wxStaticText(general, wxID_ANY, _("Connection type")), 0,
-              wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
+    general->SetSizer(form);
+    store = create_settings_store(launcher_connection_definitions());
     connection_kind = new wxChoice(general, wxID_ANY);
     connection_kind->SetName("connection-kind");
-    for (const auto &label : {_("Local"), _("SSH"), _("Telnet"), _("Serial"),
-                          _("FTP/FTPS"), _("HTTP/HTTPS"), _("WebDAV"), _("SMB 2/3"), _("NFS"), _("SFTP")})
+    for (const auto &label : {wx_ui_text("Local"), wx_ui_text("SSH"), wx_ui_text("Telnet"), wx_ui_text("Serial"),
+                          wx_ui_text("FTP/FTPS"), wx_ui_text("HTTP/HTTPS"), wx_ui_text("WebDAV"), wx_ui_text("SMB 2/3"), wx_ui_text("NFS"), wx_ui_text("SFTP")})
       connection_kind->Append(label);
-    form->Add(connection_kind, 1, wxEXPAND | wxRIGHT, gap);
-    form->Add(new wxStaticText(general, wxID_ANY, _("Theme")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
+    shared_fields.emplace_back(Field{general_icon_setting_key()});
+    add_field(*general, shared_fields.back());
+    form->Add(new wxStaticText(general, wxID_ANY, wx_ui_text("Theme")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
     theme = new wxChoice(general, wxID_ANY);
     theme->SetName("connection-theme");
     theme->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) { change_theme(); });
     form->Add(theme, 1, wxEXPAND | wxRIGHT, gap);
-    general->SetSizer(form);
-    general->SetScrollRate(0, FromDIP(12));
+    form->Add(new wxStaticText(general, wxID_ANY, wx_ui_text("Connection type")), 0,
+              wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
+    form->Add(connection_kind, 1, wxEXPAND | wxRIGHT, gap);
+    shared_fields.emplace_back(Field{general_open_connection_hotkey_setting_key()});
+    add_field(*general, shared_fields.back());
+    general->SetScrollRate(FromDIP(12), FromDIP(12));
     auto *local_form = new wxFlexGridSizer(2, gap, gap);
     local_form->AddGrowableCol(1);
     local->SetSizer(local_form);
@@ -739,35 +787,24 @@ public:
       auto *page_form = new wxFlexGridSizer(2, gap, gap);
       page_form->AddGrowableCol(1);
       page->SetSizer(page_form);
-      page->SetScrollRate(0, FromDIP(12));
+      page->SetScrollRate(FromDIP(12), FromDIP(12));
     }
-    add_field(*local, command, _("Command line (blank for the default shell)"));
-    add_field(*local, type, _("Terminal type (TERM)"));
-    const std::array<wxString, 5> ssh_labels{
-        _("Server address"), _("Port"), _("Username"),
-        _("Private key file"), _("Terminal type (TERM)")};
+    add_field(*local, command);
+    add_field(*local, type);
     for (std::size_t i = 0; i < ssh_fields.size(); ++i)
-      add_field(*ssh, ssh_fields[i], ssh_labels[i]);
-    const std::array<wxString, 3> telnet_labels{
-        _("Server address"), _("Port"), _("Terminal type (TERM)")};
+      add_field(*ssh, ssh_fields[i]);
     for (std::size_t i = 0; i < telnet_fields.size(); ++i)
-      add_field(*telnet, telnet_fields[i], telnet_labels[i]);
-    const std::array<wxString, 9> serial_labels{
-        _("Device"), _("Device match mode (by-id or path)"),
-        _("USB serial number"), _("Baud rate"), _("Data bits"),
-        _("Parity (n, e, o)"), _("Stop bits"),
-        _("Flow control (none, xon, hard)"),
-        _("Carrier detect (ignore, cd, cts, dsr)")};
+      add_field(*telnet, telnet_fields[i]);
     for (std::size_t i = 0; i < serial_fields.size(); ++i) {
-      add_field(*serial, serial_fields[i], serial_labels[i]);
+      add_field(*serial, serial_fields[i]);
 #ifdef _WIN32
       if (i == 0) {
-        serial->GetSizer()->Add(new wxStaticText(serial, wxID_ANY, _("Detected COM ports")),
+        serial->GetSizer()->Add(new wxStaticText(serial, wxID_ANY, wx_ui_text("Detected COM ports")),
                                 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
         auto *line = new wxBoxSizer(wxHORIZONTAL);
         serial_ports = new wxChoice(serial, wxID_ANY);
         serial_ports->SetName("serial-port-choice");
-        auto *refresh = new wxButton(serial, wxID_ANY, _("Refresh ports"));
+        auto *refresh = new wxButton(serial, wxID_ANY, wx_ui_text("Refresh ports"));
         line->Add(serial_ports, 1, wxRIGHT, gap);
         line->Add(refresh);
         serial->GetSizer()->Add(line, 1, wxEXPAND | wxRIGHT, gap);
@@ -780,75 +817,34 @@ public:
       }
 #endif
     }
-    const std::array<wxString, 15> ftp_labels{
-        _("Server address"), _("Port"), _("Username"),
-        _("TLS mode (none, explicit, implicit)"),
-        _("Certificate failure (reject, prompt)"),
-        _("Initial local directory"), _("Initial remote directory"),
-        _("Data connection (passive, active)"), _("CA certificate file"),
-        _("Minimum TLS version"), _("Maximum TLS version"),
-        _("AUTH command preference"), _("TLS compatibility"),
-        _("TLS 1.2 and earlier ciphers"), _("TLS 1.3 ciphers")};
     for (std::size_t i = 0; i < ftp_fields.size(); ++i)
-      add_field(*ftp, ftp_fields[i], ftp_labels[i]);
-    const std::array<wxString, 9> http_labels{
-        _("Base URL (http or https)"), _("Initial page"),
-        _("Authentication (none, auto, basic, digest)"), _("Username"),
-        _("Initial local directory"), _("CA certificate file"),
-        _("Certificate failure (reject, prompt)"),
-        _("Connection timeout (seconds)"), _("Idle timeout (seconds)")};
+      add_field(*ftp, ftp_fields[i]);
     for (std::size_t i = 0; i < http_fields.size(); ++i)
-      add_field(*http, http_fields[i], http_labels[i]);
-    const std::array<wxString, 12> webdav_labels{
-        _("Scheme (http or https)"), _("Server address"), _("Port"),
-        _("Base path"), _("Authentication (auto, basic, digest, none)"),
-        _("Username"), _("Initial local directory"),
-        _("Initial remote directory"), _("CA certificate file"),
-        _("Certificate failure (reject, prompt)"),
-        _("Connection timeout (seconds)"), _("Idle timeout (seconds)")};
+      add_field(*http, http_fields[i]);
     for (std::size_t i = 0; i < webdav_fields.size(); ++i)
-      add_field(*webdav, webdav_fields[i], webdav_labels[i]);
-    const std::array<wxString, 12> smb_labels{
-        _("SMB version (auto, 2, 3)"), _("Server address"), _("Port"),
-        _("NetBIOS name"), _("Domain"), _("Username"),
-        _("Initial local directory"), _("Initial remote directory"),
-        _("Require signing (true, false)"),
-        _("Require encryption (true, false)"),
-        _("Connection timeout (seconds)"), _("Idle timeout (seconds)")};
+      add_field(*webdav, webdav_fields[i]);
     for (std::size_t i = 0; i < smb_fields.size(); ++i)
-      add_field(*smb, smb_fields[i], smb_labels[i]);
-    const std::array<wxString, 18> nfs_labels{
-        _("NFS version (2, 3, 4.0)"), _("Server address"),
-        _("NFS port (0 for automatic)"), _("MOUNT port (0 for automatic)"),
-        _("Require reserved source port (true, false)"),
-        _("Initial export path (NFS 2/3)"),
-        _("Known export paths (one per line)"),
-        _("Discover exports (true, false)"),
-        _("Initial namespace path (NFS 4.0)"),
-        _("Known namespace paths (one per line)"),
-        _("Discover namespace (true, false)"),
-        _("Filename encoding"), _("Initial local directory"),
-        _("User ID (-1 for current user)"),
-        _("Group ID (-1 for current group)"),
-        _("Supplementary group IDs (one per line)"),
-        _("Connection timeout (seconds)"), _("Request timeout (seconds)")};
+      add_field(*smb, smb_fields[i]);
     for (std::size_t i = 0; i < nfs_fields.size(); ++i)
-      add_field(*nfs, nfs_fields[i], nfs_labels[i]);
+      add_field(*nfs, nfs_fields[i]);
     const auto add_shared = [this](wxScrolledWindow &page,
                                    const SettingKey &key) {
       shared_fields.emplace_back(Field{key});
-      add_field(page, shared_fields.back(), shared_label(key));
+      add_field(page, shared_fields.back());
     };
     for (const auto &definition : general_setting_definitions("elder-terms")) {
       const auto &key = definition.key;
       if (key.name == "name" || key.name == "type" ||
-          key.name == "connection_id") continue;
+          key.name == "connection_id" || key.name == "icon" || key.name == "open_connection") continue;
       shared_fields.emplace_back(Field{key});
-      add_field(*general, shared_fields.back(), shared_label(key));
+      add_field(*general, shared_fields.back());
     }
+    add_shared(*terminal_settings, terminal_encoding_setting_key());
+    add_shared(*appearance, terminal_font_families_setting_key());
     for (const auto &definition : terminal_setting_definitions(
              default_terminal_display_settings(14))) {
       const auto &key = definition.key;
+      if (key.name == "font_families" || key.name == "encoding") continue;
       add_shared(links_field(key) ? *links :
                  appearance_field(key) ? *appearance : *terminal_settings, key);
     }
@@ -888,28 +884,28 @@ public:
     logging->FitInside();
     macros->FitInside();
     links->FitInside();
-    pages->AddPage(general, _("General"));
+    pages->AddPage(general, wx_ui_text("General"));
     tabs = {
-        {local, _("Local"), "local"}, {ssh, _("SSH"), "ssh"},
-        {telnet, _("Telnet"), "telnet"}, {serial, _("Serial"), "serial"},
-        {ftp, _("FTP/FTPS"), "ftp"}, {http, _("HTTP/HTTPS"), "http"},
-        {webdav, _("WebDAV"), "webdav"}, {smb, _("SMB 2/3"), "smb"},
-        {nfs, _("NFS"), "nfs"}, {sftp, _("SFTP"), "sftp"},
-        {proxy, _("SSH proxy"), "ssh_proxy"},
-        {terminal_settings, _("Terminal"), "terminal"},
-        {appearance, _("Appearance"), "terminal"}, {transfer, _("Transfer"), "terminal"},
-        {logging, _("Logging"), "terminal"}, {macros, _("Macros"), "terminal"},
-        {links, _("Links"), "terminal"}};
+        {local, wx_ui_text("Local"), "local"}, {ssh, wx_ui_text("SSH"), "ssh"},
+        {telnet, wx_ui_text("Telnet"), "telnet"}, {serial, wx_ui_text("Serial"), "serial"},
+        {ftp, wx_ui_text("FTP/FTPS"), "ftp"}, {http, wx_ui_text("HTTP/HTTPS"), "http"},
+        {webdav, wx_ui_text("WebDAV"), "webdav"}, {smb, wx_ui_text("SMB 2/3"), "smb"},
+        {nfs, wx_ui_text("NFS"), "nfs"}, {sftp, wx_ui_text("SFTP"), "sftp"},
+        {proxy, wx_ui_text("SSH proxy"), "ssh_proxy"},
+        {terminal_settings, wx_ui_text("Terminal"), "terminal"},
+        {appearance, wx_ui_text("Appearance"), "terminal"}, {transfer, wx_ui_text("Transfer"), "terminal"},
+        {logging, wx_ui_text("Logging"), "terminal"}, {macros, wx_ui_text("Macros"), "terminal"},
+        {links, wx_ui_text("Links"), "terminal"}};
     for (const auto &tab : tabs) tab.panel->Hide();
     split->SetMinimumPaneSize(FromDIP(100));
     split->SplitVertically(list, pages, FromDIP(175));
     main->Add(split, 1, wxEXPAND | wxALL, gap);
     auto *buttons = new wxBoxSizer(wxHORIZONTAL);
-    auto *create = new wxButton(this, wxID_NEW);
+    auto *create = new wxButton(this, wxID_NEW, wx_ui_text("New"));
     buttons->Add(create);
     buttons->AddStretchSpacer();
-    save = new wxButton(this, wxID_SAVE);
-    open = new wxButton(this, wxID_OPEN, _("Connect"));
+    save = new wxButton(this, wxID_SAVE, wx_ui_text("Save"));
+    open = new wxButton(this, wxID_OPEN, wx_ui_text("Launch"));
     buttons->Add(save);
     buttons->Add(open, 0, wxLEFT, gap);
     main->Add(buttons, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, gap);
@@ -948,11 +944,11 @@ public:
     };
     add_page_action(macros, _("Macros\tCtrl+5"));
     add_page_action(links, _("Links\tCtrl+6"));
-    menu->Append(wxID_PREFERENCES, _("Application settings"));
+    menu->Append(wxID_PREFERENCES, wx_ui_text("Application settings"));
     menu->AppendSeparator();
     menu->Append(wxID_EXIT, _("Quit\tCtrl+Q"));
     auto *bar = new wxMenuBar();
-    bar->Append(menu, _("Connections"));
+    bar->Append(menu, wx_ui_text("Connections"));
     desktop = create_wx_launcher_desktop(*this, *bar,
         directory.parent_path() / "global.ini",
         [this](const std::filesystem::path &path) { open_saved_profile(path); });
@@ -971,8 +967,26 @@ public:
         case wxID_OPEN: apply(false); break;
         case wxID_REFRESH: if (confirm_discard()) reload(); break;
         case wxID_PREFERENCES: {
-          WxLauncherGlobalDialog dialog(this, directory.parent_path() / "global.ini");
-          if (dialog.ShowModal() == wxID_SAVE && !dirty) reload();
+          const auto before = load_application_ui_language_preference(directory.parent_path() / "global.ini");
+          WxLauncherGlobalDialog dialog(this, directory.parent_path() / "global.ini",
+                                        selected_settings_theme(store));
+          if (dialog.ShowModal() == wxID_SAVE) {
+            SettingsStore defaults;
+            std::string reason;
+            if (!load_launcher_store(&defaults, directory.parent_path() / "global.ini",
+                                     std::nullopt, &reason)) error(wxString::FromUTF8(reason));
+            else {
+              rebase_settings_theme(&store, defaults.theme_context);
+              selected_kind = setting_string_value_or_default(store, general_type_setting_key(), "local");
+              show_kind();
+              for (auto *field : fields)
+                if (!field->edited) show_field(*field);
+              show_themes();
+              title();
+              if (load_application_ui_language_preference(directory.parent_path() / "global.ini") != before)
+                restart_for_language();
+            }
+          }
           break;
         }
         case wxID_EXIT:

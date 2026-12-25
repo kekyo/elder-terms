@@ -12,6 +12,10 @@
 #include "../../../shared/src/connection-runtime/indicator-tint.h"
 
 #include <elder-terms/settings/local-session-settings.h>
+#ifdef __WXGTK__
+#include <elder-terms/localization.h>
+#include <gtk/gtk.h>
+#endif
 #include <algorithm>
 #include <vector>
 #include <wx/tglbtn.h>
@@ -786,4 +790,18 @@ public:
 
 }
 
+#ifdef __WXGTK__
+wxIMPLEMENT_APP_NO_MAIN(elder_terms::TerminalApp);
+
+int main(int argc, char **argv) {
+  const auto root = argc == 3 && std::string_view(argv[1]) == "--launcher"
+      ? std::filesystem::path(argv[2]) : elder_terms::default_connection_directory().parent_path();
+  const auto language = elder_terms::load_application_ui_language_preference(root / "global.ini");
+  const auto result = elder_terms::initialize_localization(language);
+  for (const auto &warning : result.warnings) std::fprintf(stderr, "%s\n", warning.c_str());
+  gtk_disable_setlocale();
+  return wxEntry(argc, argv);
+}
+#else
 wxIMPLEMENT_APP(elder_terms::TerminalApp);
+#endif

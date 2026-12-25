@@ -521,6 +521,13 @@ std::string setting_label(const SettingKey &key) {
   return key.name;
 }
 
+std::vector<std::string> labeled_setting_choices(const SettingKey &key) {
+  std::vector<std::string> values;
+  for (const auto &entry : setting_choices)
+    if (matches_setting(key, entry.section, entry.name)) values.emplace_back(entry.value);
+  return values;
+}
+
 std::string setting_choice_label(const SettingKey &key,
                                  const std::string &value) {
   if ((key.section == "terminal" && key.name == "visual_bell") ||

@@ -6,6 +6,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include <elder-terms/settings/settings-store.h>
 
@@ -91,6 +92,9 @@ enum class SettingsUiText {
 const char *settings_ui_text(SettingsUiText text);
 
 std::string setting_label(const SettingKey &key);
+
+/** @param key Setting identity. @returns Values with a registered label in display order. */
+std::vector<std::string> labeled_setting_choices(const SettingKey &key);
 
 std::string setting_choice_label(const SettingKey &key,
                                  const std::string &value);

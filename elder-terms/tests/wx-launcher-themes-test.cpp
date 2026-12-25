@@ -1,0 +1,106 @@
+// elder-terms: A terminal application, inspired by personal computing in the 1990s.
+// Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
+// Under MIT.
+// https://github.com/kekyo/elder-terms/
+
+#include "../src/wx-launcher-global.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <wx/app.h>
+#include <wx/button.h>
+#include <wx/listbox.h>
+#include <wx/notebook.h>
+#include <wx/textctrl.h>
+#include <wx/timer.h>
+
+static wxWindow *find_named(wxWindow *root, const wxString &name) {
+  if (root->GetName() == name) return root;
+  for (auto *child : root->GetChildren())
+    if (auto *found = find_named(child, name)) return found;
+  return nullptr;
+}
+
+static void click(wxWindow *window) {
+  wxCommandEvent event(wxEVT_BUTTON, window->GetId());
+  event.SetEventObject(window);
+  window->GetEventHandler()->ProcessEvent(event);
+}
+
+static void fail(const char *message) {
+  std::fputs(message, stderr);
+  std::exit(1);
+}
+
+class ThemeTest final : public wxApp {
+public:
+  bool OnInit() override {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = std::filesystem::temp_directory_path() /
+        ("elder-terms-wx-themes-" + std::to_string(stamp));
+    std::filesystem::create_directories(root / "connections");
+    {
+      std::ofstream file(root / "theme.ini");
+      file << "[theme.red]\nname=Red\n[theme.red.terminal]\nwidth=91\n";
+      std::ofstream profile(root / "connections" / "Using.ini");
+      profile << "[general]\ntype=local\ntheme=red\n";
+    }
+    elder_terms::WxLauncherGlobalDialog dialog(nullptr, root / "global.ini");
+    auto *list = dynamic_cast<wxListBox *>(find_named(&dialog, "themes-list"));
+    auto *name = dynamic_cast<wxTextCtrl *>(find_named(&dialog, "themes-name"));
+    auto *add = find_named(&dialog, "themes-new");
+    auto *duplicate = find_named(&dialog, "themes-duplicate");
+    auto *remove = find_named(&dialog, "themes-delete");
+    auto *width = dynamic_cast<wxTextCtrl *>(
+        find_named(&dialog, "theme-terminal-width"));
+    if (!list || !name || !add || !duplicate || !remove || !width ||
+        list->GetCount() != 1 || list->GetString(0) != "Red" ||
+        width->GetValue() != "91")
+      fail("Theme editor controls or saved values are missing\n");
+    // A referenced theme is protected, while the new theme can be edited.
+    if (remove->IsEnabled()) {
+      fail("A referenced theme must not be deletable\n");
+    }
+    click(duplicate);
+    if (list->GetCount() != 2 || name->GetValue() != "Red 2" ||
+        width->GetValue() != "91" || !remove->IsEnabled())
+      fail("Duplicate did not copy the selected theme\n");
+    name->SetValue("Copy");
+    width->SetValue("101");
+    click(add);
+    if (list->GetCount() != 3) {
+      fail("New theme did not appear in the list\n");
+    }
+    name->SetValue("Readable");
+    width->SetValue("100");
+    list->SetSelection(1);
+    wxCommandEvent selected(wxEVT_LISTBOX, list->GetId());
+    selected.SetEventObject(list);
+    selected.SetInt(1);
+    list->GetEventHandler()->ProcessEvent(selected);
+    if (name->GetValue() != "Copy" || width->GetValue() != "101")
+      fail("Theme edits were lost on selection change\n");
+    click(remove);
+    if (list->GetCount() != 2)
+      fail("Unused theme could not be deleted\n");
+    wxTimer timer(&dialog);
+    dialog.Bind(wxEVT_TIMER, [&dialog](wxTimerEvent &) {
+      click(dialog.FindWindow(wxID_SAVE));
+    }, timer.GetId());
+    timer.StartOnce(100);
+    const auto result = dialog.ShowModal();
+    std::ifstream file(root / "theme.ini");
+    const std::string saved(std::istreambuf_iterator<char>(file), {});
+    const bool valid = result == wxID_SAVE &&
+        saved.find("name=Readable") != std::string::npos &&
+        saved.find("width=100") != std::string::npos;
+    std::filesystem::remove_all(root);
+    if (!valid) fail("Theme edit was not saved\n");
+    std::exit(0);
+  }
+};
+
+wxIMPLEMENT_APP(ThemeTest);
