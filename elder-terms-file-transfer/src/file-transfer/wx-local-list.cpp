@@ -168,7 +168,7 @@ static cardio::promise<GFileEnumerator *> open_enumerator(
         g_file_enumerate_children_async(file, G_FILE_ATTRIBUTE_STANDARD_NAME ","
             G_FILE_ATTRIBUTE_STANDARD_TYPE ","
             G_FILE_ATTRIBUTE_STANDARD_IS_SYMLINK ","
-            G_FILE_ATTRIBUTE_STANDARD_SIZE,
+            G_FILE_ATTRIBUTE_STANDARD_SIZE "," G_FILE_ATTRIBUTE_TIME_MODIFIED,
             G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, G_PRIORITY_DEFAULT,
             cancel, callback, user);
       },
@@ -231,7 +231,10 @@ cardio::promise<std::vector<WxLocalItem>> list_wx_local_directory(
         const auto raw_size = regular ? g_file_info_get_size(info) : 0;
         if (raw_size < 0) throw std::runtime_error("Invalid local file size");
         items.push_back({directory / name, directory_entry, regular,
-                         static_cast<std::uint64_t>(raw_size)});
+                         static_cast<std::uint64_t>(raw_size),
+                         g_file_info_has_attribute(info, G_FILE_ATTRIBUTE_TIME_MODIFIED)
+                             ? std::optional<std::int64_t>(g_file_info_get_attribute_uint64(info, G_FILE_ATTRIBUTE_TIME_MODIFIED))
+                             : std::nullopt});
       }
     }
   } catch (...) { failure = std::current_exception(); }

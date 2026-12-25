@@ -15,7 +15,13 @@
 #include <wx/statusbr.h>
 #include <wx/settings.h>
 #endif
+#ifdef __WXGTK__
+#include "file-transfer-engine.h"
+#include <ctime>
+#include <wx/listctrl.h>
+#else
 #include "wx-transfer-job.h"
+#endif
 #include "wx-local-list.h"
 
 #include <algorithm>
@@ -43,6 +49,7 @@ static std::string path_text(const std::filesystem::path &path) {
   return std::string(utf8.begin(), utf8.end());
 }
 
+#ifndef __WXGTK__
 static std::filesystem::path download_filename(const std::optional<std::string> &name) {
   if (!name || name->empty() || *name == "." || *name == ".." ||
       name->find_first_of("/\\:") != std::string::npos ||
@@ -54,11 +61,38 @@ static std::filesystem::path download_filename(const std::optional<std::string> 
   return file;
 }
 
+#else
+static void append_item(wxListCtrl &list, const wxString &name, std::optional<std::uint64_t> size,
+                        std::optional<std::int64_t> modified) {
+  const auto row = list.InsertItem(list.GetItemCount(), name);
+  if (size) list.SetItem(row, 1, wxString::FromUTF8(std::to_string(*size)));
+  if (modified) {
+    const std::time_t time = *modified;
+    std::tm local{};
+    char label[24];
+    if (localtime_r(&time, &local) && std::strftime(label, sizeof(label), "%Y-%m-%d %H:%M", &local))
+      list.SetItem(row, 2, wxString::FromUTF8(label));
+  }
+}
+#endif
+
 class WxTransferWindow final : public wxFrame {
   enum class Action { refresh, upload, download };
   struct Pane {
     wxTextCtrl *address = nullptr;
+#ifdef __WXGTK__
+    wxListCtrl *list = nullptr;
+
+    std::vector<size_t> selected() const {
+      std::vector<size_t> rows;
+      long item = -1;
+      while ((item = list->GetNextItem(item, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED)) != -1)
+        rows.push_back(static_cast<size_t>(item));
+      return rows;
+    }
+#else
     wxListBox *list = nullptr;
+#endif
     wxButton *up = nullptr;
   };
   wxString service;
@@ -153,8 +187,8 @@ class WxTransferWindow final : public wxFrame {
     open = std::move(next.open);
     local.address->ChangeValue(wxString::FromUTF8(options.local_directory));
     remote.address->ChangeValue(wxString::FromUTF8(options.remote_directory));
-    local.list->Clear();
-    remote.list->Clear();
+    local.list->DeleteAllItems();
+    remote.list->DeleteAllItems();
     files.clear();
     snapshot = {};
     apply_appearance();
@@ -193,15 +227,64 @@ class WxTransferWindow final : public wxFrame {
     snapshot = std::move(listing);
     local.address->ChangeValue(wxString::FromUTF8(path_text(local_directory)));
     remote.address->ChangeValue(wxString::FromUTF8(client->display_path(snapshot.canonical_path)));
+#ifdef __WXGTK__
+    local.list->DeleteAllItems();
+    for (const auto &item : files)
+      append_item(*local.list, display_item(item.directory, path_text(item.path.filename())),
+                  item.regular ? std::optional(item.size) : std::nullopt, item.modified);
+    remote.list->DeleteAllItems();
+    for (const auto &item : snapshot.entries)
+      append_item(*remote.list, display_item(item.type == RemoteFileType::directory, item.name),
+                  item.size, item.modification_time_unix_seconds);
+#else
     local.list->Clear();
     for (const auto &item : files)
       local.list->Append(display_item(item.directory, path_text(item.path.filename())));
     remote.list->Clear();
     for (const auto &item : snapshot.entries)
       remote.list->Append(display_item(item.type == RemoteFileType::directory, item.name));
+#endif
   }
 
-  cardio::promise<void> copy_file(bool send, cardio::cancellation stop) {
+#ifdef __WXGTK__
+  FileTransferRequest selected_request(bool send, bool selected_destination = false) const {
+    FileTransferRequest request;
+    request.direction = send ? FileTransferDirection::send : FileTransferDirection::receive;
+    request.destination_directory = send ? snapshot.canonical_path : path_text(local_directory);
+    const auto source = (send ? local : remote).selected();
+    if (source.empty()) throw std::invalid_argument("Select one or more files or directories");
+    for (const auto index : source)
+      request.source_paths.push_back(send ? path_text(files.at(index).path) : snapshot.entries.at(index).path);
+    if (selected_destination) {
+      const auto targets = (send ? remote : local).selected();
+      if (targets.size() != 1 || (send ? snapshot.entries.at(targets.front()).type != RemoteFileType::directory
+                                      : !files.at(targets.front()).directory))
+        throw std::invalid_argument("Select one destination folder");
+      request.destination_directory = send ? snapshot.entries.at(targets.front()).path
+                                           : path_text(files.at(targets.front()).path);
+    }
+    return request;
+  }
+
+  cardio::promise<void> copy_file(bool send, cardio::cancellation stop, bool selected_destination) {
+    auto request = selected_request(send, selected_destination);
+    request.callbacks.progress = [this](const FileTransferProgress &state) {
+      if (state.total_bytes && *state.total_bytes) {
+        const auto ratio = std::min(1.0, static_cast<double>(state.transferred_bytes) / *state.total_bytes);
+        progress->SetValue(static_cast<int>(ratio * 1000));
+      } else progress->Pulse();
+      SetStatusText(wxString::FromUTF8(state.current_path + "  " + std::to_string(state.transferred_bytes)) +
+                    _(" bytes"));
+    };
+    auto pending = run_file_transfer_async(client, std::move(request), stop);
+    const auto result = co_await pending;
+    if (result.outcome == FileTransferOutcome::cancelled) throw cardio::canceled_exception();
+    if (result.outcome == FileTransferOutcome::failed)
+      throw std::runtime_error(result.failures.empty() ? "Transfer failed" : result.failures.front().message);
+    progress->SetValue(1000);
+  }
+#else
+  cardio::promise<void> copy_file(bool send, cardio::cancellation stop, bool) {
     std::filesystem::path path;
     std::string identity;
     std::optional<std::uint64_t> total;
@@ -239,6 +322,8 @@ class WxTransferWindow final : public wxFrame {
     progress->SetValue(1000);
   }
 
+#endif
+
   cardio::promise<void> release_client() {
     auto previous = std::exchange(client, {});
     if (previous && options.stop) {
@@ -247,7 +332,7 @@ class WxTransferWindow final : public wxFrame {
     }
   }
 
-  cardio::promise<void> execute(Action action, std::optional<std::string> identity) {
+  cardio::promise<void> execute(Action action, std::optional<std::string> identity, bool selected_destination = false) {
     const auto stop = cancellation.get_cancellation();
     bool committed = false;
     bool reconnect = false;
@@ -270,7 +355,7 @@ class WxTransferWindow final : public wxFrame {
         else SetTitle(service + " - elder-terms");
         SetStatusText(_("Double-click a directory to open it. Transfers create new files."));
       } else {
-        co_await copy_file(action == Action::upload, stop);
+        co_await copy_file(action == Action::upload, stop, selected_destination);
         committed = true;
         // A download leaves the remote directory intact. In particular, a
         // second GET of a read-only page can fail after a successful transfer.
@@ -299,7 +384,7 @@ class WxTransferWindow final : public wxFrame {
     set_busy(false);
   }
 
-  void start(Action action, std::optional<std::string> identity = {}) {
+  void start(Action action, std::optional<std::string> identity = {}, bool selected_destination = false) {
     if (busy || stopping) return;
     if (action != Action::refresh && (!client ||
         path_text(local_directory) != local.address->GetValue().utf8_string() ||
@@ -313,7 +398,7 @@ class WxTransferWindow final : public wxFrame {
     progress->SetValue(0);
     SetTitle(_("Working") + " - " + service);
     SetStatusText(action == Action::refresh ? _("Reading directories") : _("Transferring file"));
-    operation.emplace(execute(action, std::move(identity)));
+    operation.emplace(execute(action, std::move(identity), selected_destination));
   }
 
   void add_pane(wxPanel &panel, wxBoxSizer &columns, Pane &pane, const wxString &label) {
@@ -327,7 +412,14 @@ class WxTransferWindow final : public wxFrame {
     path->Add(pane.address, 1, wxALIGN_CENTER_VERTICAL);
     path->Add(pane.up, 0, wxLEFT, gap);
     content->Add(path, 0, wxEXPAND | wxBOTTOM, gap);
+#ifdef __WXGTK__
+    pane.list = new wxListCtrl(&panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT);
+    pane.list->AppendColumn(_("Name"), wxLIST_FORMAT_LEFT, FromDIP(180));
+    pane.list->AppendColumn(_("Size"), wxLIST_FORMAT_RIGHT, FromDIP(90));
+    pane.list->AppendColumn(_("Modified"), wxLIST_FORMAT_LEFT, FromDIP(155));
+#else
     pane.list = new wxListBox(&panel, wxID_ANY);
+#endif
     content->Add(pane.list, 1, wxEXPAND);
     columns.Add(content, 1, wxEXPAND | wxALL, gap);
     pane.address->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent &) { start(Action::refresh); });
@@ -339,8 +431,13 @@ class WxTransferWindow final : public wxFrame {
         start(Action::refresh, snapshot.canonical_path);
       }
     });
+#ifdef __WXGTK__
+    pane.list->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this, &pane](wxListEvent &event) {
+      const auto index = event.GetIndex();
+#else
     pane.list->Bind(wxEVT_LISTBOX_DCLICK, [this, &pane](wxCommandEvent &event) {
       const int index = event.GetSelection();
+#endif
       if (busy || !client || index == wxNOT_FOUND) return;
       if (&pane == &remote) {
         const auto &entry = snapshot.entries.at(index);
@@ -406,6 +503,10 @@ public:
     });
     command(upload, _("Upload\tCtrl+U"), [this](wxCommandEvent &) { start(Action::upload); });
     command(download, _("Download\tCtrl+D"), [this](wxCommandEvent &) { start(Action::download); });
+#ifdef __WXGTK__
+    command(nullptr, _("Upload to selected folder"), [this](wxCommandEvent &) { start(Action::upload, {}, true); });
+    command(nullptr, _("Download to selected folder"), [this](wxCommandEvent &) { start(Action::download, {}, true); });
+#endif
     command(refresh, _("Refresh\tF5"), [this](wxCommandEvent &) { start(Action::refresh); });
     command(cancel, _("Cancel\tCtrl+K"), [this](wxCommandEvent &) {
       if (busy) (void)cancellation.cancel();
@@ -432,7 +533,11 @@ public:
       if (busy) (void)cancellation.cancel();
     });
     SetMinClientSize(FromDIP(wxSize(520, 280)));
+#ifdef __WXGTK__
+    SetClientSize(FromDIP(wxSize(960, 480)));
+#else
     SetClientSize(FromDIP(wxSize(760, 440)));
+#endif
   }
 
   void present() {

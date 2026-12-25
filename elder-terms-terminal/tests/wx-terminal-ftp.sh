@@ -20,6 +20,12 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$temp/local" "$temp/remote/home" "$temp/home"
 head -c 168035 /dev/urandom >"$temp/local/転送.bin"
+if [[ $decision == tree ]]; then
+  mkdir -p "$temp/local/folder/sub" "$temp/local/folder/empty"
+  printf 'nested' > "$temp/local/folder/sub/one.txt"
+  printf 'two' > "$temp/local/two.txt"
+  cp -a "$temp/local" "$temp/expected"
+fi
 options=(--trace)
 if [[ $decision == cancel ]]; then options+=(--hold-upload); fi
 service=FTP
@@ -95,6 +101,20 @@ if [[ $mode != none && $decision != trusted ]]; then
   xdotool key Tab Return
 fi
 focus_window "$service - elder-terms"
+if [[ $decision == tree ]]; then
+  xdotool key ctrl+1 Home shift+End ctrl+u
+  focus_window "Uploaded - $service"
+  diff -r "$temp/expected" "$temp/remote/home"
+  mv "$temp/local" "$temp/sent"
+  mkdir "$temp/local"
+  xdotool key ctrl+2 Home shift+End ctrl+d
+  focus_window "Downloaded - $service"
+  diff -r "$temp/expected" "$temp/local"
+  xdotool key ctrl+w
+  wait "$client"
+  client=
+  exit 0
+fi
 xdotool key ctrl+1 Home ctrl+u
 if [[ $decision == cancel ]]; then
   read -r -t 10 message <&"${FTP[0]}"

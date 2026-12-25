@@ -8,6 +8,7 @@
 #include <cardio.h>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <vector>
 
 namespace elder_terms {
@@ -22,6 +23,8 @@ struct WxLocalItem {
   bool regular;
   /** Size of a regular file in bytes, otherwise zero. */
   std::uint64_t size;
+  /** Unix timestamp if provided by the local filesystem. */
+  std::optional<std::int64_t> modified = {};
 };
 
 /**
