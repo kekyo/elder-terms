@@ -113,6 +113,7 @@ bool route_terminal_shortcut(wxWindow &parent, const boxrig_key_event &event,
     if (key == 'c') id = wxID_COPY;
     if (key == 'v') id = wxID_PASTE;
     if (key == 'w') id = wxID_CLOSE;
+    if (key == 'r') id = wxID_REFRESH;
   }
   if (id == wxID_NONE) return false;
   // The current key callback borrows the widget. Complete it before moving
@@ -148,6 +149,8 @@ class TerminalApp final : public wxApp {
     TerminalCaption caption;
     wxPanel *strip = nullptr;
     wxPanel *status = nullptr;
+    wxStaticText *message = nullptr;
+    wxButton *reconnect = nullptr;
     struct Lamp {
       wxStaticBitmap *icon = nullptr;
       wxBoxSizer *column = nullptr;
@@ -259,14 +262,25 @@ class TerminalApp final : public wxApp {
   static void show_activity(const TabPtr &tab) {
     const auto group = tab->group.lock();
     if (!group || group->retired) return;
-    const auto title = tab->bell ? "[BEL] " + tab->title : tab->title;
+    const auto &host = tab->terminal;
+    const bool paused = host && host->reconnect && !host->disconnect_reason.empty();
+    const auto title = paused ? _("Disconnected") + " - " + tab->title :
+        tab->bell ? "[BEL] " + tab->title : tab->title;
     if (tab->button) {
       if (tab->button->GetLabelText() != title.Left(24))
         tab->button->SetLabelText(title.Left(24));
     }
     if (group->selected != tab) return;
     if (group->frame->GetTitle() != title) group->frame->SetTitle(title);
-    const auto &host = tab->terminal;
+    const auto message = paused ? wxString::FromUTF8(host->disconnect_reason) : _("F7  Compact mode");
+    if (group->message->GetLabel() != message || group->reconnect->IsShown() != paused) {
+      group->message->SetLabelText(message);
+      group->message->SetToolTip(message);
+      group->reconnect->Show(paused);
+      group->status->Show(paused || !group->compact);
+      group->frame->Layout();
+      group->status->Layout();
+    }
     for (const auto id : activity_indicator_ids) {
       const auto index = activity_indicator_index(id);
       auto &lamp = group->lamps[index];
@@ -318,7 +332,7 @@ class TerminalApp final : public wxApp {
   static void set_compact(const GroupPtr &group, bool compact) {
     group->compact = compact;
     if (group->selected) update_border(group, group->selected);
-    group->status->Show(!compact);
+    group->status->Show(!compact || group->reconnect->IsShown());
     if (group->caption.compact) group->caption.compact(compact);
     if (auto *menu = group->frame->GetMenuBar()) menu->Check(compact_mode, compact);
     group->frame->Layout();
@@ -465,9 +479,10 @@ class TerminalApp final : public wxApp {
       CallAfter([this, weak] {
         const auto tab = weak.lock();
         if (!tab || !tab->terminal) return;
+        const bool retained = static_cast<bool>(tab->terminal->reconnect);
         const auto reason = tab->terminal->disconnect_reason;
         tab->terminal.reset();
-        if (is_remote(*tab) && !tab->stopping) disconnected(tab, reason);
+        if (!retained && is_remote(*tab) && !tab->stopping) disconnected(tab, reason);
         else remove_tab(tab);
       });
     });
@@ -491,7 +506,12 @@ class TerminalApp final : public wxApp {
   }
 
   void retry(const TabPtr &tab) {
-    if (tab->terminal || tab->stopping || !tab->retry) return;
+    if (tab->stopping) return;
+    if (auto *host = tab->terminal.get()) {
+      if (!host->disconnect_reason.empty() && host->reconnect && host->reconnect()) host->focus();
+      return;
+    }
+    if (!tab->retry) return;
     auto group = tab->group.lock();
     if (!group) return;
     auto *previous = tab->panel;
@@ -539,8 +559,9 @@ class TerminalApp final : public wxApp {
       menu.Append(wxID_ZOOM_OUT, _("Zoom out"))->Enable(live);
       menu.Append(wxID_COPY, _("Copy\tCtrl+Shift+C"))->Enable(live && (!host->can_copy || host->can_copy()));
       menu.Append(wxID_PASTE, _("Paste\tCtrl+Shift+V"))->Enable(live);
-      if (is_remote(*tab))
-        menu.Append(wxID_REFRESH, _("Reconnect\tCtrl+Shift+R"))->Enable(!host && !tab->stopping);
+      if (is_remote(*tab) || (host && host->reconnect))
+        menu.Append(wxID_REFRESH, _("Reconnect\tCtrl+Shift+R"))->Enable(!tab->stopping &&
+            (!host || (host->reconnect && !host->disconnect_reason.empty())));
       menu.AppendSeparator();
       menu.Append(wxID_ABOUT, _("About elder-terms"));
       menu.Append(wxID_CLOSE, _("Close tab\tCtrl+Shift+W"));
@@ -579,7 +600,7 @@ class TerminalApp final : public wxApp {
     if (tab->stopping) return;
     if (id == new_tab) { add_tab(group, tab->source); return; }
     if (id == wxID_CLOSE) { close_tab(tab); return; }
-    if (id == wxID_REFRESH && is_remote(*tab)) { retry(tab); return; }
+    if (id == wxID_REFRESH) { retry(tab); return; }
     if (!tab->terminal) return;
     switch (id) {
       case move_terminal: move(group, tab); break;
@@ -615,15 +636,22 @@ class TerminalApp final : public wxApp {
         wxBitmap(image.Scale(36, 36, wxIMAGE_QUALITY_HIGH)));
   }
 
-  static void create_status(const GroupPtr &group) {
+  void create_status(const GroupPtr &group) {
     auto *bar = new wxPanel(group->frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0);
     group->status = bar;
     group->off = lamp("green-off.png");
     group->on = lamp("green-on.png");
     auto *row = new wxBoxSizer(wxHORIZONTAL);
     bar->SetSizer(row);
-    row->Add(new wxStaticText(bar, wxID_ANY, _("F7  Compact mode")), 1,
-             wxLEFT | wxALIGN_CENTER_VERTICAL, bar->FromDIP(8));
+    group->message = new wxStaticText(bar, wxID_ANY, _("F7  Compact mode"),
+        wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
+    row->Add(group->message, 1, wxLEFT | wxALIGN_CENTER_VERTICAL, bar->FromDIP(8));
+    group->reconnect = new wxButton(bar, wxID_REFRESH, _("Reconnect"));
+    group->reconnect->Bind(wxEVT_BUTTON, [this, weak = std::weak_ptr<Group>(group)](wxCommandEvent &) {
+      if (auto target = weak.lock(); target && target->selected) retry(target->selected);
+    });
+    row->Add(group->reconnect, 0, wxALIGN_CENTER_VERTICAL);
+    group->reconnect->Hide();
     auto font = bar->GetFont();
     font.Scale(0.75f);
     for (const auto id : activity_indicator_ids) {
@@ -663,7 +691,8 @@ class TerminalApp final : public wxApp {
         {wxACCEL_CTRL | wxACCEL_SHIFT, 'T', new_tab},
         {wxACCEL_CTRL | wxACCEL_SHIFT, 'R', wxID_REFRESH},
     };
-    window->SetAcceleratorTable(wxAcceleratorTable(std::size(shortcuts) - !remote, shortcuts));
+    (void)remote;
+    window->SetAcceleratorTable(wxAcceleratorTable(std::size(shortcuts), shortcuts));
 #else
     auto *menu = new wxMenu();
     menu->Append(new_tab, _("New tab with this connection\tCtrl+Shift+T"));

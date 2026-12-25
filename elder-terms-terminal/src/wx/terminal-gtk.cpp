@@ -58,6 +58,54 @@ class GtkTerminalHost final : public TerminalHost {
   bool preserve_window = false;
   bool trim_block_copy = true;
   bool starting_shell = false;
+  bool auto_close = true;
+  TerminalConnectionKind kind = TerminalConnectionKind::local_shell;
+
+  void report_connection(std::string reason) {
+    if (disconnect_reason == reason) return;
+    disconnect_reason = std::move(reason);
+    if (signal) signal(TerminalSignal::connection);
+  }
+
+  void observe_connection(const TerminalConnectionState &state) {
+    if (stopping) return;
+    if (state.phase == TerminalConnectionPhase::connected) {
+      report_connection(state.carrier_connected ? "" :
+          _("Waiting for the serial carrier signal. The connection will resume automatically.").utf8_string());
+      return;
+    }
+    if (state.phase == TerminalConnectionPhase::starting) {
+      report_connection({});
+      return;
+    }
+    if (state.phase != TerminalConnectionPhase::closed || state.generation == reported_closed_generation)
+      return;
+    reported_closed_generation = state.generation;
+    if (state.cancelled) return;
+    starting_shell = false;
+    startup_keys.clear();
+    if (state.operation_error || !state.operation_error_message.empty() ||
+        state.spawn.state == BOXRIG_POSIX_PTY_SPAWN_FAILED) {
+      const auto reason = !state.operation_error_message.empty() ? state.operation_error_message :
+          g_strerror(state.operation_error ? state.operation_error : state.spawn.error_number);
+      std::fprintf(stderr, "Terminal connection failed: %s\n", reason.c_str());
+      report_connection(reason);
+    } else if (auto_close && !serial_session) {
+      stop();
+    } else if (serial_session) {
+      report_connection(_("Serial connection closed. Waiting for the device to become available.").utf8_string());
+    } else if (kind == TerminalConnectionKind::ssh) {
+      report_connection(_("SSH session ended.").utf8_string());
+    } else if (kind == TerminalConnectionKind::telnet) {
+      report_connection(_("TELNET session ended.").utf8_string());
+    } else if (state.signal_number) {
+      report_connection(wxString::Format(_("Local command terminated by signal %d."), state.signal_number).utf8_string());
+    } else if (state.exit_code >= 0) {
+      report_connection(wxString::Format(_("Local command exited with status %d."), state.exit_code).utf8_string());
+    } else {
+      report_connection(_("Local command ended.").utf8_string());
+    }
+  }
   using KeyEvent = std::unique_ptr<GdkEvent, decltype(&gdk_event_free)>;
   std::vector<KeyEvent> startup_keys;
   TerminalCursorSettings cursor{TerminalCursorShape::block, true};
@@ -285,6 +333,8 @@ public:
     }
     const auto &store = remote ? remote_store : std::get<SettingsStore>(source);
     starting_shell = !remote;
+    auto_close = general_auto_close(store);
+    if (remote) kind = remote->kind;
     cursor = terminal_cursor_settings(store);
     trim_block_copy = terminal_block_copy_trim_trailing_spaces(store);
     preserve_window = terminal_font_zoom_mode(store) == TerminalFontZoomMode::preserve_window;
@@ -457,8 +507,8 @@ public:
         }
         auto open = std::exchange(host->open_when_ready, {});
         if (!open()) {
-          host->disconnect_reason = "Could not start the terminal connection.";
-          host->stop();
+          host->starting_shell = false;
+          host->report_connection(_("Could not start the terminal connection.").utf8_string());
           return;
         }
       }
@@ -466,19 +516,7 @@ public:
       host->set_connected(state.phase == TerminalConnectionPhase::connected && state.carrier_connected);
       host->finish_shell_startup();
       set_terminal_log_connection_active(host->log, host->connected);
-      if (state.phase == TerminalConnectionPhase::closed &&
-          state.generation != host->reported_closed_generation) {
-        host->reported_closed_generation = state.generation;
-        if (!state.cancelled &&
-            (state.operation_error || !state.operation_error_message.empty())) {
-          host->disconnect_reason = state.operation_error_message.empty()
-              ? g_strerror(state.operation_error)
-              : state.operation_error_message;
-          std::fprintf(stderr, "Terminal connection failed: %s\n",
-                       host->disconnect_reason.c_str());
-        }
-        if (!host->serial_session) host->stop();
-      }
+      host->observe_connection(state);
     }, this);
     if (remote) {
       if (remote->kind == TerminalConnectionKind::ssh) {
@@ -519,9 +557,12 @@ public:
               : make_serial_transport_request(
                     std::get<SerialConnectionSettings>(remote->settings),
                     remote->text_settings.encoding, callbacks);
-      open_when_ready = [this, request = std::move(request)]() mutable {
-        return terminal_runtime_connect_transport(runtime, std::move(request));
+      reconnect = [this, request = std::move(request)] {
+        if (stopping || !terminal_runtime_connect_transport(runtime, request)) return false;
+        report_connection({});
+        return true;
       };
+      open_when_ready = reconnect;
       terminal_runtime_refresh(runtime);
       return true;
     }
@@ -538,9 +579,13 @@ public:
       const auto *shell = std::getenv("SHELL");
       command.arguments.emplace_back(shell && *shell ? shell : "/bin/sh");
     }
-    open_when_ready = [this, command = std::move(command)]() mutable {
-      return terminal_runtime_connect_local(runtime, std::move(command));
+    reconnect = [this, command = std::move(command)] {
+      if (stopping || !terminal_runtime_connect_local(runtime, command)) return false;
+      starting_shell = true;
+      report_connection({});
+      return true;
     };
+    open_when_ready = reconnect;
     terminal_runtime_refresh(runtime);
     return true;
   }

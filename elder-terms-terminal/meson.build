@@ -948,6 +948,12 @@ if wxgtk_dep.found()
     wx_modem_test = executable('wx-modem-test', 'tests/cpp/wx-modem-transfer-test.cpp',
       cpp_args: ['-I' + libxyzm_include_dir], link_with: wx_modem, dependencies: [cardio_dep])
     test('wx-modem-stream', wx_modem_test)
+    test('wx-terminal-reconnect', find_program('xvfb-run'),
+      args: ['-a', 'bash', files('tests/wx-terminal-reconnect.sh'), wx_terminal], timeout: 30)
+    if find_program('socat', required: false).found()
+      test('wx-terminal-remote-close', find_program('xvfb-run'),
+        args: ['-a', 'bash', files('tests/wx-terminal-remote-close.sh'), wx_terminal], timeout: 35)
+    endif
     test('wx-terminal-appearance', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-terminal-appearance.sh'), wx_terminal], timeout: 40)
     test('wx-terminal-exterior', find_program('xvfb-run'),

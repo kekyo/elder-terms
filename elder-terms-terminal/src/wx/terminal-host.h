@@ -123,7 +123,9 @@ struct TerminalHost {
   std::function<bool()> can_break;
   /** Requests one BREAK signal. */
   std::function<void()> send_break;
-  /** Explanation to display after a transport error, empty on a normal exit. */
+  /** Starts another connection on the retained terminal. False while busy. */
+  std::function<bool()> reconnect;
+  /** Reason a retained terminal is currently disconnected, or a final transport error. */
   std::string disconnect_reason;
   virtual ~TerminalHost() = default;
   /** Restores keyboard and IME input to the terminal. */
