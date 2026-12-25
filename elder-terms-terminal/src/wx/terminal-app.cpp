@@ -41,6 +41,7 @@
 #include <wx/menu.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
+#include <wx/settings.h>
 #include <wx/stattext.h>
 #include <wx/timer.h>
 #include <wx/utils.h>
@@ -369,14 +370,17 @@ class TerminalApp final : public wxApp {
     };
     const auto exterior = color(appearance.colors.exterior_background);
     window->SetBackgroundColour(exterior);
-    group->status->SetBackgroundColour(exterior);
+    // The RGBA top-level is cleared for translucent terminal cells. Keep
+    // desktop pixels out of the status labels and tab strip.
+    const auto chrome = exterior.IsOk() ? exterior : wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE);
+    group->status->SetBackgroundColour(chrome);
 #ifdef __WXGTK__
     const auto foreground = appearance.colors.exterior_background ?
         color(contrasting_foreground(*appearance.colors.exterior_background)) : wxNullColour;
     for (auto *child : group->status->GetChildren())
       if (dynamic_cast<wxStaticText *>(child)) child->SetForegroundColour(foreground);
 #endif
-    group->strip->SetBackgroundColour(exterior);
+    group->strip->SetBackgroundColour(chrome);
     tab->panel->SetBackgroundColour(color(appearance.colors.background));
     update_border(group, tab);
     const auto &host = tab->terminal;

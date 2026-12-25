@@ -1135,6 +1135,9 @@ if wxgtk_dep.found()
              clipboard_write_helper, clipboard_read_helper], timeout: 30)
   endif
   if get_option('build_tests') and find_program('xvfb-run', required: false).found() and find_program('xdotool', required: false).found() and find_program('xwininfo', required: false).found() and find_program('weston', required: false).found()
+    test('wx-terminal-wayland-background', find_program('xvfb-run'),
+      args: ['-a', '-s', '-screen 0 1320x840x24', 'bash', files('tests/wx-terminal-wayland-background.sh'), wx_terminal],
+      timeout: 25)
     test('wx-terminal-wayland', find_program('xvfb-run'),
       args: ['-a', '-s', '-screen 0 3240x1400x24', files('tests/wx-terminal-wayland.sh'), wx_terminal],
       timeout: 30)
