@@ -109,6 +109,10 @@ struct TerminalHost {
   std::function<void(const std::string &)> title_changed;
   /** Opens the shared file browser when this terminal offers a file service. */
   std::function<void()> show_files;
+  /** Starts sending one local text file through the terminal input stream. */
+  std::function<bool(std::string)> send_text_file;
+  /** Expires before callbacks that refer to this host can be called. */
+  std::weak_ptr<bool> lifetime;
   /** Reserves the raw stream and notifies the caller once on completion. */
   std::function<bool(TerminalTransferRequest)> start_modem;
   /** Requests cancellation without closing the terminal. */

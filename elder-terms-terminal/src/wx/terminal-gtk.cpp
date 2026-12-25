@@ -6,6 +6,7 @@
 #include "terminal-host.h"
 #include "terminal-dispatcher.h"
 #include "terminal-shortcut.h"
+#include "wx-terminal-transfer-dialog.h"
 #include "modem-session.h"
 #include "../terminal-command.h"
 #include "../terminal-log.h"
@@ -22,10 +23,12 @@
 #include <cstdlib>
 #include <elder-terms/key-binding.h>
 #include <elder-terms/settings/terminal-settings.h>
+#include <elder-terms/settings/transfer-settings.h>
 #include <elder-terms/terminal-color-filter.h>
 #include <boxrig/gtk3/background_effect.h>
 #include <utility>
 #include <wx/frame.h>
+#include <wx/filedlg.h>
 #include <wx/msgdlg.h>
 #include <wx/nativewin.h>
 #include <wx/sizer.h>
@@ -115,6 +118,7 @@ class GtkTerminalHost final : public TerminalHost {
   TerminalLogState *log = nullptr;
   TerminalBellState *bell = nullptr;
   TerminalBellPlayer *bell_player = nullptr;
+  wxFileDialog *auto_transfer_chooser = nullptr;
   bool audible_bell = true;
   TerminalKeyBindings key_bindings;
   TerminalColorFilterContext colors{};
@@ -384,8 +388,63 @@ class GtkTerminalHost final : public TerminalHost {
     if (connected && terminal_runtime_connection_state(runtime).encoding != text.encoding)
       terminal_runtime_request_encoding(runtime, text.encoding);
     settings = candidate;
+    apply_auto_zmodem();
     terminal_runtime_refresh(runtime);
     return true;
+  }
+
+  void apply_auto_zmodem() {
+    if (!transfer_zmodem_autostart(settings)) {
+      terminal_runtime_set_zmodem_auto_start(runtime, {});
+      return;
+    }
+    terminal_runtime_set_zmodem_auto_start(runtime,
+        [this](TerminalTransferDirection direction, cardio::cancellation cancellation)
+            -> cardio::promise<std::optional<TerminalTransferRequest>> {
+      if (stopping || cancellation.is_cancellation_requested()) co_return std::nullopt;
+      std::vector<std::string> files;
+      if (direction == TerminalTransferDirection::send) {
+        wxFileDialog chooser(nullptr, _("Select files to send"), wxEmptyString, wxEmptyString,
+                             wxFileSelectorDefaultWildcardStr,
+                             wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
+        auto_transfer_chooser = &chooser;
+        const auto result = chooser.ShowModal();
+        auto_transfer_chooser = nullptr;
+        if (result != wxID_OK || stopping || cancellation.is_cancellation_requested())
+          co_return std::nullopt;
+        wxArrayString selected;
+        chooser.GetPaths(selected);
+        for (const auto &path : selected) files.push_back(path.utf8_string());
+        if (files.empty()) co_return std::nullopt;
+      }
+      TerminalTransferRequest request;
+      request.protocol = TerminalTransferProtocol::zmodem;
+      request.direction = direction;
+      request.base_path = transfer_base_path(settings);
+      request.source_file_uris = std::move(files);
+      request.active = [this](bool active) {
+        sending_text = active;
+        send_status = active ? (kind == TerminalConnectionKind::local_shell ? "Transferring" :
+            "ZMODEM transfer") : "";
+        if (signal) signal(TerminalSignal::connection);
+      };
+      request.status = [this](const std::string &text) {
+        send_status = text;
+        if (signal) signal(TerminalSignal::connection);
+      };
+      request.progress = [this](TerminalTransferProgress progress) {
+        if (!progress.fraction) return;
+        send_status = wxString::Format(_("Transferring  %d%%"),
+            static_cast<int>(*progress.fraction * 100)).utf8_string();
+        if (signal) signal(TerminalSignal::connection);
+      };
+      request.finished = [this](bool success) {
+        send_status = success ? _("Transfer complete").utf8_string() : _("Transfer failed").utf8_string();
+        if (signal) signal(TerminalSignal::connection);
+        if (!stopping && gtk_widget_get_mapped(box)) focus();
+      };
+      co_return request;
+    });
   }
 
   void show_error(const wxString &title, const std::string &message) {
@@ -528,6 +587,7 @@ class GtkTerminalHost final : public TerminalHost {
 
 public:
   ~GtkTerminalHost() override {
+    if (auto_transfer_chooser) auto_transfer_chooser->EndModal(wxID_CANCEL);
     clear_blur();
     if (box) g_signal_handlers_disconnect_by_data(box, this);
     *alive = false;
@@ -545,6 +605,7 @@ public:
   bool start(wxWindow &parent, const TerminalSource &source,
              std::function<void()> on_close) {
     panel = &parent;
+    lifetime = alive;
     std::optional<TerminalConnectionProfile> remote;
     SettingsStore remote_store;
     if (const auto *profile = std::get_if<RemoteConnectionProfile>(&source)) {
@@ -617,6 +678,31 @@ public:
     attachment = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_box_pack_start(GTK_BOX(box), overlay, TRUE, TRUE, 0);
     gtk_container_add(GTK_CONTAINER(overlay), attachment);
+    gtk_drag_dest_set(attachment, GTK_DEST_DEFAULT_ALL, nullptr, 0, GDK_ACTION_COPY);
+    gtk_drag_dest_add_uri_targets(attachment);
+    g_signal_connect(attachment, "drag-data-received", G_CALLBACK(+[](GtkWidget *,
+        GdkDragContext *context, gint, gint, GtkSelectionData *data, guint, guint time, gpointer user) {
+      auto &host = *static_cast<GtkTerminalHost *>(user);
+      std::vector<std::string> files;
+      gchar **uris = gtk_selection_data_get_uris(data);
+      for (gchar **item = uris; item && *item; ++item) {
+        auto *file = g_file_new_for_uri(*item);
+        char *path = g_file_get_path(file);
+        if (path) files.emplace_back(path);
+        g_free(path);
+        g_object_unref(file);
+      }
+      g_strfreev(uris);
+      const bool accepted = !host.stopping && host.connected && !files.empty();
+      gtk_drag_finish(context, accepted, FALSE, time);
+      if (!accepted) return;
+      host.panel->CallAfter([&host, owner = std::weak_ptr<bool>(host.alive), files = std::move(files)] {
+        if (owner.expired() || host.stopping || !host.connected) return;
+        if (auto *frame = wxGetTopLevelParent(host.panel))
+          show_wx_terminal_file_drop_menu(*frame, host,
+              host.kind == TerminalConnectionKind::local_shell, files);
+      });
+    }), this);
     if (remote) {
       auto widgets = create_inline_prompt_widgets("wx_ssh_prompt");
       gtk_overlay_add_overlay(GTK_OVERLAY(overlay), widgets.panel);
@@ -758,7 +844,16 @@ public:
     start_modem = [this](TerminalTransferRequest request) {
       return !stopping && terminal_runtime_start_transfer(runtime, std::move(request));
     };
+    send_text_file = [this](std::string path) {
+      auto *file = g_file_new_for_path(path.c_str());
+      char *uri = g_file_get_uri(file);
+      const bool started = send_text(TerminalTextSendFileSource{uri ? uri : ""});
+      g_free(uri);
+      g_object_unref(file);
+      return started;
+    };
     cancel_modem = [this] { terminal_runtime_cancel_transfer(runtime); };
+    apply_auto_zmodem();
     terminal_runtime_set_changed_callback(runtime, [](void *context) {
       auto *host = static_cast<GtkTerminalHost *>(context);
       // A shell can draw its complete initial screen before its first

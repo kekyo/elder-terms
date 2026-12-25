@@ -9,6 +9,7 @@
 #include "../../../elder-terms/src/connection-catalog.h"
 #include "../../../elder-terms-file-transfer/src/file-transfer/wx-file-profile.h"
 #include "terminal-shortcut.h"
+#include "wx-terminal-transfer-dialog.h"
 #include "../../../shared/src/connection-runtime/indicator-tint.h"
 
 #include <elder-terms/settings/local-session-settings.h>
@@ -65,6 +66,7 @@ static constexpr int context_menu = wxID_HIGHEST + 9;
 static constexpr int copy_link = wxID_HIGHEST + 10;
 static constexpr int send_break = wxID_HIGHEST + 11;
 static constexpr int toggle_logging = wxID_HIGHEST + 12;
+static constexpr int send_text_file = wxID_HIGHEST + 13;
 
 void request_terminal_menu(wxFrame &frame, TerminalMenu menu) {
   wxQueueEvent(&frame, new wxCommandEvent(wxEVT_MENU,
@@ -180,89 +182,7 @@ class TerminalApp final : public wxApp {
   std::vector<GroupPtr> groups;
 
   void modem_transfer(const TabPtr &tab) {
-    auto &terminal = tab->terminal;
-    auto &stopping = tab->stopping;
-    if (!terminal || !terminal->start_modem) return;
-    // The transport can disconnect while the nested event loop is active.
-    // Its frame must not destroy this stack-owned dialog on disconnect.
-    wxDialog dialog(nullptr, wxID_ANY, _("Modem transfer"), wxDefaultPosition, wxDefaultSize,
-                    wxDEFAULT_DIALOG_STYLE | wxDIALOG_NO_PARENT | wxRESIZE_BORDER);
-    auto *content = new wxBoxSizer(wxVERTICAL);
-    const auto gap = dialog.FromDIP(8);
-    content->Add(new wxStaticText(&dialog, wxID_ANY,
-        _("Send a file or receive into a directory. XMODEM receives as received.bin.")), 0, wxALL, gap);
-    auto *path = new wxTextCtrl(&dialog, wxID_ANY);
-    content->Add(path, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, gap);
-    auto *protocol = new wxChoice(&dialog, wxID_ANY);
-    for (const auto &label : {_("Send XMODEM"), _("Send YMODEM"), _("Send ZMODEM"),
-                              _("Receive XMODEM"), _("Receive YMODEM"), _("Receive ZMODEM")})
-      protocol->Append(label);
-    protocol->SetSelection(0);
-    content->Add(protocol, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
-    auto *message = new wxStaticText(&dialog, wxID_ANY, _("Enter an absolute path."),
-                                     wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
-    content->Add(message, 0, wxEXPAND | wxALL, gap);
-    auto *buttons = new wxBoxSizer(wxHORIZONTAL);
-    auto *start = new wxButton(&dialog, wxID_ANY, _("&Transfer"));
-    auto *cancel = new wxButton(&dialog, wxID_CANCEL);
-    buttons->Add(start, 0, wxRIGHT, gap);
-    buttons->Add(cancel);
-    content->Add(buttons, 0, wxALIGN_RIGHT | wxLEFT | wxRIGHT | wxBOTTOM, gap);
-    dialog.SetSizerAndFit(content);
-    start->SetDefault();
-    path->SetFocus();
-    bool running = false;
-    bool canceled = false;
-    auto stop = [&] {
-      if (!running) dialog.EndModal(wxID_CANCEL);
-      else if (terminal && terminal->cancel_modem && !canceled) {
-        canceled = true;
-        cancel->Disable();
-        terminal->cancel_modem();
-      }
-    };
-    cancel->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { stop(); });
-    dialog.Bind(wxEVT_CLOSE_WINDOW, [&](wxCloseEvent &) { stop(); });
-    start->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) {
-      if (running || !terminal || !terminal->start_modem) return;
-      if (!path_argument(path->GetValue()).is_absolute()) {
-        message->SetLabel(_("An absolute file or directory path is required."));
-        path->SetFocus();
-        return;
-      }
-      const auto index = protocol->GetSelection();
-      TerminalTransferRequest request;
-      request.protocol = index % 3 == 0 ? TerminalTransferProtocol::xmodem :
-          index % 3 == 1 ? TerminalTransferProtocol::ymodem : TerminalTransferProtocol::zmodem;
-      if (index < 3) request.source_file_uris.push_back(path->GetValue().utf8_string());
-      else {
-        request.direction = TerminalTransferDirection::receive;
-        request.base_path = path->GetValue().utf8_string();
-      }
-      request.status = [message](const std::string &text) { message->SetLabel(wxString::FromUTF8(text)); };
-      request.finished = [&](bool succeeded) {
-        running = false;
-        dialog.SetTitle(succeeded ? _("Transfer complete") :
-                        canceled ? _("Transfer canceled") : _("Transfer failed"));
-        cancel->SetLabel(_("&Close"));
-        cancel->Enable();
-        cancel->SetFocus();
-      };
-      running = true;
-      dialog.SetTitle(_("Transferring"));
-      message->SetLabel(_("Waiting for the peer"));
-      path->Disable();
-      protocol->Disable();
-      start->Disable();
-      cancel->SetFocus();
-      if (!terminal->start_modem(std::move(request))) {
-        running = false;
-        dialog.SetTitle(_("Transfer failed"));
-        message->SetLabel(_("The connection is unavailable or busy."));
-      }
-    });
-    dialog.ShowModal();
-    if (!stopping && terminal) terminal->focus();
+    if (tab->terminal) show_wx_modem_transfer_dialog(*tab->group.lock()->frame, *tab->terminal);
   }
 
   static bool is_remote(const Tab &tab) {
@@ -400,7 +320,8 @@ class TerminalApp final : public wxApp {
       if (is_remote(*tab)) menu->Enable(wxID_REFRESH, !tab->terminal && !tab->stopping);
     }
     if (group->caption.transfer)
-      group->caption.transfer(live && (tab->terminal->show_files || tab->terminal->start_modem));
+      group->caption.transfer(live && (tab->terminal->send_text_file ||
+          tab->terminal->show_files || tab->terminal->start_modem));
     window->Layout();
     if (!window->IsShown()) window->Show();
     if (live) tab->terminal->focus();
@@ -608,9 +529,13 @@ class TerminalApp final : public wxApp {
       menu.AppendSeparator();
       menu.Append(send_break, _("Send &BREAK"))->Enable(host->can_break && host->can_break());
     } else if (which == transfer_menu) {
-      if (!live || (!host->show_files && !host->start_modem)) return;
+      if (!live || (!host->send_text_file && !host->show_files && !host->start_modem)) return;
+      if (host->send_text_file) menu.Append(send_text_file, _("Text (Send)"));
+      if (host->send_text_file && is_remote(*tab) && (host->show_files || host->start_modem))
+        menu.AppendSeparator();
       if (host->show_files) menu.Append(open_files, _("Open SFTP\tCtrl+Shift+F"));
-      if (host->start_modem) menu.Append(open_modem, _("Modem transfer...\tCtrl+Shift+M"));
+      if (is_remote(*tab) && host->start_modem)
+        menu.Append(open_modem, _("Modem transfer...\tCtrl+Shift+M"));
     } else {
       menu.Append(new_tab, _("&New tab with this connection\tCtrl+Shift+T"));
       menu.Append(next_tab, _("Next tab (Ctrl+Tab)"))->Enable(group->tabs.size() > 1);
@@ -678,7 +603,12 @@ class TerminalApp final : public wxApp {
     if (!tab->terminal) return;
     switch (id) {
       case move_terminal: move(group, tab); break;
-      case open_modem: modem_transfer(tab); break;
+      case send_text_file:
+        if (tab->terminal->send_text_file) choose_wx_terminal_text_file(*group->frame, *tab->terminal);
+        break;
+      case open_modem:
+        if (is_remote(*tab)) modem_transfer(tab);
+        break;
       case open_files:
         if (tab->terminal->show_files) tab->terminal->show_files();
         break;
@@ -786,6 +716,7 @@ class TerminalApp final : public wxApp {
     menu->Append(wxID_COPY, _("Copy\tCtrl+Shift+C"));
     menu->Append(wxID_PASTE, _("Paste\tCtrl+Shift+V"));
     menu->Append(open_modem, _("Modem transfer...\tCtrl+Shift+M"));
+    menu->Append(send_text_file, _("Text (Send)"));
     window->Bind(wxEVT_UPDATE_UI, [group](wxUpdateUIEvent &event) {
       auto tab = group->selected;
       event.Enable(tab && !tab->stopping && tab->terminal && tab->terminal->start_modem);

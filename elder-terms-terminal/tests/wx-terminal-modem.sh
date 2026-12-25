@@ -71,7 +71,7 @@ open_transfer() {
   xdotool type --clearmodifiers "$prefix$1"
   xdotool key Tab Home
   for ((i=0; i<$2; ++i)); do xdotool key Down; done
-  xdotool key Tab space
+  xdotool key Tab Tab space
   focus_window "${3:-Transferring}"
 }
 check_input() {

@@ -38,7 +38,7 @@ LDLIBS += -lglib-2.0 -lssh -lws2_32 -limm32 -lgdi32 -lcomctl32 -lole32 -luuid -l
 LDLIBS += -lcurl -lssl -lcrypto -lxml2
 LDLIBS += -L$(SMB2_PREFIX)/lib -lsmb2 -lintl
 
-SOURCES := src/wx/terminal-app.cpp src/wx/terminal-win32.cpp src/wx/ssh-win32.cpp src/wx/ssh-relay-win32.cpp src/wx/remote-win32.cpp src/wx/telnet-win32.cpp src/wx/serial-win32.cpp
+SOURCES := src/wx/terminal-app.cpp src/wx/wx-terminal-transfer-dialog.cpp src/wx/terminal-win32.cpp src/wx/ssh-win32.cpp src/wx/ssh-relay-win32.cpp src/wx/remote-win32.cpp src/wx/telnet-win32.cpp src/wx/serial-win32.cpp
 OBJECTS := $(addprefix $(BUILD_DIR)/,$(SOURCES:.cpp=.o))
 OBJECTS += $(BUILD_DIR)/src/wx/sftp-win32.o
 OBJECTS += $(BUILD_DIR)/src/wx/wx-modem-local.o $(BUILD_DIR)/src/wx/wx-modem-transfer.o $(BUILD_DIR)/src/wx/modem-session.o

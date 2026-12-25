@@ -910,7 +910,8 @@ if wxgtk_dep.found()
   ]
   wx_launcher_library = static_library('wx-launcher-ui', wx_launcher_sources,
     dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep, elder_terms_launcher_x11_dep])
-  wx_shell_sources = ['src/wx/terminal-app.cpp', 'src/wx/terminal-caption-gtk.cpp']
+  wx_shell_sources = ['src/wx/terminal-app.cpp', 'src/wx/terminal-caption-gtk.cpp',
+                      'src/wx/wx-terminal-transfer-dialog.cpp']
   wx_modem = static_library('wx-modem',
     ['src/wx/wx-modem-transfer.cpp', 'src/wx/wx-modem-local.cpp', 'src/wx/modem-session.cpp'],
     cpp_args: ['-I' + libxyzm_include_dir],
@@ -953,6 +954,10 @@ if wxgtk_dep.found()
     wx_modem_test = executable('wx-modem-test', 'tests/cpp/wx-modem-transfer-test.cpp',
       cpp_args: ['-I' + libxyzm_include_dir], link_with: wx_modem, dependencies: [cardio_dep])
     test('wx-modem-stream', wx_modem_test)
+    wx_transfer_mode_test = executable('wx-terminal-transfer-mode-test',
+      ['tests/wx-terminal-transfer-mode-test.cpp', 'src/wx/wx-terminal-transfer-dialog.cpp'],
+      dependencies: [boxrig_runtime_dep, wxgtk_dep, connection_ui_dep])
+    test('wx-terminal-transfer-mode', wx_transfer_mode_test)
     test('wx-terminal-paste', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-terminal-paste.sh'), wx_terminal, clipboard_write_helper], timeout: 35)
     test('wx-terminal-log-actions', find_program('xvfb-run'),
@@ -961,6 +966,8 @@ if wxgtk_dep.found()
       args: ['-a', 'bash', files('tests/wx-terminal-startup.sh'), wx_terminal], timeout: 45)
     test('wx-file-settings', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-file-settings.sh'), wx_terminal], timeout: 35)
+    test('wx-terminal-text-file', find_program('xvfb-run'),
+      args: ['-a', 'bash', files('tests/wx-terminal-text-file.sh'), wx_terminal], timeout: 35)
     test('wx-terminal-keybindings', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-terminal-keybindings.sh'), wx_terminal], timeout: 35)
     test('wx-terminal-settings', find_program('xvfb-run'),
@@ -991,6 +998,10 @@ if wxgtk_dep.found()
   if get_option('build_tests') and find_program('xvfb-run', required: false).found() and find_program('xdotool', required: false).found() and find_program('xprop', required: false).found()
     if find_program('socat', required: false).found()
       if find_program('rz', required: false).found() and find_program('sz', required: false).found()
+        test('wx-terminal-modem-chooser', find_program('xvfb-run'),
+          args: ['-a', 'bash', files('tests/wx-terminal-modem-chooser.sh'), wx_terminal], timeout: 65)
+        test('wx-terminal-zmodem-auto', find_program('xvfb-run'),
+          args: ['-a', 'bash', files('tests/wx-terminal-zmodem-auto.sh'), wx_terminal], timeout: 65)
         test('wx-terminal-modem', find_program('xvfb-run'),
           args: ['-a', files('tests/wx-terminal-modem.sh'), wx_terminal], timeout: 180)
       endif
