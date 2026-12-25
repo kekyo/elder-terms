@@ -6,10 +6,13 @@
 #pragma once
 
 #include "file-transfer-job.h"
+#include <functional>
 #include <wx/frame.h>
-#include <wx/weakref.h>
 
 class wxListCtrl;
+class wxPanel;
+class wxTextCtrl;
+class wxButton;
 
 namespace elder_terms {
 
@@ -17,12 +20,17 @@ namespace elder_terms {
 class WxTransferQueue {
   wxFrame &owner;
   std::shared_ptr<FileTransferQueue> queue;
-  wxWeakRef<wxFrame> history;
+  wxPanel *history = nullptr;
   wxListCtrl *rows = nullptr;
+  wxTextCtrl *details = nullptr;
+  wxButton *cancel_button = nullptr;
+  wxButton *retry_button = nullptr;
   std::shared_ptr<RemoteFileClient> client;
   std::string service;
+  std::function<void(const FileTransferRequest &)> retry_action;
 
   void update(const FileTransferJobSnapshot &job);
+  void show_details();
   cardio::promise<FileTransferConflictAction> conflict(const FileTransferConflict &item, cardio::cancellation stop);
   cardio::promise<FileTransferFailureAction> failure(const FileTransferFailure &item, cardio::cancellation stop);
 
@@ -35,7 +43,11 @@ public:
   void disconnect(bool closing);
   /** @param request Immutable sources and destination captured when queued. */
   void add(const FileTransferRequest &request);
-  /** Presents job details and a per-job cancellation action. */
+  /** Creates the history view embedded below the file panes. */
+  wxPanel *create_history(wxWindow *parent);
+  /** Registers the owner action used to submit a failed request again. */
+  void set_retry_action(std::function<void(const FileTransferRequest &)> action);
+  /** Focuses the embedded history. */
   void show();
   /**
    * Runs pending jobs one at a time, including jobs added during a transfer.

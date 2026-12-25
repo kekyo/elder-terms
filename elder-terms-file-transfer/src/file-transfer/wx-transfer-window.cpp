@@ -11,9 +11,11 @@
 #include "../../../elder-terms-terminal/src/wx/terminal-host.h"
 #include "../../../shared/src/connection-runtime/widget-background.h"
 #include <elder-terms/settings.h>
+#include <elder-terms/application-version.h>
 #include <wx/weakref.h>
 #include <wx/statusbr.h>
 #include <wx/settings.h>
+#include <wx/splitter.h>
 #endif
 #ifdef __WXGTK__
 #include "wx-transfer-queue.h"
@@ -32,6 +34,7 @@
 #include "wx-transfer-job.h"
 #endif
 #include "wx-local-list.h"
+#include "wx-transfer-context.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -42,6 +45,7 @@
 #include <wx/gauge.h>
 #include <wx/listbox.h>
 #include <wx/menu.h>
+#include <wx/msgdlg.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
@@ -142,7 +146,7 @@ static void append_item(wxListCtrl &list, const wxString &name, std::optional<st
 #endif
 
 class WxTransferWindow final : public wxFrame {
-  enum class Action { refresh, upload, download };
+  enum class Action { refresh, refresh_local, refresh_remote, upload, download };
   enum class Mode { normal, selected_folder, html, file };
   struct Pane {
     wxTextCtrl *address = nullptr;
@@ -160,6 +164,7 @@ class WxTransferWindow final : public wxFrame {
     wxListBox *list = nullptr;
 #endif
     wxButton *up = nullptr;
+    wxButton *refresh = nullptr;
   };
   wxString service;
 #ifdef __WXGTK__
@@ -277,6 +282,7 @@ class WxTransferWindow final : public wxFrame {
     upload->Enable((!value || accepting_jobs) && client && client->path_capabilities(snapshot.canonical_path).create_children);
     download->Enable((!value || accepting_jobs) && client);
     refresh->Enable(!value);
+    for (auto *pane : {&local, &remote}) pane->refresh->Enable(!value);
     cancel->Enable(value);
   }
 
@@ -284,9 +290,14 @@ class WxTransferWindow final : public wxFrame {
     return wxString::FromUTF8(name) + (directory ? "/" : "");
   }
 
-  cardio::promise<void> load(std::string identity, bool refresh_remote, cardio::cancellation stop, bool html = false) {
-    auto directory = std::filesystem::absolute(local_path(local.address->GetValue().utf8_string()));
-    auto entries = std::move(co_await list_wx_local_directory(directory, stop));
+  cardio::promise<void> load(std::string identity, bool refresh_remote, cardio::cancellation stop,
+                             bool html = false, bool update_local = true) {
+    std::optional<std::filesystem::path> directory;
+    std::vector<WxLocalItem> entries;
+    if (update_local) {
+      directory = std::filesystem::absolute(local_path(local.address->GetValue().utf8_string()));
+      entries = std::move(co_await list_wx_local_directory(*directory, stop));
+    }
     auto pending = client->browse_directory_async(std::move(identity), refresh_remote, html, stop);
     auto listing = std::move(co_await pending);
     stop.throw_if_cancellation_requested();
@@ -297,23 +308,27 @@ class WxTransferWindow final : public wxFrame {
     // the same connection, never by the previous row number.
     std::set<std::filesystem::path> selected_files;
     std::set<std::string> selected_remote;
-    if (directory == local_directory)
+    if (update_local && *directory == local_directory)
       for (const auto index : local.selected()) selected_files.insert(files.at(index).path);
     if (listing.canonical_path == snapshot.canonical_path)
       for (const auto index : remote.selected()) selected_remote.insert(snapshot.entries.at(index).path);
 #endif
-    local_directory = std::move(directory);
-    files = std::move(entries);
+    if (update_local) {
+      local_directory = std::move(*directory);
+      files = std::move(entries);
+    }
     snapshot = std::move(listing);
-    local.address->ChangeValue(wxString::FromUTF8(path_text(local_directory)));
+    if (update_local) local.address->ChangeValue(wxString::FromUTF8(path_text(local_directory)));
     remote.address->ChangeValue(wxString::FromUTF8(client->display_path(snapshot.canonical_path)));
 #ifdef __WXGTK__
-    local.list->DeleteAllItems();
-    for (const auto &item : files) {
-      append_item(*local.list, display_item(item.directory, path_text(item.path.filename())),
-                  item.regular ? std::optional(item.size) : std::nullopt, item.modified);
-      if (selected_files.contains(item.path))
-        local.list->SetItemState(local.list->GetItemCount() - 1, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+    if (update_local) {
+      local.list->DeleteAllItems();
+      for (const auto &item : files) {
+        append_item(*local.list, display_item(item.directory, path_text(item.path.filename())),
+                    item.regular ? std::optional(item.size) : std::nullopt, item.modified);
+        if (selected_files.contains(item.path))
+          local.list->SetItemState(local.list->GetItemCount() - 1, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+      }
     }
     remote.list->DeleteAllItems();
     for (const auto &item : snapshot.entries) {
@@ -323,13 +338,48 @@ class WxTransferWindow final : public wxFrame {
         remote.list->SetItemState(remote.list->GetItemCount() - 1, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
     }
 #else
-    local.list->Clear();
-    for (const auto &item : files)
-      local.list->Append(display_item(item.directory, path_text(item.path.filename())));
+    if (update_local) {
+      local.list->Clear();
+      for (const auto &item : files)
+        local.list->Append(display_item(item.directory, path_text(item.path.filename())));
+    }
     remote.list->Clear();
     for (const auto &item : snapshot.entries)
       remote.list->Append(display_item(item.type == RemoteFileType::directory, item.name));
 #endif
+  }
+
+  cardio::promise<void> refresh_local(cardio::cancellation stop) {
+    try {
+      const auto directory = std::filesystem::absolute(local_path(local.address->GetValue().utf8_string()));
+      auto entries = std::move(co_await list_wx_local_directory(directory, stop));
+      stop.throw_if_cancellation_requested();
+#ifdef __WXGTK__
+      std::set<std::filesystem::path> selected;
+      if (directory == local_directory)
+        for (const auto index : local.selected()) selected.insert(files.at(index).path);
+#endif
+      local_directory = directory;
+      files = std::move(entries);
+      local.address->ChangeValue(wxString::FromUTF8(path_text(local_directory)));
+#ifdef __WXGTK__
+      local.list->DeleteAllItems();
+      for (const auto &item : files) {
+        append_item(*local.list, display_item(item.directory, path_text(item.path.filename())),
+                    item.regular ? std::optional(item.size) : std::nullopt, item.modified);
+        if (selected.contains(item.path))
+          local.list->SetItemState(local.list->GetItemCount() - 1, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+      }
+#else
+      local.list->Clear();
+      for (const auto &item : files)
+        local.list->Append(display_item(item.directory, path_text(item.path.filename())));
+#endif
+      SetStatusText(_("Local files refreshed"));
+    } catch (const std::exception &error) {
+      SetStatusText(wxString::FromUTF8(error.what()));
+    }
+    set_busy(false);
   }
 
 #ifdef __WXGTK__
@@ -505,8 +555,8 @@ class WxTransferWindow final : public wxFrame {
       item->Enable(enabled);
       return item->GetId();
     };
-    const int receive = web ? add(_("Receive as &file"), !selection.empty()) : wxID_NONE;
-    const int expand = web ? add(_("&Expand as HTML"), single) : wxID_NONE;
+    const auto primary = append_wx_transfer_primary_menu(menu, server, web, !selection.empty(), single);
+    menu.AppendSeparator();
     const int hash = !server || options.hash_transport ? add(_("Calculate &Hash Values"), regular) : wxID_NONE;
     const int open_directory = !server ? add(single && files.at(selection.front()).directory
         ? _("&Open directory") : _("&Open containing directory"), single) : wxID_NONE;
@@ -523,11 +573,15 @@ class WxTransferWindow final : public wxFrame {
           SetStatusText(_("Cannot open directory"));
         return;
       }
-      if (choice == expand) {
+      if (choice == primary.transfer) {
+        start(server ? Action::download : Action::upload);
+        return;
+      }
+      if (choice == primary.expand) {
         start(Action::refresh, paths.front(), Mode::html);
         return;
       }
-      if (choice == receive) {
+      if (choice == primary.receive_file) {
         start(Action::download, {}, Mode::file);
         return;
       }
@@ -585,7 +639,11 @@ class WxTransferWindow final : public wxFrame {
   }
 
   cardio::promise<void> copy_file(bool, cardio::cancellation stop) {
-    auto report = [this](const FileTransferProgress &state) {
+    auto report = [this, previous = std::uint64_t{0}](const FileTransferProgress &state) mutable {
+      if (state.transferred_bytes != previous) {
+        previous = state.transferred_bytes;
+        if (caption.receive) caption.receive();
+      }
       if (state.total_bytes && *state.total_bytes) {
         const auto ratio = std::min(1.0, static_cast<double>(state.transferred_bytes) / *state.total_bytes);
         progress->SetValue(static_cast<int>(ratio * 1000));
@@ -676,13 +734,14 @@ class WxTransferWindow final : public wxFrame {
         queue.attach(client, service.utf8_string());
 #endif
       }
-      if (action == Action::refresh) {
+      if (action == Action::refresh || action == Action::refresh_remote) {
         if (!identity) identity = co_await client->resolve_input_path_async(
             remote.address->GetValue().utf8_string(), stop);
         // Identities belong to one connection. Reopening the same export can
         // produce a different identity even when the path has not changed.
         const auto previous = opening ? std::string() : snapshot.canonical_path;
-        co_await load(*identity, !previous.empty(), stop, mode == Mode::html);
+        co_await load(*identity, !previous.empty(), stop, mode == Mode::html,
+                      action == Action::refresh);
         if (!previous.empty() && previous != snapshot.canonical_path)
           SetTitle(remote.address->GetValue() + " - " + service);
         else SetTitle(service + " - elder-terms");
@@ -711,7 +770,7 @@ class WxTransferWindow final : public wxFrame {
       const bool canceled = stop.is_cancellation_requested() ||
                             (action != Action::refresh && dynamic_cast<const cardio::canceled_exception *>(&error));
       reconnect = canceled || (remote_error && remote_error->connection_lost) ||
-                  action == Action::refresh || committed;
+                  action == Action::refresh || action == Action::refresh_remote || committed;
       if (committed) {
         SetTitle(_("Refresh failed") + " - " + service);
         SetStatusText(_("Transfer complete. Cannot refresh the list. ") + wxString::FromUTF8(error.what()));
@@ -729,8 +788,10 @@ class WxTransferWindow final : public wxFrame {
   }
 
   void start(Action action, std::optional<std::string> identity = {}, Mode mode = Mode::normal) {
-    if (stopping || (busy && (!accepting_jobs || action == Action::refresh))) return;
-    if (action != Action::refresh && (!client ||
+    if (stopping || (busy && (!accepting_jobs || action == Action::refresh ||
+        action == Action::refresh_local || action == Action::refresh_remote))) return;
+    if (action != Action::refresh && action != Action::refresh_local &&
+        action != Action::refresh_remote && (!client ||
         path_text(local_directory) != local.address->GetValue().utf8_string() ||
         client->display_path(snapshot.canonical_path) != remote.address->GetValue().utf8_string())) {
       SetStatusText(_("Refresh the lists after editing a directory."));
@@ -738,7 +799,7 @@ class WxTransferWindow final : public wxFrame {
     }
     if (action == Action::upload && !client->path_capabilities(snapshot.canonical_path).create_children) return;
 #ifdef __WXGTK__
-    if (action != Action::refresh) {
+    if (action == Action::upload || action == Action::download) {
       try {
         enqueue(selected_request(action == Action::upload, mode));
       } catch (const std::exception &error) {
@@ -756,23 +817,32 @@ class WxTransferWindow final : public wxFrame {
     set_busy(true);
     progress->SetValue(0);
     SetTitle(_("Working") + " - " + service);
-    SetStatusText(action == Action::refresh ? _("Reading directories") : _("Transferring file"));
-    operation.emplace(execute(action, std::move(identity), mode));
+    SetStatusText(action == Action::refresh || action == Action::refresh_local ||
+        action == Action::refresh_remote ? _("Reading directories") : _("Transferring file"));
+    if (action == Action::refresh_local)
+      operation.emplace(refresh_local(cancellation.get_cancellation()));
+    else
+      operation.emplace(execute(action, std::move(identity), mode));
   }
 
-  void add_pane(wxPanel &panel, wxBoxSizer &columns, Pane &pane, const wxString &label) {
+  void add_pane(wxPanel &panel, Pane &pane, const wxString &label) {
     auto *content = new wxBoxSizer(wxVERTICAL);
     const auto gap = FromDIP(6);
     content->Add(new wxStaticText(&panel, wxID_ANY, label), 0, wxBOTTOM, gap);
     auto *path = new wxBoxSizer(wxHORIZONTAL);
     pane.address = new wxTextCtrl(&panel, wxID_ANY, ".", wxDefaultPosition, wxDefaultSize,
                                   wxTE_PROCESS_ENTER);
+    pane.address->SetName(&pane == &local ? "transfer-local-path" : "transfer-remote-path");
     pane.up = new wxButton(&panel, wxID_ANY, _("Up"), wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+    pane.refresh = new wxButton(&panel, wxID_ANY, _("Refresh"), wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+    pane.refresh->SetName(&pane == &local ? "transfer-local-refresh" : "transfer-remote-refresh");
     path->Add(pane.address, 1, wxALIGN_CENTER_VERTICAL);
     path->Add(pane.up, 0, wxLEFT, gap);
+    path->Add(pane.refresh, 0, wxLEFT, gap);
     content->Add(path, 0, wxEXPAND | wxBOTTOM, gap);
 #ifdef __WXGTK__
     pane.list = new wxListCtrl(&panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT);
+    pane.list->SetName(&pane == &local ? "transfer-local-files" : "transfer-remote-files");
     pane.list->AppendColumn(_("Name"), wxLIST_FORMAT_LEFT, FromDIP(180));
     pane.list->AppendColumn(_("Size"), wxLIST_FORMAT_RIGHT, FromDIP(90));
     pane.list->AppendColumn(_("Modified"), wxLIST_FORMAT_LEFT, FromDIP(155));
@@ -780,8 +850,12 @@ class WxTransferWindow final : public wxFrame {
     pane.list = new wxListBox(&panel, wxID_ANY);
 #endif
     content->Add(pane.list, 1, wxEXPAND);
-    columns.Add(content, 1, wxEXPAND | wxALL, gap);
+    panel.SetSizer(content);
+    panel.GetSizer()->SetMinSize(FromDIP(wxSize(220, 150)));
     pane.address->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent &) { start(Action::refresh); });
+    pane.refresh->Bind(wxEVT_BUTTON, [this, &pane](wxCommandEvent &) {
+      start(&pane == &local ? Action::refresh_local : Action::refresh_remote);
+    });
     pane.up->Bind(wxEVT_BUTTON, [this, &pane](wxCommandEvent &) {
       if (busy || !client) return;
       if (&pane == &remote) start(Action::refresh, client->parent_path(snapshot.canonical_path));
@@ -828,9 +902,34 @@ public:
     SetSizer(frame);
 #endif
     auto *content = new wxBoxSizer(wxVERTICAL);
+#ifdef __WXGTK__
+    auto *history_split = new wxSplitterWindow(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+        wxSP_LIVE_UPDATE | wxSP_3D);
+    history_split->SetName("transfer-history-split");
+    history_split->SetMinimumPaneSize(FromDIP(90));
+    history_split->SetSashGravity(0.7);
+    auto *browser = new wxPanel(history_split);
+    auto *browser_content = new wxBoxSizer(wxVERTICAL);
+    auto *sides = new wxSplitterWindow(browser, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+        wxSP_LIVE_UPDATE | wxSP_3D);
+    sides->SetName("transfer-sides");
+    sides->SetMinimumPaneSize(FromDIP(160));
+    sides->SetSashGravity(0.5);
+    auto *local_panel = new wxPanel(sides);
+    auto *remote_panel = new wxPanel(sides);
+    add_pane(*local_panel, local, _("Local"));
+    add_pane(*remote_panel, remote, _("Remote"));
+    sides->SplitVertically(local_panel, remote_panel);
+    browser_content->Add(sides, 1, wxEXPAND);
+#else
     auto *columns = new wxBoxSizer(wxHORIZONTAL);
-    add_pane(*panel, *columns, local, _("Local"));
-    add_pane(*panel, *columns, remote, _("Remote"));
+    auto *local_panel = new wxPanel(panel);
+    auto *remote_panel = new wxPanel(panel);
+    add_pane(*local_panel, local, _("Local"));
+    add_pane(*remote_panel, remote, _("Remote"));
+    columns->Add(local_panel, 1, wxEXPAND);
+    columns->Add(remote_panel, 1, wxEXPAND);
+#endif
 #ifdef __WXGTK__
     install_drops();
 #endif
@@ -838,17 +937,34 @@ public:
       local.address->ChangeValue(wxString::FromUTF8(options.local_directory));
     if (!options.remote_directory.empty())
       remote.address->ChangeValue(wxString::FromUTF8(options.remote_directory));
+#ifdef __WXGTK__
+    content->Add(history_split, 1, wxEXPAND);
+#else
     content->Add(columns, 1, wxEXPAND);
+#endif
     const auto gap = FromDIP(6);
     auto *bar = new wxBoxSizer(wxHORIZONTAL);
-    upload = new wxButton(panel, wxID_ANY, _("Upload"));
-    download = new wxButton(panel, wxID_ANY, _("Download"));
-    refresh = new wxButton(panel, wxID_REFRESH);
-    cancel = new wxButton(panel, wxID_CANCEL);
+#ifdef __WXGTK__
+    auto *controls_parent = browser;
+#else
+    auto *controls_parent = panel;
+#endif
+    upload = new wxButton(controls_parent, wxID_ANY, _("Upload"));
+    download = new wxButton(controls_parent, wxID_ANY, _("Download"));
+    refresh = new wxButton(controls_parent, wxID_REFRESH);
+    cancel = new wxButton(controls_parent, wxID_CANCEL);
     for (auto *button : {upload, download, refresh, cancel}) bar->Add(button, 0, wxALL, gap);
+    progress = new wxGauge(controls_parent, wxID_ANY, 1000);
+#ifdef __WXGTK__
+    browser_content->Add(bar, 0, wxALIGN_CENTER);
+    browser_content->Add(progress, 0, wxEXPAND | wxALL, gap);
+    browser->SetSizer(browser_content);
+    history_split->SplitHorizontally(browser, queue.create_history(history_split));
+    queue.set_retry_action([this](const FileTransferRequest &request) { enqueue(request); });
+#else
     content->Add(bar, 0, wxALIGN_CENTER);
-    progress = new wxGauge(panel, wxID_ANY, 1000);
     content->Add(progress, 0, wxEXPAND | wxALL, gap);
+#endif
     panel->SetSizer(content);
     auto *menu = new wxMenu();
     auto command = [this, menu](wxButton *button, const wxString &label, auto callback) {
@@ -875,13 +991,21 @@ public:
     command(cancel, _("Cancel\tCtrl+K"), [this](wxCommandEvent &) {
       if (busy) (void)cancellation.cancel();
     });
-#ifdef __WXGTK__
-    if (options.profile)
-      command(nullptr, _("Connection settings\tCtrl+,"), [this](wxCommandEvent &) { edit_settings(); });
-#endif
     command(nullptr, _("Close\tCtrl+W"), [this](wxCommandEvent &) { Close(); });
     auto *menus = new wxMenuBar();
     menus->Append(menu, _("Transfer"));
+#ifdef __WXGTK__
+    auto *application = new wxMenu();
+    auto *settings = application->Append(wxID_PREFERENCES, _("Settings\tCtrl+,"));
+    settings->Enable(static_cast<bool>(options.profile));
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) { edit_settings(); }, settings->GetId());
+    auto *about = application->Append(wxID_ABOUT, _("About elder-terms"));
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) {
+      wxMessageBox("elder-terms\n" + wxString::Format(_("Version %s"), application_version()),
+          _("About elder-terms"), wxOK | wxICON_INFORMATION, this);
+    }, about->GetId());
+    menus->Append(application, _("Application"));
+#endif
     SetMenuBar(menus);
     CreateStatusBar();
 #ifdef __WXGTK__

@@ -926,14 +926,15 @@ if wxgtk_dep.found()
     ['src/wx/wx-modem-transfer.cpp', 'src/wx/wx-modem-local.cpp', 'src/wx/modem-session.cpp'],
     cpp_args: ['-I' + libxyzm_include_dir],
     link_with: libxyzm_async_static_library, dependencies: [cardio_dep])
-  wx_terminal = executable('wx-terminal',
-    wx_shell_sources + ['src/wx/terminal-gtk.cpp', 'src/terminal-renderer-status.cpp',
+  wx_terminal_deps = [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep,
+                   boxrig_background_dep, canberra_dep, file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep, libsmb2_dep, nfs_dep, elder_terms_launcher_x11_dep] + wx_dock_deps
+  wx_files = static_library('wx-file-ui', [
       '../elder-terms-file-transfer/src/file-transfer/wx-transfer-window.cpp',
+      '../elder-terms-file-transfer/src/file-transfer/wx-transfer-context.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-local-list.cpp',
       '../elder-terms-file-transfer/src/file-transfer/wx-file-profile.cpp',
       '../elder-terms-file-transfer/src/ftp/ftp-client.cpp',
       '../elder-terms-file-transfer/src/ftp/ftp-metadata.cpp',
-      'src/terminal-background-image.cpp', 'src/terminal-bell.cpp', 'src/terminal-bell-player.cpp',
       '../elder-terms-file-transfer/src/ftp/curl-ftp-session.cpp',
       '../elder-terms-file-transfer/src/http/http-client.cpp',
       '../elder-terms-file-transfer/src/http/http-crawler.cpp',
@@ -958,10 +959,31 @@ if wxgtk_dep.found()
       '../elder-terms-file-transfer/src/file-transfer/file-transfer-job.cpp',
       '../elder-terms-file-transfer/src/file-transfer/file-transfer-engine.cpp'],
     include_directories: include_directories('../shared'),
-    cpp_args: ['-I' + libxyzm_include_dir], link_with: [wx_modem, wx_launcher_library],
-    dependencies: [boxrig_runtime_dep, wxgtk_dep, ssh_transport_dep, connection_ui_dep,
-                   boxrig_background_dep, canberra_dep, file_transfer_dep, libcurl_dep, libxml2_dep, openssl_dep, libsmb2_dep, nfs_dep, elder_terms_launcher_x11_dep] + wx_dock_deps)
+    dependencies: wx_terminal_deps)
+  wx_terminal = executable('wx-terminal',
+    wx_shell_sources + ['src/wx/terminal-gtk.cpp', 'src/terminal-renderer-status.cpp',
+      'src/terminal-background-image.cpp', 'src/terminal-bell.cpp', 'src/terminal-bell-player.cpp'],
+    include_directories: include_directories('../shared'),
+    cpp_args: ['-I' + libxyzm_include_dir], link_with: [wx_modem, wx_files, wx_launcher_library],
+    dependencies: wx_terminal_deps)
   if get_option('build_tests') and find_program('xvfb-run', required: false).found()
+    wx_transfer_context_test = executable('wx-transfer-context-test',
+      '../elder-terms-file-transfer/tests/cpp/wx-transfer-context-test.cpp',
+      link_with: wx_files, dependencies: [wxgtk_dep])
+    test('wx-transfer-context', find_program('xvfb-run'),
+      args: ['-a', wx_transfer_context_test], timeout: 30)
+    wx_transfer_layout_test = executable('wx-transfer-layout-test',
+      ['../elder-terms-file-transfer/tests/cpp/wx-transfer-layout-test.cpp', 'src/wx/terminal-caption-gtk.cpp'],
+      include_directories: include_directories('../shared'),
+      link_with: [wx_files, wx_launcher_library], dependencies: wx_terminal_deps)
+    test('wx-transfer-layout', find_program('xvfb-run'),
+      args: ['-a', wx_transfer_layout_test], timeout: 30)
+    wx_transfer_refresh_test = executable('wx-transfer-refresh-test',
+      ['../elder-terms-file-transfer/tests/cpp/wx-transfer-refresh-test.cpp', 'src/wx/terminal-caption-gtk.cpp'],
+      include_directories: include_directories('../shared'),
+      link_with: [wx_files, wx_launcher_library], dependencies: wx_terminal_deps)
+    test('wx-transfer-refresh', find_program('xvfb-run'),
+      args: ['-a', wx_transfer_refresh_test], timeout: 30)
     wx_modem_test = executable('wx-modem-test', 'tests/cpp/wx-modem-transfer-test.cpp',
       cpp_args: ['-I' + libxyzm_include_dir], link_with: wx_modem, dependencies: [cardio_dep])
     test('wx-modem-stream', wx_modem_test)
