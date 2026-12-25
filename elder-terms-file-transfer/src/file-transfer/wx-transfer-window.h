@@ -11,6 +11,7 @@
 namespace elder_terms {
 
 class WxTransferWindow;
+struct WxFileProfile;
 
 /** Opens a file service on the current dispatcher's connection. */
 using OpenFileService = std::function<cardio::promise<std::shared_ptr<RemoteFileClient>>(
@@ -24,6 +25,8 @@ struct TransferWindowOptions {
   std::string remote_directory;
   /** Stops a client and joins any outstanding service work before release. */
   std::function<cardio::promise<void>(std::shared_ptr<RemoteFileClient>)> stop;
+  /** Editable source and effective preferences, if available. */
+  std::shared_ptr<const WxFileProfile> profile = {};
   /** Returns to the launcher. An empty callback keeps the window with its SSH owner. */
   std::function<void()> closed;
 };

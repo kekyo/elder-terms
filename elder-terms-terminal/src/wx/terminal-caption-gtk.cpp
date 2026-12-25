@@ -40,7 +40,7 @@ static void restore_decoration_layout(GtkWidget *window, gpointer header) {
   }
 }
 
-TerminalCaption create_terminal_caption(wxFrame &frame) {
+static TerminalCaption create_caption(wxFrame &frame, bool terminal) {
   auto *window = GTK_WINDOW(frame.GetHandle());
   prepare_terminal_background_window(GTK_WIDGET(window));
   auto *header = gtk_header_bar_new();
@@ -60,13 +60,16 @@ TerminalCaption create_terminal_caption(wxFrame &frame) {
     gtk_widget_show(control);
     return control;
   };
-  button("open-menu-symbolic", _("Application"), G_CALLBACK(+[](GtkButton *, gpointer data) {
-    request_terminal_menu(*static_cast<wxFrame *>(data), TerminalMenu::application);
-  }));
-  auto *transfer = button("document-send-symbolic", _("Transfer"), G_CALLBACK(+[](GtkButton *, gpointer data) {
-    request_terminal_menu(*static_cast<wxFrame *>(data), TerminalMenu::transfer);
-  }));
-  gtk_widget_set_no_show_all(transfer, TRUE);
+  GtkWidget *transfer = nullptr;
+  if (terminal) {
+    button("open-menu-symbolic", _("Application"), G_CALLBACK(+[](GtkButton *, gpointer data) {
+      request_terminal_menu(*static_cast<wxFrame *>(data), TerminalMenu::application);
+    }));
+    transfer = button("document-send-symbolic", _("Transfer"), G_CALLBACK(+[](GtkButton *, gpointer data) {
+      request_terminal_menu(*static_cast<wxFrame *>(data), TerminalMenu::transfer);
+    }));
+    gtk_widget_set_no_show_all(transfer, TRUE);
+  }
   gtk_window_set_titlebar(window, header);
   auto *provider = create_compact_header_provider(header, header_style);
   g_signal_connect(header, "destroy", G_CALLBACK(+[](GtkWidget *widget, gpointer data) {
@@ -77,7 +80,7 @@ TerminalCaption create_terminal_caption(wxFrame &frame) {
   install_titlebar_effects(header);
   gtk_widget_show(header);
   return {
-    .transfer = [transfer](bool enabled) { gtk_widget_set_visible(transfer, enabled); },
+    .transfer = [transfer](bool enabled) { if (transfer) gtk_widget_set_visible(transfer, enabled); },
     .compact = [header, provider](bool enabled) {
       set_compact_header_enabled(header, provider, header_style, enabled);
     },
@@ -97,6 +100,14 @@ TerminalCaption create_terminal_caption(wxFrame &frame) {
       }
     },
   };
+}
+
+TerminalCaption create_terminal_caption(wxFrame &frame) {
+  return create_caption(frame, true);
+}
+
+TerminalCaption create_file_caption(wxFrame &frame) {
+  return create_caption(frame, false);
 }
 
 }

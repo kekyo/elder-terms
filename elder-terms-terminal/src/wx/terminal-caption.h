@@ -49,4 +49,11 @@ struct TerminalCaption {
  */
 TerminalCaption create_terminal_caption(wxFrame &frame);
 
+/**
+ * Installs the same themed title bar on a file window with its own menu.
+ * @param frame File window before its first Show().
+ * @returns Controls for the lifetime of the frame.
+ */
+TerminalCaption create_file_caption(wxFrame &frame);
+
 }

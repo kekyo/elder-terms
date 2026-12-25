@@ -107,7 +107,8 @@ static cardio::promise<std::shared_ptr<RemoteFileClient>> connect_sftp(
   co_return co_await open_exclusive_sftp_client_async(std::move(transport), stop);
 }
 
-void show_wx_shell_sftp(const std::shared_ptr<WxTransferWindow *> &slot, const SettingsStore &store,
+void show_wx_shell_sftp(const std::shared_ptr<WxTransferWindow *> &slot, const std::filesystem::path &path,
+                        const SettingsStore &store,
                         const std::string &known_hosts, std::shared_ptr<AuthenticatedSshTransport> transport) {
   auto route = std::make_shared<FileRoute>();
   route->shared = std::move(transport);
@@ -115,6 +116,7 @@ void show_wx_shell_sftp(const std::shared_ptr<WxTransferWindow *> &slot, const S
   route->known_hosts = known_hosts;
   const auto sftp = sftp_connection_settings(store);
   TransferWindowOptions options;
+  options.profile = std::make_shared<WxFileProfile>(path, std::make_shared<SettingsStore>(store), known_hosts);
   options.local_directory = resolve_file_transfer_local_directory(store, sftp.local_directory);
   options.remote_directory = sftp.remote_directory;
   // No callback may refer to the terminal host. It can disappear during an upload.
@@ -273,55 +275,25 @@ static cardio::promise<std::shared_ptr<RemoteFileClient>> invalid_profile(const 
   throw std::invalid_argument(message);
 }
 
-bool open_wx_file_profile(const std::filesystem::path &path, const std::filesystem::path &defaults,
-                          const SettingsStore *draft, [[maybe_unused]] const std::string &known_hosts,
-                          std::function<void()> closed) {
-  std::vector<std::string> errors;
-  SettingsStore saved;
-  std::string type;
-  if (draft) {
-    type = setting_string_value_or_default(*draft, general_type_setting_key(), "");
-  } else {
-#ifdef __WXGTK__
-    auto loaded = load_settings({.config_path = path, .startup_config_path = std::nullopt,
-                                 .global_config_path = defaults}, 12);
-    if (!loaded.loaded) errors = std::move(loaded.warnings);
-    saved = std::move(loaded.store);
-    type = setting_string_value_or_default(saved, general_type_setting_key(), "");
-#else
-    const auto utf8 = path.u8string();
-    const std::string filename(utf8.begin(), utf8.end());
-    std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> file(g_key_file_new(), g_key_file_unref);
-    if (!g_key_file_load_from_file(file.get(), filename.c_str(), G_KEY_FILE_NONE, nullptr)) return false;
-    std::unique_ptr<gchar, decltype(&g_free)> kind(
-        g_key_file_get_string(file.get(), "general", "type", nullptr), g_free);
-    if (kind) type = kind.get();
-    if (type != "ftp" && type != "http" && type != "webdav" && type != "smb" && type != "nfs") return false;
-    auto definitions = type == "http" ? http_connection_setting_definitions() :
-        type == "nfs" ? nfs_connection_setting_definitions() :
-        type == "smb" ? smb_connection_setting_definitions() :
-        type == "webdav" ? webdav_connection_setting_definitions() : ftp_connection_setting_definitions();
-    const auto proxy = ssh_proxy_setting_definitions();
-    definitions.insert(definitions.end(), proxy.begin(), proxy.end());
-    saved = create_inherited_settings_store(definitions, defaults);
-    load_settings_store_from_key_file(&saved, file.get(), &errors);
-#endif
-  }
-  if (type != "sftp" && type != "ftp" && type != "http" && type != "webdav" && type != "smb" && type != "nfs") return false;
-  const auto &store = draft ? *draft : saved;
+static WxFileService build_service(const std::string &type, const SettingsStore &store,
+                                   [[maybe_unused]] const std::filesystem::path &path,
+                                   [[maybe_unused]] const std::string &known_hosts,
+                                   std::vector<std::string> errors) {
   auto route = std::make_shared<FileRoute>();
 #ifdef __WXGTK__
   route->gateway = ssh_proxy_connection_settings(store);
   route->known_hosts = known_hosts;
   if (!route->gateway.validation_errors.empty()) errors.push_back(route->gateway.validation_errors.front());
 #else
-  if (type == "sftp") return false;
   const auto gateway = ssh_proxy_settings(store);
   if (gateway.enabled || !gateway.validation_errors.empty())
     errors.emplace_back("This file service requires a direct connection. SSH proxy is configured.");
 
 #endif
   TransferWindowOptions options;
+#ifdef __WXGTK__
+  options.profile = std::make_shared<WxFileProfile>(path, std::make_shared<SettingsStore>(store), known_hosts);
+#endif
   std::string service;
   OpenFileService open;
 #ifdef __WXGTK__
@@ -395,6 +367,58 @@ bool open_wx_file_profile(const std::filesystem::path &path, const std::filesyst
   if (!errors.empty()) {
     open = [message = errors.front()](cardio::cancellation) { return invalid_profile(message); };
   }
+  return {std::move(service), std::move(open), std::move(options)};
+}
+
+#ifdef __WXGTK__
+WxFileService prepare_wx_file_service(const WxFileProfile &profile) {
+  auto type = setting_string_value_or_default(*profile.store, general_type_setting_key(), "");
+  if (type == "ssh") type = "sftp";
+  if (!settings_theme_is_resolved(*profile.store)) throw std::invalid_argument("Unknown theme");
+  return build_service(type, *profile.store, profile.path, profile.known_hosts, {});
+}
+#endif
+
+bool open_wx_file_profile(const std::filesystem::path &path, const std::filesystem::path &defaults,
+                          const SettingsStore *draft, const std::string &known_hosts,
+                          std::function<void()> closed) {
+  std::vector<std::string> errors;
+  SettingsStore saved;
+  std::string type;
+  if (draft) {
+    type = setting_string_value_or_default(*draft, general_type_setting_key(), "");
+  } else {
+#ifdef __WXGTK__
+    auto loaded = load_settings({.config_path = path, .startup_config_path = std::nullopt,
+                                 .global_config_path = defaults}, 12);
+    if (!loaded.loaded) errors = std::move(loaded.warnings);
+    saved = std::move(loaded.store);
+    type = setting_string_value_or_default(saved, general_type_setting_key(), "");
+#else
+    const auto utf8 = path.u8string();
+    const std::string filename(utf8.begin(), utf8.end());
+    std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> file(g_key_file_new(), g_key_file_unref);
+    if (!g_key_file_load_from_file(file.get(), filename.c_str(), G_KEY_FILE_NONE, nullptr)) return false;
+    std::unique_ptr<gchar, decltype(&g_free)> kind(
+        g_key_file_get_string(file.get(), "general", "type", nullptr), g_free);
+    if (kind) type = kind.get();
+    if (type != "ftp" && type != "http" && type != "webdav" && type != "smb" && type != "nfs") return false;
+    auto definitions = type == "http" ? http_connection_setting_definitions() :
+        type == "nfs" ? nfs_connection_setting_definitions() :
+        type == "smb" ? smb_connection_setting_definitions() :
+        type == "webdav" ? webdav_connection_setting_definitions() : ftp_connection_setting_definitions();
+    const auto proxy = ssh_proxy_setting_definitions();
+    definitions.insert(definitions.end(), proxy.begin(), proxy.end());
+    saved = create_inherited_settings_store(definitions, defaults);
+    load_settings_store_from_key_file(&saved, file.get(), &errors);
+#endif
+  }
+  if (type != "sftp" && type != "ftp" && type != "http" && type != "webdav" && type != "smb" && type != "nfs") return false;
+  const auto &store = draft ? *draft : saved;
+#ifndef __WXGTK__
+  if (type == "sftp") return false;
+#endif
+  auto [service, open, options] = build_service(type, store, path, known_hosts, std::move(errors));
   // Keep the dispatcher until the wx frame and its completed promises are released.
   options.closed = [runtime = terminal_dispatcher(), done = std::move(closed)] {
     wxTheApp->CallAfter(done);

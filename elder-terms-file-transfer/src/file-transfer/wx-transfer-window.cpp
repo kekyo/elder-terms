@@ -4,6 +4,17 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "wx-transfer-window.h"
+#ifdef __WXGTK__
+#include "wx-file-profile.h"
+#include "../../../elder-terms/src/wx-local-launcher.h"
+#include "../../../elder-terms-terminal/src/wx/terminal-caption.h"
+#include "../../../elder-terms-terminal/src/wx/terminal-host.h"
+#include "../../../shared/src/connection-runtime/widget-background.h"
+#include <elder-terms/settings.h>
+#include <wx/weakref.h>
+#include <wx/statusbr.h>
+#include <wx/settings.h>
+#endif
 #include "wx-transfer-job.h"
 #include "wx-local-list.h"
 
@@ -50,7 +61,12 @@ class WxTransferWindow final : public wxFrame {
     wxListBox *list = nullptr;
     wxButton *up = nullptr;
   };
-  const wxString service;
+  wxString service;
+#ifdef __WXGTK__
+  TerminalCaption caption;
+  wxWeakRef<wxFrame> editor;
+  wxPanel *surface = nullptr;
+#endif
   TransferWindowOptions options;
   OpenFileService open;
   std::shared_ptr<RemoteFileClient> client;
@@ -69,6 +85,83 @@ class WxTransferWindow final : public wxFrame {
   cardio::cancellation_source cancellation;
   bool busy = false;
   bool stopping = false;
+
+#ifdef __WXGTK__
+  void apply_appearance() {
+    if (!options.profile) return;
+    const auto &store = *options.profile->store;
+    const TerminalFrameSettings style{
+        .icon = general_connection_icon(store),
+        .colors = general_color_settings(store),
+        .border = general_show_border(store) ? general_border_width(store) : 0,
+        .compact = general_compact_mode(store),
+        .effects = terminal_titlebar_effects_settings(store)};
+    caption.apply(style);
+    caption.compact(style.compact);
+    const auto color = [](const std::optional<RgbColor> &value) {
+      return value ? wxColour(value->red, value->green, value->blue) : wxNullColour;
+    };
+    const auto &exterior = style.colors.exterior_background;
+    SetBackgroundColour(color(exterior));
+    GetStatusBar()->SetBackgroundColour(color(exterior));
+    GetStatusBar()->SetForegroundColour(exterior ? color(contrasting_foreground(*exterior)) : wxNullColour);
+    // A transparent panel would inherit the exterior behind its labels.
+    const auto &background = style.colors.background;
+    surface->SetBackgroundColour(background ? color(background) : wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE));
+    for (auto *child : surface->GetChildren())
+      if (dynamic_cast<wxStaticText *>(child))
+        child->SetForegroundColour(background ? color(contrasting_foreground(*background)) : wxNullColour);
+    GetSizer()->GetItem(surface)->SetBorder(FromDIP(style.border));
+    Layout();
+    Refresh();
+  }
+
+  void edit_settings() {
+    if (stopping || !options.profile) return;
+    if (editor && !editor->IsBeingDeleted()) {
+      editor->Raise();
+      return;
+    }
+    editor = show_runtime_editor({*this, *options.profile->store, options.profile->path,
+        [this](const SettingsStore &store, bool save) -> std::string {
+      if (stopping || busy) return _("Wait for the file operation to finish.").utf8_string();
+      try {
+        const auto &profile = *options.profile;
+        auto next = prepare_wx_file_service({profile.path, std::make_shared<SettingsStore>(store), profile.known_hosts});
+        if (save) {
+          const auto result = save_settings(store, profile.path);
+          if (!result.saved)
+            return result.warnings.empty() ? "Failed to save connection" : result.warnings.front();
+        }
+        // The old client must stop with its own proxy and shutdown callback.
+        next.options.closed = options.closed;
+        cancellation = cardio::cancellation_source();
+        set_busy(true);
+        operation.emplace(reopen(std::move(next)));
+        return {};
+      } catch (const std::exception &error) {
+        return error.what();
+      }
+    }});
+  }
+
+  cardio::promise<void> reopen(WxFileService next) {
+    co_await release_client();
+    if (stopping) co_return;
+    service = wxString::FromUTF8(next.name);
+    options = std::move(next.options);
+    open = std::move(next.open);
+    local.address->ChangeValue(wxString::FromUTF8(options.local_directory));
+    remote.address->ChangeValue(wxString::FromUTF8(options.remote_directory));
+    local.list->Clear();
+    remote.list->Clear();
+    files.clear();
+    snapshot = {};
+    apply_appearance();
+    SetTitle(_("Working") + " - " + service);
+    co_await execute(Action::refresh, {});
+  }
+#endif
 
   void set_busy(bool value) {
     busy = value;
@@ -267,7 +360,16 @@ public:
   WxTransferWindow(const std::string &name, OpenFileService factory, TransferWindowOptions initial)
       : wxFrame(nullptr, wxID_ANY, wxString::FromUTF8(name)), service(wxString::FromUTF8(name)),
         options(std::move(initial)), open(std::move(factory)) {
+#ifdef __WXGTK__
+    caption = create_file_caption(*this);
+#endif
     auto *panel = new wxPanel(this);
+#ifdef __WXGTK__
+    surface = panel;
+    auto *frame = new wxBoxSizer(wxVERTICAL);
+    frame->Add(surface, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM);
+    SetSizer(frame);
+#endif
     auto *content = new wxBoxSizer(wxVERTICAL);
     auto *columns = new wxBoxSizer(wxHORIZONTAL);
     add_pane(*panel, *columns, local, _("Local"));
@@ -308,11 +410,18 @@ public:
     command(cancel, _("Cancel\tCtrl+K"), [this](wxCommandEvent &) {
       if (busy) (void)cancellation.cancel();
     });
+#ifdef __WXGTK__
+    if (options.profile)
+      command(nullptr, _("Connection settings\tCtrl+,"), [this](wxCommandEvent &) { edit_settings(); });
+#endif
     command(nullptr, _("Close\tCtrl+W"), [this](wxCommandEvent &) { Close(); });
     auto *menus = new wxMenuBar();
     menus->Append(menu, _("Transfer"));
     SetMenuBar(menus);
     CreateStatusBar();
+#ifdef __WXGTK__
+    apply_appearance();
+#endif
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &) {
       if (stopping) return;
       if (options.closed) {
@@ -337,6 +446,9 @@ public:
 
   cardio::promise<void> shutdown() {
     stopping = true;
+#ifdef __WXGTK__
+    if (editor) editor->Destroy();
+#endif
     Hide();
     if (busy) (void)cancellation.cancel();
     if (operation) co_await *operation;

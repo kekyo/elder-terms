@@ -955,6 +955,8 @@ if wxgtk_dep.found()
       args: ['-a', 'bash', files('tests/wx-terminal-log-actions.sh'), wx_terminal], timeout: 35)
     test('wx-terminal-startup', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-terminal-startup.sh'), wx_terminal], timeout: 45)
+    test('wx-file-settings', find_program('xvfb-run'),
+      args: ['-a', 'bash', files('tests/wx-file-settings.sh'), wx_terminal], timeout: 35)
     test('wx-terminal-settings', find_program('xvfb-run'),
       args: ['-a', 'bash', files('tests/wx-terminal-settings.sh'), wx_terminal], timeout: 35)
     test('wx-terminal-reconnect', find_program('xvfb-run'),

@@ -720,9 +720,9 @@ public:
     }, this);
     if (remote) {
       if (remote->kind == TerminalConnectionKind::ssh) {
-        show_files = [this, known_hosts = std::get<RemoteConnectionProfile>(source).known_hosts_file] {
+        show_files = [this, profile = std::get<RemoteConnectionProfile>(source)] {
           if (!stopping)
-            show_wx_shell_sftp(files, settings, known_hosts, terminal_runtime_authenticated_ssh(runtime));
+            show_wx_shell_sftp(files, profile.path, settings, profile.known_hosts_file, terminal_runtime_authenticated_ssh(runtime));
         };
       }
       terminal_runtime_request_input_settings(runtime, remote->text_settings);
