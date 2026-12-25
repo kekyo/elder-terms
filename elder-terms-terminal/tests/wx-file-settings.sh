@@ -16,8 +16,9 @@ coproc WEB { exec node --input-type=module -e '
 import {createServer} from "node:http";
 const server = createServer((req,res) => {
   console.log(req.url);
-  res.writeHead(200, {"Content-Type":"text/html"});
-  res.end("<a href=\"file.txt\">Download</a>");
+  res.writeHead(200, {"Content-Type":req.url === "/" ? "text/html" : "text/plain"});
+  res.end(req.url === "/" ? "<a href=\"file.txt\">Download</a>" :
+    req.url === "/file.txt" ? "<a href=\"item.txt\">Item</a>" : "item body");
 });
 server.listen(0, "127.0.0.1", () => console.log(server.address().port));
 '; }
@@ -61,6 +62,11 @@ if [[ -n ${ELDER_WX_FRAME_IMAGE:-} ]]; then cp "$temp/frame.png" "$ELDER_WX_FRAM
 sides=$(convert "$temp/frame.png" -gravity Center -crop x1+0+0 -format %c histogram:info:- |
   awk 'tolower($0) ~ /#7726ac/ {sum += $1} END {print sum+0}')
 ((sides == 20))
+xdotool key ctrl+2 Home shift+F10 e
+window '^/file.txt - HTTP$' >/dev/null
+xdotool key ctrl+2 Home shift+F10 f
+window '^Downloaded - HTTP$' >/dev/null
+grep -Fx 'item body' "$temp/local/item.txt"
 xdotool key ctrl+w
 wait "$pid"
 pid=

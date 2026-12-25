@@ -10,6 +10,7 @@
 
 namespace elder_terms {
 
+class AuthenticatedSshTransport;
 class WxTransferWindow;
 struct WxFileProfile;
 
@@ -25,6 +26,8 @@ struct TransferWindowOptions {
   std::string remote_directory;
   /** Stops a client and joins any outstanding service work before release. */
   std::function<cardio::promise<void>(std::shared_ptr<RemoteFileClient>)> stop;
+  /** Available only when the active connection provides SSH file hashes. */
+  std::function<std::shared_ptr<AuthenticatedSshTransport>()> hash_transport = {};
   /** Editable source and effective preferences, if available. */
   std::shared_ptr<const WxFileProfile> profile = {};
   /** Returns to the launcher. An empty callback keeps the window with its SSH owner. */

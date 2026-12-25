@@ -101,6 +101,42 @@ if [[ $mode != none && $decision != trusted ]]; then
   xdotool key Tab Return
 fi
 focus_window "$service - elder-terms"
+if [[ $decision == manage ]]; then
+  xdotool key ctrl+1 Home shift+F10 h
+  focus_window 'File hash values'
+  xdotool key Return
+  focus_window "$service - elder-terms"
+  xdotool key ctrl+2 shift+F10 n
+  focus_window 'New folder'
+  xdotool type folder
+  xdotool key Return
+  for n in {1..100}; do [[ -d $temp/remote/home/folder ]] && break; sleep .05; done
+  [[ -d $temp/remote/home/folder ]]
+  focus_window "$service - elder-terms"
+  xdotool key ctrl+2 Home shift+F10 r
+  focus_window 'Rename'
+  xdotool key ctrl+a
+  xdotool type renamed
+  xdotool key Return
+  for n in {1..100}; do [[ -d $temp/remote/home/renamed ]] && break; sleep .05; done
+  [[ ! -d $temp/remote/home/folder && -d $temp/remote/home/renamed ]]
+  focus_window "$service - elder-terms"
+  xdotool key ctrl+2 Home shift+F10 d
+  focus_window 'Delete'
+  xdotool key Escape
+  [[ -d $temp/remote/home/renamed ]]
+  focus_window "$service - elder-terms"
+  xdotool key ctrl+2 Home shift+F10 d
+  focus_window 'Delete'
+  xdotool key Tab Return
+  for n in {1..100}; do [[ ! -e $temp/remote/home/renamed ]] && break; sleep .05; done
+  [[ ! -e $temp/remote/home/renamed ]]
+  focus_window "$service - elder-terms"
+  xdotool key ctrl+w
+  wait "$client"
+  client=
+  exit 0
+fi
 if [[ $decision == tree ]]; then
   xdotool key ctrl+1 Home shift+End ctrl+u
   focus_window "Uploaded - $service"

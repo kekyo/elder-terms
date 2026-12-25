@@ -73,6 +73,7 @@ static TerminalSessionCallbacks file_ssh_callbacks() {
 struct FileRoute {
 #ifdef __WXGTK__
   std::shared_ptr<AuthenticatedSshTransport> shared;
+  std::weak_ptr<AuthenticatedSshTransport> active;
   SshProxySettings gateway;
   std::string known_hosts;
   std::shared_ptr<SshSocksProxy> socks;
@@ -98,12 +99,15 @@ struct FileRoute {
 #ifdef __WXGTK__
 static cardio::promise<std::shared_ptr<RemoteFileClient>> connect_sftp(
     SftpConnectionSettings settings, FileRoute &route, cardio::cancellation stop) {
-  if (route.shared && co_await route.shared->is_connected_async(stop))
+  if (route.shared && co_await route.shared->is_connected_async(stop)) {
+    route.active = route.shared;
     co_return co_await open_exclusive_sftp_client_async(route.shared, stop);
+  }
   route.shared.reset();
   const auto callbacks = file_ssh_callbacks();
   AuthenticatedSshTransportOptions options{route.known_hosts, {}, route.gateway};
   auto transport = co_await AuthenticatedSshTransport::connect_async(settings.endpoint, callbacks, options, stop);
+  route.active = transport;
   co_return co_await open_exclusive_sftp_client_async(std::move(transport), stop);
 }
 
@@ -117,6 +121,7 @@ void show_wx_shell_sftp(const std::shared_ptr<WxTransferWindow *> &slot, const s
   const auto sftp = sftp_connection_settings(store);
   TransferWindowOptions options;
   options.profile = std::make_shared<WxFileProfile>(path, std::make_shared<SettingsStore>(store), known_hosts);
+  options.hash_transport = [route] { return route->active.lock(); };
   options.local_directory = resolve_file_transfer_local_directory(store, sftp.local_directory);
   options.remote_directory = sftp.remote_directory;
   // No callback may refer to the terminal host. It can disappear during an upload.
@@ -300,6 +305,7 @@ static WxFileService build_service(const std::string &type, const SettingsStore 
   if (type == "sftp") {
     auto settings = sftp_connection_settings(store);
     service = "SFTP";
+    options.hash_transport = [route] { return route->active.lock(); };
     options.local_directory = settings.local_directory;
     options.remote_directory = settings.remote_directory;
     open = [settings, route](cardio::cancellation stop) { return connect_sftp(settings, *route, stop); };
