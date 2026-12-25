@@ -132,6 +132,30 @@ class GtkTerminalHost final : public TerminalHost {
   std::shared_ptr<WxTransferWindow *> files = std::make_shared<WxTransferWindow *>(nullptr);
   wxWindow *panel = nullptr;
   int command_on_release = 0;
+  std::optional<TerminalTabCommand> group_command;
+  boxrig_key group_key = BOXRIG_KEY_NONE;
+  uint32_t group_codepoint = 0;
+
+  bool route_group_key(const boxrig_key_event &key) {
+    if (group_command && group_key == key.key && group_codepoint == key.codepoint) {
+      if (key.action == BOXRIG_KEY_RELEASE) {
+        if (grouped) request_tab_command(*panel, *group_command);
+        group_command.reset();
+      }
+      if (key.action != BOXRIG_KEY_PRESS) return true;
+      group_command.reset();
+    }
+    if (!grouped || key.action != BOXRIG_KEY_PRESS) return false;
+    if (binding_matches(key_bindings.previous_tab, key)) group_command = TerminalTabCommand::previous;
+    else if (binding_matches(key_bindings.next_tab, key)) group_command = TerminalTabCommand::next;
+    else if (binding_matches(key_bindings.move_tab_up, key)) group_command = TerminalTabCommand::move_up;
+    else if (binding_matches(key_bindings.move_tab_down, key)) group_command = TerminalTabCommand::move_down;
+    else if (binding_matches(key_bindings.undock, key)) group_command = TerminalTabCommand::undock;
+    else return false;
+    group_key = key.key;
+    group_codepoint = key.codepoint;
+    return true;
+  }
   std::shared_ptr<InlinePromptController> prompt;
   std::function<void()> closed;
   std::function<bool()> open_when_ready;
@@ -761,6 +785,7 @@ public:
                   if (key->action == BOXRIG_KEY_PRESS) host->request_paste(GDK_SELECTION_CLIPBOARD);
                   return BOXRIG_INPUT_KEY_ROUTE_APPLICATION;
                 }
+                if (host->route_group_key(*key)) return BOXRIG_INPUT_KEY_ROUTE_APPLICATION;
                 if (binding_matches(host->key_bindings.send_break, *key)) {
                   if (key->action == BOXRIG_KEY_PRESS && host->send_break) host->send_break();
                   return BOXRIG_INPUT_KEY_ROUTE_APPLICATION;

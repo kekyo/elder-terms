@@ -65,6 +65,8 @@ struct TerminalFrameSettings {
 struct TerminalHost {
   /** Whether the current transport accepts input. */
   bool connected = false;
+  /** Group key bindings are active only with multiple tabs in this window. */
+  bool grouped = false;
   /** Whether this session exposes serial modem line states. */
   bool serial_session = false;
   /** Persistent states supplied by the transport and stream logger. */

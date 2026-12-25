@@ -68,6 +68,13 @@ static constexpr int send_break = wxID_HIGHEST + 11;
 static constexpr int toggle_logging = wxID_HIGHEST + 12;
 static constexpr int send_text_file = wxID_HIGHEST + 13;
 
+static constexpr int tab_key_base = wxID_HIGHEST + 14;
+
+void request_tab_command(wxWindow &parent, TerminalTabCommand command) {
+  wxQueueEvent(wxGetTopLevelParent(&parent),
+               new wxCommandEvent(wxEVT_MENU, tab_key_base + static_cast<int>(command)));
+}
+
 void request_terminal_menu(wxFrame &frame, TerminalMenu menu) {
   wxQueueEvent(&frame, new wxCommandEvent(wxEVT_MENU,
       menu == TerminalMenu::application ? application_menu : transfer_menu));
@@ -277,6 +284,7 @@ class TerminalApp final : public wxApp {
     group->selected = tab;
     group->strip->Show(group->tabs.size() > 1);
     for (const auto &item : group->tabs) {
+      if (item->terminal) item->terminal->grouped = group->tabs.size() > 1;
       item->button->SetValue(item == tab);
       item->panel->Show(item == tab);
     }
@@ -539,7 +547,7 @@ class TerminalApp final : public wxApp {
     } else {
       menu.Append(new_tab, _("&New tab with this connection\tCtrl+Shift+T"));
       menu.Append(next_tab, _("Next tab (Ctrl+Tab)"))->Enable(group->tabs.size() > 1);
-      menu.Append(move_terminal, move_label(group))->Enable(live);
+      menu.Append(move_terminal, move_label(group))->Enable(live && allows_docking(group));
       menu.AppendCheckItem(compact_mode, _("&Compact mode"))->Check(group->compact);
       menu.AppendSeparator();
       menu.Append(wxID_ZOOM_IN, _("Zoom in"))->Enable(live);
@@ -568,6 +576,37 @@ class TerminalApp final : public wxApp {
     }
   }
 
+  static bool allows_docking(const GroupPtr &group) {
+    if (!group || group->closing || group->retired) return false;
+#ifdef __WXGTK__
+    for (const auto &item : group->tabs)
+      if (!item->terminal || item->stopping || !terminal_docking_enabled(item->terminal->settings))
+        return false;
+#endif
+    return true;
+  }
+
+  void tab_command(const GroupPtr &group, const TabPtr &tab, TerminalTabCommand action) {
+    const auto count = static_cast<int>(group->tabs.size());
+    if (count < 2) return;
+    if (action == TerminalTabCommand::undock) {
+      if (allows_docking(group)) move(group, tab);
+      return;
+    }
+    const int position = std::find(group->tabs.begin(), group->tabs.end(), tab) - group->tabs.begin();
+    const int target = position + (action == TerminalTabCommand::move_up ||
+                                   action == TerminalTabCommand::previous ? -1 : 1);
+    if (action == TerminalTabCommand::previous || action == TerminalTabCommand::next) {
+      select(group, group->tabs[(target + count) % count]);
+    } else if (target >= 0 && target < count) {
+      std::swap(group->tabs[position], group->tabs[target]);
+      auto *layout = group->strip->GetSizer();
+      layout->Detach(tab->button);
+      layout->Insert(target, tab->button, 1, wxEXPAND);
+      group->strip->Layout();
+    }
+  }
+
   void command(const GroupPtr &group, wxCommandEvent &event) {
     if (group->closing || group->retired) return;
     const auto tab = group->selected;
@@ -582,11 +621,20 @@ class TerminalApp final : public wxApp {
                    _("About elder-terms"), wxOK | wxICON_INFORMATION, group->frame);
       return;
     }
-    if (id == compact_mode) { set_compact(group, !group->compact); return; }
-    if (id == next_tab) {
-      const auto position = std::find(group->tabs.begin(), group->tabs.end(), tab);
-      const auto next = std::next(position);
-      select(group, next == group->tabs.end() ? group->tabs.front() : *next);
+    if (id == compact_mode) {
+      set_compact(group, !group->compact);
+#ifdef __WXGTK__
+      // Keep the manual change in the live profile until the user chooses Save.
+      if (tab->terminal) {
+        set_explicit_setting_value(&tab->terminal->settings, general_compact_mode_setting_key(), group->compact);
+        tab->terminal->frame_settings.compact = tab->appearance.compact = group->compact;
+      }
+#endif
+      return;
+    }
+    if (id == next_tab) { tab_command(group, tab, TerminalTabCommand::next); return; }
+    if (id >= tab_key_base && id <= tab_key_base + static_cast<int>(TerminalTabCommand::next)) {
+      tab_command(group, tab, static_cast<TerminalTabCommand>(id - tab_key_base));
       return;
     }
     if (tab->stopping) return;
@@ -597,12 +645,16 @@ class TerminalApp final : public wxApp {
     }
     if (id == wxID_PREFERENCES) { edit_settings(group, tab); return; }
 #endif
-    if (id == new_tab) { add_tab(group, tab->source, tab->profile_path); return; }
+    if (id == new_tab) {
+      if (allows_docking(group)) add_tab(group, tab->source, tab->profile_path);
+      else open_terminal(tab->source, tab->profile_path);
+      return;
+    }
     if (id == wxID_CLOSE) { close_tab(tab); return; }
     if (id == wxID_REFRESH) { retry(tab); return; }
     if (!tab->terminal) return;
     switch (id) {
-      case move_terminal: move(group, tab); break;
+      case move_terminal: if (allows_docking(group)) move(group, tab); break;
       case send_text_file:
         if (tab->terminal->send_text_file) choose_wx_terminal_text_file(*group->frame, *tab->terminal);
         break;
@@ -748,7 +800,7 @@ class TerminalApp final : public wxApp {
 
   void move(const GroupPtr &group, const TabPtr &tab) {
     auto destination = group->tabs.size() == 1 ? group->origin.lock() : GroupPtr{};
-    if (!destination || destination->retired || destination->closing) {
+    if (!allows_docking(destination)) {
       destination = create_frame(is_remote(*tab));
       if (group->tabs.size() > 1) {
         destination->origin = group;
