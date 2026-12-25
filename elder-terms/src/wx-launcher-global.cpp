@@ -157,9 +157,11 @@ static void show_theme(ThemeEditorState *state, int index) {
   std::vector<std::string> references;
   if (theme) references = theme_references(*state, theme->id);
   wxString label = references.empty() ? wx_ui_text("No connections use this theme") :
-                                      wx_ui_text("Used by:");
-  for (const auto &name : references)
-    label += "\n" + wxString::FromUTF8(name);
+                                      wxString();
+  for (const auto &name : references) {
+    if (!label.empty()) label += "\n";
+    label += wxString::FromUTF8(name);
+  }
   state->references->SetLabel(label);
   state->remove->Enable(selected && references.empty());
   preview_theme_colors(*state);
@@ -261,6 +263,7 @@ static wxWindow *create_themes_page(wxNotebook *pages,
   state->preview_header = swatch("theme-preview-header", wx_ui_text("Theme preview"), 28);
   state->preview_body = swatch("theme-preview-body", "AaBb 0123456789", 48);
   state->references = new wxStaticText(page, wxID_ANY, "");
+  state->references->SetName("themes-references");
   state->references->Wrap(page->FromDIP(480));
   right->Add(state->references, 0, wxEXPAND | wxBOTTOM, gap);
   state->status = new wxStaticText(page, wxID_ANY, "");
@@ -530,7 +533,7 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
       connections->SetName("new-window-connections");
       auto names = std::make_shared<std::vector<std::string>>();
       names->push_back("");
-      connections->Append(wx_ui_text("No connection"));
+      connections->Append(wx_ui_text("None"));
       for (const auto &profile : list_connection_profiles(path.parent_path() / "connections")) {
         names->push_back(profile.name);
         connections->Append(wxString::FromUTF8(profile.name));
@@ -539,7 +542,8 @@ WxLauncherGlobalDialog::WxLauncherGlobalDialog(
       const auto found = std::find(names->begin(), names->end(), initial);
       if (found == names->end()) {
         names->push_back(initial);
-        connections->Append(wx_ui_text("Unavailable connection: ") + wxString::FromUTF8(initial));
+        connections->Append(wxString::FromUTF8(initial) + " (" +
+                            wx_ui_text("Unavailable") + ")");
         connections->SetSelection(names->size() - 1);
       } else connections->SetSelection(std::distance(names->begin(), found));
       line->Add(connections, 1, wxEXPAND);

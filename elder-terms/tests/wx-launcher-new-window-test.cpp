@@ -4,6 +4,7 @@
 // https://github.com/kekyo/elder-terms/
 
 #include "../src/wx-launcher-global.h"
+#include "../src/wx-setting-controls.h"
 
 #include <chrono>
 #include <cstdio>
@@ -38,6 +39,7 @@ public:
     auto *choice = dynamic_cast<wxChoice *>(find_named(&dialog, "new-window-connections"));
     auto *text = dynamic_cast<wxTextCtrl *>(find_named(&dialog, "global-general-new_window"));
     if (!choice || !text || choice->GetCount() != 3 ||
+        choice->GetString(0) != elder_terms::wx_ui_text("None") ||
         choice->GetString(1) != "Alpha" || choice->GetString(2) != "Beta") {
       std::fputs("New Window must offer the saved connections\n", stderr);
       std::filesystem::remove_all(root);
@@ -64,8 +66,17 @@ public:
     const auto result = dialog.ShowModal();
     std::ifstream file(root / "global.ini");
     const std::string saved(std::istreambuf_iterator<char>(file), {});
+    file.close();
+    std::ofstream(root / "global.ini") << "[general]\nnew_window=Missing\n";
+    elder_terms::WxLauncherGlobalDialog missing(nullptr, root / "global.ini");
+    auto *missing_choice = dynamic_cast<wxChoice *>(
+        find_named(&missing, "new-window-connections"));
+    const bool unavailable = missing_choice && missing_choice->GetCount() == 4 &&
+        missing_choice->GetStringSelection() ==
+            "Missing (" + elder_terms::wx_ui_text("Unavailable") + ")";
     std::filesystem::remove_all(root);
-    if (result != wxID_SAVE || saved.find("new_window=Beta") == std::string::npos) {
+    if (result != wxID_SAVE || saved.find("new_window=Beta") == std::string::npos ||
+        !unavailable) {
       std::fputs("New Window selection was not saved\n", stderr);
       std::exit(1);
     }

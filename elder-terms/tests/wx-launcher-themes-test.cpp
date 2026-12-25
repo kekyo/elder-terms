@@ -111,7 +111,10 @@ public:
     auto *background = dynamic_cast<wxTextCtrl *>(find_named(&dialog, "theme-general-background"));
     auto *header = find_named(&dialog, "theme-preview-header");
     auto *body = find_named(&dialog, "theme-preview-body");
-    if (!header || !body || !background || !exterior) fail("No theme color preview\n");
+    auto *references = find_named(&dialog, "themes-references");
+    if (!header || !body || !background || !exterior || !references ||
+        references->GetLabel() != "Using")
+      fail("Theme preview or reference display differs from GTK3\n");
     exterior->SetValue("#645321");
     background->SetValue("#010203");
     if (header->GetBackgroundColour() != wxColour(100, 83, 33) ||
