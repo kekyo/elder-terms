@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 33.1 既存画面の組み込み | wxGTK上で既存の設定画面を操作し、保存、再起動、端末起動を確認した。16条件で12か所の配置がGTK3版と一致した | 実際のGNOME、KDE Plasmaなどでデスクトップ連携を比較する |
 | 33.2 ローカル端末 | 両OSでシェルの状態を保ったままウインドウを移し、入力、コピー、貼り付け、行列数の変更、受信中のキー応答、終了を確認した。Linuxでは日本語変換、異なる表示倍率、移動失敗時の復帰も確認した | Windowsで日本語を変換し、表示倍率が異なる画面間でウインドウを移す |
-| 33.3 共通ランチャー | 接続一覧と設定欄を左右に分けた。ローカル、SSH、Telnet、シリアルと転送用の接続設定を編集できる。両OSで作成、保存、再読み込みを確認し、設定を継承した接続先を開けた | 既存の外観、マクロなどの設定画面を移す。既存の画面との操作の差を調べる |
+| 33.3 共通ランチャー | 接続一覧と設定欄を左右に分けた。ローカル、SSH、Telnet、シリアルと転送用の接続設定を編集できる。両OSで作成、保存、再読み込みを確認し、設定を継承した接続先を開けた | 共通画面で文字列を入力している項目を既存の選択欄などにそろえる。テーマの作成と管理を移す |
 | 33.4 通信 | SSH、Telnet、シリアルで送受信と再接続を確認した。Windows向けにSSH認証と中継、COMポートの検出と手入力を試した | 実機でUSB機器の抜き差しを確認する。Windowsでの機器の識別方法やモデム信号による自動復帰、追加のSSH認証方式も検討する |
 | 33.5 転送画面 | LinuxとWineでSFTP、FTP、FTPS、HTTP、HTTPS、WebDAVを試した。書き込みを拒否されたときの失敗表示も確認した。Windows 11実機ではSFTPとHTTPの受信内容が一致した | Wineで確認した共有フォルダーの一覧と権限不足時の操作を、Windows実機のネットワーク共有でも試す |
 | 33.6 その他の転送 | LinuxとWineでSMB1、2、3とNFS 2、3、4.0の送受信とキャンセルを確認した。SMB1のワーカー終了後に再接続できた。X/Y/ZMODEMで送受信後と中断後に端末入力を再開できた | 実機のシリアル回線でも転送する |
@@ -29,13 +29,20 @@ Linuxで既存のランチャーを使うには、wxGTKを有効にしてビル�
 
 初めて試す場合は、空のディレクトリーを `CONFIG_DIR` に指定する。Ctrl+Nで新規作成し、Ctrl+1で名前を入力する。Ctrl+4で接続の種類を選ぶ。Ctrl+2とCtrl+3で先頭の2項目に移動できる。例えばローカルならコマンドと端末種別、SSHなら接続先とポート番号である。Inheritで継承値に戻す。Ctrl+Sで保存し、Ctrl+Rで読み直す。F5で接続する。
 
-端末のメニューとキー操作は次のとおり。接続一覧から開いた端末をすべて閉じると、一覧に戻る。
+接続中もランチャーを表示したまま、別の接続を開ける。端末を閉じてもランチャーは前面に出ない。ランチャーを終了しても、開いている端末は引き続き使える。
+
+共通ランチャーでは設定名の右に入力欄を置いた。Generalで既存のテーマを選べる。接続別の設定、テーマ、全体設定の順で、最初に値を指定したものを使う。全体設定はConnectionsメニューのApplication settingsで変更できる。
+
+Ctrl+5でMacros、Ctrl+6でLinksを開ける。規則を追加、編集、削除できる。Move upとMove downで適用順を変えられる。タブが見切れる場合はConnectionsメニューからも開ける。Linuxの共通端末ではマクロの自動応答、リンクからのコマンド実行、ログの記録まで確認した。Windowsの共通端末での実行には未対応の機能が残る。
+
+Linuxではタイトルバーのメニューボタンからタブ操作や拡大、縮小を選べる。紙飛行機のボタンで利用できる転送方法を選ぶ。端末を右クリックすると、コピーや貼り付けのメニューが開く。
 
 | キー | 動作 |
 | --- | --- |
 | Ctrl+Shift+T | 表示中の接続設定で別のセッションを開き、新しいタブに表示する |
 | Ctrl+Tab | 次のタブを選ぶ。タブの見出しをクリックしても切り替えられる |
 | F6 | タブを新しいウインドウに移す。元のウインドウに別のタブが残っていれば、もう一度押すと元の位置に戻る |
+| Ctrl+ホイール | 文字を拡大、縮小する |
 | F7 | コンパクト表示と通常表示を切り替える |
 | Ctrl+Shift+C、Ctrl+Shift+V | 選択内容をコピーする。クリップボードから貼り付ける |
 | Ctrl+Shift+F | 接続したSSHの認証情報を使ってSFTPを開く |
@@ -111,7 +118,7 @@ Linuxではローカル端末と通信端末、WindowsではSSH、Telnet、シ�
 
 ### 画面と通知
 
-通常表示では接続、送信、受信、ベルの状態が下端に並ぶ。F7でこの表示を隠し、端末の行数を増やせる。Linuxでは[GTKのタイトルバー](https://docs.gtk.org/gtk3/method.Window.set_titlebar.html)と既存の高さ調整、受信とベルの視覚効果を使う。Windowsでは標準のタイトルバーを使う。ベルを受けると両OSで一時的にタイトルとタブに `[BEL]` を付け、[システムのベル](https://docs.wxwidgets.org/3.2/group__group__funcmacro__dialog.html)を呼び出す。Windowsでは非アクティブなウインドウのタスクバーにも通知する。
+通常表示では下端に従来と同じ丸いランプが並ぶ。左から接続（CONN）、ログ記録（LOG）、送信（SD）、受信（RD）を表す。F7でこの表示を隠し、端末の行数を増やせる。Linuxでは[GTKのタイトルバー](https://docs.gtk.org/gtk3/method.Window.set_titlebar.html)と既存の高さ調整、受信とベルの視覚効果を使う。Windowsでは標準のタイトルバーを使う。ベルを受けると両OSで一時的にタイトルとタブに `[BEL]` を付け、[システムのベル](https://docs.wxwidgets.org/3.2/group__group__funcmacro__dialog.html)を呼び出す。Windowsでは非アクティブなウインドウのタスクバーにも通知する。
 
 [Linuxの録画試験](../../../elder-terms-terminal/tests/wx-terminal-caption.mts)では、通常表示からコンパクト表示にするとタイトルバーが低くなり、戻すと元の高さになることと、背景色の変化を検証した。Adwaitaで900×600のウインドウを使うと、端末は125列のまま34行、37行、34行の順に変化した。Windowsでは疑似コンソールが報告する行数の増減と復元を確認した。
 
@@ -126,7 +133,7 @@ Linuxではローカル端末と通信端末、WindowsではSSH、Telnet、シ�
 | `tray` | トレイへの登録に成功したときだけ接続一覧を隠す |
 | `background` | ホットキーを登録できたときだけ接続一覧を隠す |
 
-トレイが有効なときはウインドウを閉じると隠れ、トレイから再表示できる。終了するにはCtrl+QまたはメニューのQuitを選ぶ。Windows 11実機では `tray` で起動し、Ctrl+Alt+F9で表示、Alt+F4で格納、再表示、終了を確認した。[X11の試験](../../../elder-terms-terminal/tests/wx-terminal-desktop.sh)ではトレイのない環境でも接続一覧が表示され、別のアプリケーションからホットキーで戻れた。試験時に `stalonetray` が実行できる場合はトレイから開く操作も試す。今回のX11環境では、アイコンを1回クリックすると接続一覧が表示された。
+トレイが有効なときはウインドウを閉じると隠れ、トレイから再表示できる。終了するにはCtrl+QまたはメニューのQuitを選ぶ。Windows 11実機では `tray` で起動し、Ctrl+Alt+F9で表示、Alt+F4で格納、再表示、終了を確認した。[X11の試験](../../../elder-terms-terminal/tests/wx-terminal-desktop.sh)ではトレイのない環境でも接続一覧が表示され、別のアプリケーションからホットキーで戻れた。試験時に `stalonetray` が実行できる場合はトレイから開く操作も試す。今回のX11環境では、アイコンを1回クリックすると接続一覧が表示された。右クリックで保存済みの接続先を開いたり、起動済みのウインドウを前面に出したりできる。同じメニューからアプリケーション設定、製品情報、終了も選べる。
 
 wx版がデスクトップ全体のキーを登録するのはX11とWindowsである。Waylandではホットキーの項目を出さない。既存のGTK3版が備えるXDG PortalとStatusNotifierItemへの接続は、wx版にはまだ移していない。[トレイの利用可否](https://docs.wxwidgets.org/3.2/classwx_task_bar_icon.html)は起動先のデスクトップに応じて判定する。
 
@@ -204,7 +211,7 @@ make -C elder-terms-terminal -f Makefile.win32 test
 
 `test-ssh` ではLinux用にビルドした `.build/elder-terms-terminal/ssh-channel-connection-test` も使う。FTPの試験ではLinux版の `.build/elder-terms-file-transfer/ftp-test-server` を使う。SMBの試験ではPodmanでSambaを起動する。各試験にはXvfb、xdotool、xprop、socat、OpenSSHのクライアントとサーバーが必要である。最後の `test` は[Windows実機試験](../../../elder-terms-terminal/tests/wx-terminal-win32.test.ts)であり、agent-roverの接続先 `win11` を使う。実機の一時ディレクトリーに実行ファイル、DLL、試験用設定を配置する。終了時には削除する。
 
-今回の試用版は `artifacts/plan33/elder-terms-win64-preview.zip` にまとめた。内容は上の実機試験で使用したアプリケーション、SMB1ワーカー、32本のDLLとライセンス文書である。試験用のサーバーや鍵は含まない。展開したファイルを元のファイルと照合し、WineでランチャーからTelnet接続を開いてタブを移動した。Windowsで試す場合は、展開先の `elder-terms-win64` フォルダーをPowerShellで開き、次のように起動する。
+今回の試用版は `artifacts/plan33/elder-terms-win64-preview.zip` にまとめた。内容は上の実機試験で使用したアプリケーション、SMB1ワーカー、32本のDLL、ランプ画像とライセンス文書である。試験用のサーバーや鍵は含まない。展開したファイルを元のファイルと照合し、WineでランチャーからTelnet接続を開いてタブを移動した。Windowsで試す場合は、展開先の `elder-terms-win64` フォルダーをPowerShellで開き、次のように起動する。
 
 ```powershell
 .\elder-terms-terminal-win32.exe --launcher
@@ -256,11 +263,19 @@ Linuxの標準構成で `make test` が終了コード0で完了した。Vitest�
 | LinuxのMeson試験 | 成功 | スキップ | 失敗 | 時間切れ |
 | --- | ---: | ---: | ---: | ---: |
 | 標準のGTK3構成 | 334 | 2 | 0 | 0 |
-| wxGTKを有効にした構成 | 387 | 2 | 0 | 0 |
+| wxGTKを有効にした構成 | 394 | 2 | 0 | 0 |
 
-両構成の試験には共通の項目がある。スキップしたのはどちらも隔離した環境で有効にする[vsftpd](../../../elder-terms-file-transfer/tests/ftps-vsftpd-runner.mjs)と[Apache](../../../elder-terms-file-transfer/tests/webdav-apache-runner.mjs)の試験である。wx版のFTPSとWebDAVの転送試験はLinuxとWineで成功した。
+両構成の試験には共通の項目がある。スキップしたのはどちらも隔離した環境で有効にする[vsftpd](../../../elder-terms-file-transfer/tests/ftps-vsftpd-runner.mjs)と[Apache](../../../elder-terms-file-transfer/tests/webdav-apache-runner.mjs)の試験である。この2件はUbuntu 24.04のPodmanコンテナで別途実行した。wxGTK構成でビルドした試験プログラムで、vsftpdの32通りとApacheの39通りがすべて成功した。wx版のFTPSとWebDAVの転送試験はLinuxとWineで成功した。
 
-WindowsではMinGW-w64でのビルド、Wineでの設定、通信、転送の各試験と、Windows 11実機での `test` が成功した。実機での確認範囲は[冒頭の表](#実装した範囲と残る確認)に示した。録画は作業環境の `artifacts/plan33/evidence` に保存した。Linuxのタブ移動は `tabs.mkv`、コンパクト表示は `header.mkv`、Windows 11での両操作は `desktop-win11.mp4` で確認できる。
+WindowsではMinGW-w64でのビルド、Wineでの設定、通信、転送の各試験と、Windows 11実機での `test` が成功した。実機での確認範囲は[冒頭の表](#実装した範囲と残る確認)に示した。録画は作業環境の `artifacts/plan33/evidence` に保存した。Ubuntuでのランチャーと端末の同時表示は `ubuntu-wx-terminal.png`、マクロとリンクの編集欄は `ubuntu-wx-macros.png` と `ubuntu-wx-links.png`、ランプの点灯は `ubuntu-wx-indicators.mkv` に収めた。Linuxのタブ移動は `tabs.mkv`、コンパクト表示は `header.mkv`、Windows 11での両操作は `desktop-win11.mp4` で確認できる。
+
+### Ubuntuで確認した共通画面の修正
+
+[ランチャーの設定試験](../../../elder-terms/tests/wx-launcher-settings-test.cpp)では、共通の設定定義と画面上の項目を照合した。FTPSの6項目と、接続方式別の既定値85項目が抜けていたので追加した。ラベルと入力欄の位置、設定の継承、テーマの選択、マクロとリンクの保存順も調べた。[端末に設定を反映する試験](../../../elder-terms-terminal/tests/wx-terminal-actions.sh)では、テーマで69列、接続先で19行を指定し、シェルが19行69列を報告することを確かめた。
+
+共通ランチャーからローカルシェルを開くと、端末の表示からシェルが入力を受け取れるまでの間に、最初の文字が欠けることがあった。[起動直後の入力試験](../../../elder-terms-terminal/tests/wx-terminal-early-input.sh)では、Connectをクリックし、端末に触れずにBashにコマンドを送った。[フォーカスの試験](../../../elder-terms-terminal/tests/wx-terminal-focus.sh)では、端末とランチャーを行き来すると、シェルへのフォーカス通知とカーソルの塗りつぶしが両方とも切り替わった。
+
+[ランプの録画試験](../../../elder-terms-terminal/tests/wx-terminal-indicators.mts)では、陰影のある丸いランプが並び、通信の間はSDとRDが点灯し、通信後には消灯することを確認した。接続中はCONNが点灯し続けた。
 
 ### 接続設定の保存と起動
 
@@ -280,4 +295,4 @@ F6で移したSSH端末に `after` と入力すると、`afer` と届く場合�
 
 GTKのタイトルバーを追加した直後にSSH端末の初期タイトルが空になった。タイトルバーを取り付けてから選択したタブのタイトルを設定するようにした。SSH接続とSFTPの試験が再び通った。
 
-[Telnetのポート継承試験](../../../elder-terms-terminal/tests/wx-terminal-telnet.sh)では、端末を閉じて接続一覧に戻るところでX11の `BadWindow` が42回中2回発生した。送受信の照合は完了していた。試験がウインドウを列挙している間に端末が破棄されたため、破棄の通知を待ってから元のランチャーが再表示されたことを確かめるようにした。修正後はLinuxで72回連続して成功し、Wineでも直接接続、中継、ポート継承の3通りが通った。
+[Telnetのポート継承試験](../../../elder-terms-terminal/tests/wx-terminal-telnet.sh)では、端末を閉じた後に接続一覧を確認するところでX11の `BadWindow` が42回中2回発生した。送受信の照合は完了していた。試験がウインドウを列挙している間に端末が破棄されたため、破棄の通知を待ってから元のランチャーが表示されていることを確かめるようにした。修正後はLinuxで72回連続して成功し、Wineでも直接接続、中継、ポート継承の3通りが通った。
